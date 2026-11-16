@@ -559,8 +559,8 @@ export function openCustomerDetail(customerId) {
     <!-- Executive Overview Card -->
     <div class="cust-detail-card mb-m">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; border-bottom: 1px solid var(--border-admin); padding-bottom: 10px;">
-        <span class="cust-tier-badge" style="background: ${tierColor}18; color: ${tierColor}; border-color: ${tierColor}44; font-size: 11px;">
-          ${escapeHtml(customer.tier)} VIP
+        <span class="cust-tier-badge" style="background: transparent; color: var(--text-main); border: 1px solid var(--border-admin); font-size: 11px;">
+          <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${tierColor};margin-right:5px;"></span>${escapeHtml(customer.tier)} VIP
         </span>
         <span style="font-size: 12px; color: ${rec.color}; font-weight: 600;">
           ${escapeHtml(rec.label)}

@@ -1328,7 +1328,7 @@ export function renderLoyalty() {
               <td style="padding: 10px 8px;"><strong>${escapeHtml(c.name || 'Customer')}</strong><br><span style="font-size: 12px; color: var(--gray);">${escapeHtml(c.phone || '')}</span></td>
               <td style="padding: 10px 8px; text-align: center;">${c.totalOrders}</td>
               <td style="padding: 10px 8px; text-align: right; font-weight: bold; color: var(--accent);">${(c.loyaltyPoints || 0).toLocaleString()}</td>
-              <td style="padding: 10px 8px; text-align: right;"><span class="crm-badge" style="background: ${color}33; color: ${color}; border-color: ${color};">${tier}</span></td>
+              <td style="padding: 10px 8px; text-align: right;"><span class="crm-badge" style="background: transparent; color: var(--text-main); border: 1px solid var(--border-admin);"><span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${color};margin-right:5px;"></span>${tier}</span></td>
             </tr>`;
           }).join('')}
       </tbody>

@@ -2760,8 +2760,8 @@
             <div class="analytics-tables-grid">
               <!-- Top Pages -->
               <div class="crm-panel" style="padding: 0 !important; overflow: hidden; display: flex; flex-direction: column;">
-                <div style="padding: 16px 20px; border-bottom: 1px solid var(--border-admin); background: var(--table-header-bg); display: flex; justify-content: space-between; align-items: center;">
-                  <h3 style="margin: 0; color: var(--text-main); font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700;">Top Pages & Posts</h3>
+                <div style="padding: 16px 20px; border-bottom: 1px solid var(--border-admin); background: transparent; display: flex; justify-content: space-between; align-items: center;">
+                  <h3 style="margin: 0; color: var(--text-main); font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700;">Top Pages &amp; Posts</h3>
                   <span style="font-size: 11px; color: var(--text-muted);">Ranked by views</span>
                 </div>
                 <div class="crm-table-container" style="border: none; border-radius: 0; box-shadow: none; overflow-x: auto;">
@@ -2781,9 +2781,9 @@
   
               <!-- Top Referrers -->
               <div class="crm-panel" style="padding: 0 !important; overflow: hidden; display: flex; flex-direction: column;">
-                <div style="padding: 16px 20px; border-bottom: 1px solid var(--border-admin); background: var(--table-header-bg); display: flex; justify-content: space-between; align-items: center;">
+                <div style="padding: 16px 20px; border-bottom: 1px solid var(--border-admin); background: transparent; display: flex; justify-content: space-between; align-items: center;">
                   <h3 style="margin: 0; color: var(--text-main); font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700;">Top Traffic Sources</h3>
-                  <span style="font-size: 11px; color: var(--text-muted);">Channels & referrers</span>
+                  <span style="font-size: 11px; color: var(--text-muted);">Channels &amp; referrers</span>
                 </div>
                 <div class="crm-table-container" style="border: none; border-radius: 0; box-shadow: none; overflow-x: auto;">
                   <table class="crm-table" style="width: 100%; border-collapse: collapse;">
@@ -3128,7 +3128,7 @@
                 <p style="color: var(--text-muted); font-size: 13.5px; margin: 0;">2026 Federal &amp; California deductions, CA LC &sect; 226 pay stubs, Square tip pooling, and tax portal worksheets.</p>
               </div>
               <div class="pr-header-actions" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
-                <button type="button" class="btn-primary" id="btn-payroll-sync-square" onclick="window.syncPayrollSquareData()" style="display: inline-flex; align-items: center; gap: 6px;">
+                <button type="button" class="btn-outline" id="btn-payroll-sync-square" onclick="window.syncPayrollSquareData()" style="display: inline-flex; align-items: center; gap: 6px;">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/></svg>
                   <span>Sync Square Timecards &amp; Tips</span>
                 </button>
@@ -3480,23 +3480,23 @@
                   </div>
                 </div>
                 <div class="pr-official-tiles-grid">
-                  <button type="button" class="btn-primary pr-official-tile-btn" onclick="window.openOfficialFormModal('w2')">
+                  <button type="button" class="pr-official-tile-btn" onclick="window.openOfficialFormModal('w2')">
                     <span class="pr-tile-title">Official Form W-2</span>
                     <span class="pr-tile-sub">Copies A, B, C, 2, D &middot; SSA BSO</span>
                   </button>
-                  <button type="button" class="btn-primary pr-official-tile-btn" onclick="window.openOfficialFormModal('1099')">
+                  <button type="button" class="pr-official-tile-btn" onclick="window.openOfficialFormModal('1099')">
                     <span class="pr-tile-title">Official 1099-NEC</span>
                     <span class="pr-tile-sub">Copies A, B, C, 1, 2 &middot; IRS IRIS</span>
                   </button>
-                  <button type="button" class="btn-primary pr-official-tile-btn" onclick="window.openOfficialFormModal('form941')">
+                  <button type="button" class="pr-official-tile-btn" onclick="window.openOfficialFormModal('form941')">
                     <span class="pr-tile-title">Official Form 941</span>
                     <span class="pr-tile-sub">Parts 1-5 &middot; 941-V &middot; IRS EFTPS</span>
                   </button>
-                  <button type="button" class="btn-primary pr-official-tile-btn" onclick="window.openOfficialFormModal('caDe9')">
+                  <button type="button" class="pr-official-tile-btn" onclick="window.openOfficialFormModal('caDe9')">
                     <span class="pr-tile-title">CA DE 9 &amp; DE 9C</span>
                     <span class="pr-tile-sub">Quarterly Return &middot; EDD Roster</span>
                   </button>
-                  <button type="button" class="btn-primary pr-official-tile-btn" onclick="window.openOfficialFormModal('form940')">
+                  <button type="button" class="pr-official-tile-btn" onclick="window.openOfficialFormModal('form940')">
                     <span class="pr-tile-title">Official Form 940</span>
                     <span class="pr-tile-sub">Annual FUTA Return &middot; IRS</span>
                   </button>
@@ -3528,7 +3528,7 @@
                   </label>
                   <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end;">
                     <button type="button" class="btn-outline" onclick="window.downloadDe9cCsv()">Export CA DE 9C CSV</button>
-                    <button type="button" class="btn-primary" onclick="window.openTaxFilingModal('IRS_941_DEPOSIT', 0, 'IRS EFTPS (Free)')">Record Tax Payment</button>
+                    <button type="button" class="btn-outline" onclick="window.openTaxFilingModal('IRS_941_DEPOSIT', 0, 'IRS EFTPS (Free)')" style="font-weight: 700;">Record Tax Payment</button>
                   </div>
                 </div>
               </div>
@@ -3540,7 +3540,7 @@
                 <div class="pr-team-header">
                   <h3 style="margin: 0; font-size: 14px;">CA EDD DE 9C Quarterly Employee Wage Schedule</h3>
                   <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                    <button type="button" class="btn-primary btn-sm" onclick="window.openOfficialFormModal('caDe9')">Official DE 9 / DE 9C</button>
+                    <button type="button" class="btn-outline btn-sm" onclick="window.openOfficialFormModal('caDe9')">Official DE 9 / DE 9C</button>
                     <button type="button" class="btn-outline btn-sm" onclick="window.openTaxFilingModal('CA_DE9C', 0, 'CA EDD e-Services')">Mark DE 9C Filed</button>
                   </div>
                 </div>
@@ -3565,7 +3565,7 @@
                 <div class="pr-team-header">
                   <h3 style="margin: 0; font-size: 14px;">Annual W-2 (SSA BSO Free e-File) &amp; 1099-NEC (IRS IRIS Free e-File)</h3>
                   <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                    <button type="button" class="btn-primary btn-sm" onclick="window.openOfficialFormModal('w2')">Official Form W-2</button>
+                    <button type="button" class="btn-outline btn-sm" onclick="window.openOfficialFormModal('w2')">Official Form W-2</button>
                     <button type="button" class="btn-outline btn-sm" onclick="window.openOfficialFormModal('1099')">Official Form 1099-NEC</button>
                     <button type="button" class="btn-outline btn-sm" onclick="window.openTaxFilingModal('SSA_W2', 0, 'SSA BSO (Free)')">Mark W-2 Filed</button>
                     <button type="button" class="btn-outline btn-sm" onclick="window.openTaxFilingModal('IRS_1099NEC', 0, 'IRS IRIS (Free)')">Mark 1099 Filed</button>
