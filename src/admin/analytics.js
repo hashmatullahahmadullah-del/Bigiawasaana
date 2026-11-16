@@ -494,112 +494,116 @@ export function updateProfitDashboard() {
     ];
   }
 
-  window.profitChartInst = new Chart(ctx, {
-    type: chartType,
-    data: {
-      labels: chartLabels,
-      datasets: datasets
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: {
-        duration: 250
+  try {
+    window.profitChartInst = new Chart(ctx, {
+      type: chartType,
+      data: {
+        labels: chartLabels,
+        datasets: datasets
       },
-      interaction: {
-        mode: 'index',
-        intersect: false
-      },
-      plugins: {
-        legend: {
-          display: true,
-          position: 'top',
-          align: 'end',
-          labels: {
-            color: tickColor,
-            font: { size: 12, family: "'Outfit', sans-serif" },
-            usePointStyle: true,
-            boxWidth: 8,
-            boxHeight: 8,
-            padding: 14
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: {
+          duration: 250
+        },
+        interaction: {
+          mode: 'index',
+          intersect: false
+        },
+        plugins: {
+          legend: {
+            display: true,
+            position: 'top',
+            align: 'end',
+            labels: {
+              color: tickColor,
+              font: { size: 12, family: "'Outfit', sans-serif" },
+              usePointStyle: true,
+              boxWidth: 8,
+              boxHeight: 8,
+              padding: 14
+            }
+          },
+          tooltip: {
+            backgroundColor: isLight ? 'rgba(15, 23, 42, 0.95)' : 'rgba(24, 24, 27, 0.95)',
+            titleColor: '#fff',
+            bodyColor: '#e2e8f0',
+            titleFont: { size: 13, weight: 'bold' },
+            bodyFont: { size: 12 },
+            padding: 12,
+            cornerRadius: 8,
+            borderColor: isLight ? 'transparent' : 'rgba(255,255,255,0.1)',
+            borderWidth: 1,
+            callbacks: {
+              title: (items) => {
+                const idx = items[0]?.dataIndex;
+                if (idx !== undefined && displayDates[idx]) {
+                  const parts = displayDates[idx].split('-');
+                  const dObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+                  return dObj.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+                }
+                return '';
+              },
+              label: (item) => {
+                const val = item.parsed.y;
+                const prefix = val >= 0 ? '$' : '-$';
+                return ` ${item.dataset.label}: ${prefix}${Math.abs(val).toFixed(2)}`;
+              },
+              afterBody: (tooltipItems) => {
+                const idx = tooltipItems[0]?.dataIndex;
+                if (idx === undefined) return [];
+                const dateStr = displayDates[idx];
+                const s = dailyData[dateStr]?.sales || 0;
+                const vExp = dailyData[dateStr]?.expenses || 0;
+                const fExp = window.includeFixedCostsInChart ? dailyFixedCost : 0;
+                const tExp = vExp + fExp;
+                const p = s - tExp;
+                const margin = s > 0 ? ((p / s) * 100).toFixed(1) : '0.0';
+                const sign = p >= 0 ? '+' : '';
+                
+                const lines = [];
+                lines.push('─────────────────────────');
+                lines.push(`• Food & Supplies: $${vExp.toFixed(2)}`);
+                if (window.includeFixedCostsInChart && dailyFixedCost > 0) {
+                  lines.push(`• Fixed Overhead: $${dailyFixedCost.toFixed(2)}`);
+                }
+                const profitLabel = window.includeFixedCostsInChart ? 'Net Profit' : 'Gross Profit';
+                lines.push(`• ${profitLabel}: ${sign}$${p.toFixed(2)} (${margin}% margin)`);
+                return lines;
+              }
+            }
           }
         },
-        tooltip: {
-          backgroundColor: isLight ? 'rgba(15, 23, 42, 0.95)' : 'rgba(24, 24, 27, 0.95)',
-          titleColor: '#fff',
-          bodyColor: '#e2e8f0',
-          titleFont: { size: 13, weight: 'bold' },
-          bodyFont: { size: 12 },
-          padding: 12,
-          cornerRadius: 8,
-          borderColor: isLight ? 'transparent' : 'rgba(255,255,255,0.1)',
-          borderWidth: 1,
-          callbacks: {
-            title: (items) => {
-              const idx = items[0]?.dataIndex;
-              if (idx !== undefined && displayDates[idx]) {
-                const parts = displayDates[idx].split('-');
-                const dObj = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-                return dObj.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
-              }
-              return '';
+        scales: {
+          y: {
+            grid: {
+              color: (c) => (c.tick?.value === 0 ? zeroLineColor : gridColor),
+              lineWidth: (c) => (c.tick?.value === 0 ? 1.5 : 1)
             },
-            label: (item) => {
-              const val = item.parsed.y;
-              const prefix = val >= 0 ? '$' : '-$';
-              return ` ${item.dataset.label}: ${prefix}${Math.abs(val).toFixed(2)}`;
+            ticks: {
+              color: tickColor,
+              font: { size: 11 },
+              callback: (val) => '$' + val
+            }
+          },
+          x: {
+            grid: {
+              display: false
             },
-            afterBody: (tooltipItems) => {
-              const idx = tooltipItems[0]?.dataIndex;
-              if (idx === undefined) return [];
-              const dateStr = displayDates[idx];
-              const s = dailyData[dateStr]?.sales || 0;
-              const vExp = dailyData[dateStr]?.expenses || 0;
-              const fExp = window.includeFixedCostsInChart ? dailyFixedCost : 0;
-              const tExp = vExp + fExp;
-              const p = s - tExp;
-              const margin = s > 0 ? ((p / s) * 100).toFixed(1) : '0.0';
-              const sign = p >= 0 ? '+' : '';
-              
-              const lines = [];
-              lines.push('─────────────────────────');
-              lines.push(`• Food & Supplies: $${vExp.toFixed(2)}`);
-              if (window.includeFixedCostsInChart && dailyFixedCost > 0) {
-                lines.push(`• Fixed Overhead: $${dailyFixedCost.toFixed(2)}`);
-              }
-              const profitLabel = window.includeFixedCostsInChart ? 'Net Profit' : 'Gross Profit';
-              lines.push(`• ${profitLabel}: ${sign}$${p.toFixed(2)} (${margin}% margin)`);
-              return lines;
+            ticks: {
+              color: tickColor,
+              font: { size: range <= 7 ? 12 : (range <= 14 ? 11 : 10) },
+              maxRotation: 0,
+              autoSkip: range > 14
             }
           }
         }
-      },
-      scales: {
-        y: {
-          grid: {
-            color: (c) => (c.tick?.value === 0 ? zeroLineColor : gridColor),
-            lineWidth: (c) => (c.tick?.value === 0 ? 1.5 : 1)
-          },
-          ticks: {
-            color: tickColor,
-            font: { size: 11 },
-            callback: (val) => '$' + val
-          }
-        },
-        x: {
-          grid: {
-            display: false
-          },
-          ticks: {
-            color: tickColor,
-            font: { size: range <= 7 ? 12 : (range <= 14 ? 11 : 10) },
-            maxRotation: 0,
-            autoSkip: range > 14
-          }
-        }
       }
-    }
-  });
+    });
+  } catch (chartErr) {
+    console.warn('profitChart initialization notice:', chartErr);
+  }
 
   // === NEW: Day of Week Performance ===
   const dowSales = [0, 0, 0, 0, 0, 0, 0]; // Mon, Tue, Wed, Thu, Fri, Sat, Sun
@@ -638,31 +642,35 @@ export function updateProfitDashboard() {
       'rgba(0, 230, 118, 1.0)'
     ];
 
-    window.dayOfWeekChartInst = new Chart(dowCtx, {
-      type: 'bar',
-      data: {
-        labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-        datasets: [{
-          label: 'Avg Sales ($)',
-          data: dowAverages,
-          backgroundColor: barColors,
-          borderColor: '#00e676',
-          borderWidth: 1
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        indexAxis: 'y',
-        plugins: {
-          legend: { display: false }
+    try {
+      window.dayOfWeekChartInst = new Chart(dowCtx, {
+        type: 'bar',
+        data: {
+          labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+          datasets: [{
+            label: 'Avg Sales ($)',
+            data: dowAverages,
+            backgroundColor: barColors,
+            borderColor: '#00e676',
+            borderWidth: 1
+          }]
         },
-        scales: {
-          y: { grid: { color: '#333' }, ticks: { color: '#aaa' } },
-          x: { grid: { color: '#333' }, ticks: { color: '#aaa' } }
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          indexAxis: 'y',
+          plugins: {
+            legend: { display: false }
+          },
+          scales: {
+            y: { grid: { color: '#333' }, ticks: { color: '#aaa' } },
+            x: { grid: { color: '#333' }, ticks: { color: '#aaa' } }
+          }
         }
-      }
-    });
+      });
+    } catch (chartErr) {
+      console.warn('dayOfWeekChart initialization notice:', chartErr);
+    }
   }
 
   // === NEW: Week over Week Comparison ===

@@ -10,6 +10,27 @@ import { getLang, setLang, toggleLang, applyTranslations } from '../i18n/index.j
 import Chart from 'chart.js/auto';
 import { iconStar } from '../icons.js';
 import '../lib/button-utils.js';
+import { aggregateRevenueBreakdown, calculateOrderFinancials, normalizeChannel, normalizeFulfillmentType, aggregateDailySales, calculateCdtfaTaxReport, generateCdtfaPrintableVoucher } from './revenue-engine.js';
+
+export let state = {
+  customers: [],
+  orders: [],
+  reviews: [],
+  catering: [],
+  quotes: [],
+  packageRequests: [],
+  cateringCatalog: [],
+  cateringPackages: [],
+  agreements: [],
+  retailOrders: [],
+  tiers: { silver: 100, gold: 300 },
+  ingredients: [],
+  events: [],
+  unitSettings: { foodCostWarningThreshold: 30, foodCostDangerThreshold: 35, primeCostThreshold: 65 },
+  unitPlatforms: { doordash: 30, ubereats: 30, grubhub: 30 }
+};
+window.state = state;
+
 
 export const loginSection = document.getElementById('login-section');
 export const dashboardSection = document.getElementById('dashboard-section');
@@ -112,22 +133,6 @@ window.toggleMobileMenu = toggleMobileMenu;
 const mobileCloseBtn = document.getElementById('mobile-close-btn');
 if (mobileCloseBtn) mobileCloseBtn.addEventListener('click', toggleMobileMenu);
 
-export let state = {
-  customers: [],
-  orders: [],
-  reviews: [],
-  catering: [],
-  quotes: [],
-  packageRequests: [],
-  cateringCatalog: [],
-  agreements: [],
-  retailOrders: [],
-  tiers: { silver: 100, gold: 300 },
-  ingredients: [],
-  events: [],
-  unitSettings: { foodCostWarningThreshold: 30, foodCostDangerThreshold: 35, primeCostThreshold: 65 },
-  unitPlatforms: { doordash: 30, ubereats: 30, grubhub: 30 }
-};
 
 window.profitChartInst = null;
 window.profitChartInst = null;
@@ -346,19 +351,23 @@ export function renderDashboard() {
     }
   }
 
-  // --- 1. Today's Executive Pulse ---
-  const todayStr = new Date().toLocaleDateString();
-  const todayOrders = (state.orders || []).filter(o => o.date && o.date.toLocaleDateString() === todayStr);
+  // --- 1. Today's Executive Pulse & Real Revenue Engine ---
+  const toLaDateString = (d) => {
+    if (!d) return '';
+    const dateObj = d instanceof Date ? d : new Date(d);
+    return isNaN(dateObj.getTime()) ? '' : dateObj.toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles' });
+  };
+  const todayStr = toLaDateString(new Date());
+  const todayOrders = (state.orders || []).filter(o => o.date && toLaDateString(o.date) === todayStr);
   const todayCompleted = todayOrders.filter(o => o.status === 'completed' || o.status === 'partially_refunded');
   const todayPending = todayOrders.filter(o => o.status === 'pending');
   const todayCancelled = todayOrders.filter(o => o.status === 'cancelled' || o.status === 'canceled' || o.status === 'refunded');
   const todayActive = todayOrders.filter(o => o.status !== 'cancelled' && o.status !== 'canceled' && o.status !== 'refunded');
 
-  const todayRevenue = todayCompleted.reduce((sum, o) => {
-    const refund = o.refundedAmount || (o.refundedAmountCents ? o.refundedAmountCents / 100 : 0) || 0;
-    const gross = typeof o.total === 'number' ? o.total : (parseFloat(o.total) || 0);
-    return sum + Math.max(0, gross - refund);
-  }, 0);
+  // Compute exact financial breakdown with delivery app commissions (30% delivery / 6% pickup), tax, and coupons
+  const revReport = aggregateRevenueBreakdown(todayCompleted);
+  state.todayRevenueReport = revReport;
+
   const todayRefunds = todayOrders.reduce((sum, o) => {
     const refund = o.refundedAmount || (o.refundedAmountCents ? o.refundedAmountCents / 100 : 0) || 0;
     return sum + refund;
@@ -370,13 +379,48 @@ export function renderDashboard() {
 
   const todayRevEl = document.getElementById('today-revenue');
   const todayRevSubtext = document.getElementById('today-revenue-subtext');
-  if (todayRevEl) todayRevEl.textContent = '$' + todayRevenue.toFixed(2);
+  if (todayRevEl) {
+    todayRevEl.textContent = '$' + revReport.realNetTakeHome.toFixed(2);
+  }
   if (todayRevSubtext) {
-    if (todayRefunds > 0) {
-      todayRevSubtext.textContent = `Gross: $${(todayRevenue + todayRefunds).toFixed(2)} · Refunds: -$${todayRefunds.toFixed(2)}`;
+    const totalCuts = revReport.appCommissions + revReport.processingFees;
+    if (revReport.totalOrders > 0) {
+      todayRevSubtext.innerHTML = `Gross $${revReport.effectiveGross.toFixed(2)} &middot; Tax -$${revReport.salesTax.toFixed(2)} &middot; Cuts -$${totalCuts.toFixed(2)}`;
+    } else if (todayRefunds > 0) {
+      todayRevSubtext.textContent = `Gross: $${(revReport.effectiveGross + todayRefunds).toFixed(2)} · Refunds: -$${todayRefunds.toFixed(2)}`;
     } else {
-      todayRevSubtext.textContent = 'Net receipts after refunds';
+      todayRevSubtext.textContent = 'Real take-home after tax, 30%/6% app cuts & promos';
     }
+  }
+
+  // Update Overview Channel Cards
+  const chCardsNet = document.getElementById('channel-cards-net');
+  const chCardsSub = document.getElementById('channel-cards-subtext');
+  if (chCardsNet) chCardsNet.textContent = '$' + revReport.channels.cards.realNet.toFixed(2);
+  if (chCardsSub) chCardsSub.textContent = `${revReport.channels.cards.orderCount} orders · 0% app cut · Net of tax & card fee`;
+
+  const chDdNet = document.getElementById('channel-doordash-net');
+  const chDdSub = document.getElementById('channel-doordash-subtext');
+  if (chDdNet) chDdNet.textContent = '$' + revReport.channels.doordash.realNet.toFixed(2);
+  if (chDdSub) {
+    const dd = revReport.channels.doordash;
+    chDdSub.textContent = `${dd.orderCount} orders · ${dd.deliveryOrders} del (30%) · ${dd.pickupOrders} pick (6%)`;
+  }
+
+  const chGhNet = document.getElementById('channel-grubhub-net');
+  const chGhSub = document.getElementById('channel-grubhub-subtext');
+  if (chGhNet) chGhNet.textContent = '$' + revReport.channels.grubhub.realNet.toFixed(2);
+  if (chGhSub) {
+    const gh = revReport.channels.grubhub;
+    chGhSub.textContent = `${gh.orderCount} orders · ${gh.deliveryOrders} del (30%) · ${gh.pickupOrders} pick (6%)`;
+  }
+
+  const chUeNet = document.getElementById('channel-ubereats-net');
+  const chUeSub = document.getElementById('channel-ubereats-subtext');
+  if (chUeNet) chUeNet.textContent = '$' + revReport.channels.ubereats.realNet.toFixed(2);
+  if (chUeSub) {
+    const ue = revReport.channels.ubereats;
+    chUeSub.textContent = `${ue.orderCount} orders · ${ue.deliveryOrders} del (30%) · ${ue.pickupOrders} pick (6%)`;
   }
 
   const todayOrdEl = document.getElementById('today-orders');
@@ -432,7 +476,7 @@ export function renderDashboard() {
   const loyaltyMembers = (state.customers || []).filter(c => (c.loyaltyPoints && c.loyaltyPoints > 0) || (c.totalOrders && c.totalOrders > 1)).length;
 
   const rateEl = document.getElementById('dash-avg-rating');
-  if (rateEl) rateEl.textContent = `${avgRating} ★`;
+  if (rateEl) rateEl.textContent = `${avgRating} / 5.0`;
   const revCountEl = document.getElementById('dash-review-count');
   if (revCountEl) revCountEl.textContent = reviews.length;
   const loyEl = document.getElementById('dash-loyalty-members');
@@ -472,51 +516,55 @@ export function renderDashboard() {
 
   const revCtx = document.getElementById('revenueChart');
   if (revCtx) {
-    if (window.overviewRevenueChart) window.overviewRevenueChart.destroy();
-    window.overviewRevenueChart = new Chart(revCtx, {
-      type: 'line',
-      data: {
-        labels: revLabels,
-        datasets: [{
-          label: 'Daily Net Revenue ($)',
-          data: revData,
-          borderColor: '#e11d48',
-          backgroundColor: 'rgba(225, 29, 72, 0.08)',
-          borderWidth: 2,
-          pointRadius: 2,
-          pointHoverRadius: 5,
-          fill: true,
-          tension: 0.2
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { display: false },
-          tooltip: {
-            backgroundColor: '#18181b',
-            titleColor: '#fafafa',
-            bodyColor: '#10b981',
-            borderColor: '#27272a',
-            borderWidth: 1,
-            padding: 10,
-            displayColors: false
-          }
+    try {
+      if (window.overviewRevenueChart) window.overviewRevenueChart.destroy();
+      window.overviewRevenueChart = new Chart(revCtx, {
+        type: 'line',
+        data: {
+          labels: revLabels,
+          datasets: [{
+            label: 'Daily Net Revenue ($)',
+            data: revData,
+            borderColor: '#e11d48',
+            backgroundColor: 'rgba(225, 29, 72, 0.08)',
+            borderWidth: 2,
+            pointRadius: 2,
+            pointHoverRadius: 5,
+            fill: true,
+            tension: 0.2
+          }]
         },
-        scales: {
-          y: {
-            beginAtZero: true,
-            grid: { color: 'rgba(255, 255, 255, 0.05)' },
-            ticks: { color: '#a1a1aa', font: { size: 11 } }
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#18181b',
+              titleColor: '#fafafa',
+              bodyColor: '#10b981',
+              borderColor: '#27272a',
+              borderWidth: 1,
+              padding: 10,
+              displayColors: false
+            }
           },
-          x: {
-            grid: { display: false },
-            ticks: { color: '#a1a1aa', maxTicksLimit: 10, font: { size: 11 } }
+          scales: {
+            y: {
+              beginAtZero: true,
+              grid: { color: 'rgba(255, 255, 255, 0.05)' },
+              ticks: { color: '#a1a1aa', font: { size: 11 } }
+            },
+            x: {
+              grid: { display: false },
+              ticks: { color: '#a1a1aa', maxTicksLimit: 10, font: { size: 11 } }
+            }
           }
         }
-      }
-    });
+      });
+    } catch (chartErr) {
+      console.warn('overviewRevenueChart render notice:', chartErr);
+    }
   }
 
   // --- 7. Flat Charts: Top Items Sold ---
@@ -533,36 +581,40 @@ export function renderDashboard() {
 
   const topCtx = document.getElementById('topItemsChart');
   if (topCtx) {
-    if (window.overviewTopItemsChart) window.overviewTopItemsChart.destroy();
-    const flatColors = ['#e11d48', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4'];
-    window.overviewTopItemsChart = new Chart(topCtx, {
-      type: 'bar',
-      data: {
-        labels: sortedItems.map(i => i[0].substring(0, 15) + (i[0].length > 15 ? '...' : '')),
-        datasets: [{
-          label: 'Quantity Sold',
-          data: sortedItems.map(i => i[1]),
-          backgroundColor: flatColors.slice(0, sortedItems.length),
-          borderRadius: 6
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: { legend: { display: false } },
-        scales: {
-          y: {
-            beginAtZero: true,
-            grid: { color: 'rgba(255, 255, 255, 0.05)' },
-            ticks: { color: '#a1a1aa', stepSize: 1, font: { size: 11 } }
-          },
-          x: {
-            grid: { display: false },
-            ticks: { color: '#a1a1aa', font: { size: 11 } }
+    try {
+      if (window.overviewTopItemsChart) window.overviewTopItemsChart.destroy();
+      const flatColors = ['#e11d48', '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#06b6d4'];
+      window.overviewTopItemsChart = new Chart(topCtx, {
+        type: 'bar',
+        data: {
+          labels: sortedItems.map(i => i[0].substring(0, 15) + (i[0].length > 15 ? '...' : '')),
+          datasets: [{
+            label: 'Quantity Sold',
+            data: sortedItems.map(i => i[1]),
+            backgroundColor: flatColors.slice(0, sortedItems.length),
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            y: {
+              beginAtZero: true,
+              grid: { color: 'rgba(255, 255, 255, 0.05)' },
+              ticks: { color: '#a1a1aa', stepSize: 1, font: { size: 11 } }
+            },
+            x: {
+              grid: { display: false },
+              ticks: { color: '#a1a1aa', font: { size: 11 } }
+            }
           }
         }
-      }
-    });
+      });
+    } catch (chartErr) {
+      console.warn('overviewTopItemsChart render notice:', chartErr);
+    }
   }
 
   // --- 8. Unified Live Operations Feed ---
@@ -598,7 +650,7 @@ export function renderDashboard() {
         type: 'review',
         date: r.date || new Date(),
         title: `${r.name || 'Verified Customer'}`,
-        detail: `${'★'.repeat(Math.min(5, Math.max(1, Number(r.rating) || 5)))} "${(r.comment || 'Authentic Afghan food').substring(0, 40)}..."`,
+        detail: `${Number(r.rating) || 5}/5 - "${(r.comment || 'Authentic Afghan food').substring(0, 40)}..."`,
         badge: 'Review',
         badgeColor: '#f59e0b'
       });
@@ -664,175 +716,50 @@ export function renderDashboard() {
     }
   }
 }
-export function renderCustomers() {
-  const tbody = document.getElementById('customers-table-body');
-  if(!tbody) return;
-  const term = document.getElementById('customer-search').value.toLowerCase();
-  const tierFilter = document.getElementById('customer-tier-filter');
-  const selectedTier = tierFilter ? tierFilter.value : 'all';
-  
-  tbody.innerHTML = '';
-  state.customers
-    .filter(c => c.name.toLowerCase().includes(term) || c.phone.includes(term))
-    .filter(c => {
-      if (selectedTier === 'all') return true;
-      return getTier(c.totalSpent) === selectedTier;
-    })
-    .forEach(c => {
-      const tier = getTier(c.totalSpent);
-      const color = getTierColor(tier);
-      
-      // Last ordered + at-risk calculation
-      let lastOrderedStr = 'Never';
-      let lastOrderBadgeColor = 'var(--gray)';
-      if (c.lastVisit) {
-        const daysSince = Math.floor((Date.now() - c.lastVisit.getTime()) / (1000 * 60 * 60 * 24));
-        lastOrderedStr = c.lastVisit.toLocaleDateString();
-        if (daysSince <= 14) lastOrderBadgeColor = '#4caf50';
-        else if (daysSince <= 30) lastOrderBadgeColor = '#ff9800';
-        else lastOrderBadgeColor = '#f44336';
-        if (daysSince > 30) lastOrderedStr += ' (At risk)';
-      }
-      
-      const tr = document.createElement('tr');
-      tr.style.cursor = 'pointer';
-      tr.innerHTML = `
-        <td data-label="Name"><strong>${c.name}</strong></td>
-        <td data-label="Phone">${c.phone}</td>
-        <td data-label="Spent">$${c.totalSpent.toFixed(2)}</td>
-        <td data-label="Orders">${c.totalOrders}</td>
-        <td data-label="Last Ordered"><span style="color: ${lastOrderBadgeColor};">${lastOrderedStr}</span></td>
-        <td data-label="Tier"><span class="crm-badge" style="background: ${color}33; color: ${color}; border-color: ${color};">${tier}</span></td>
-      `;
-      tr.addEventListener('click', () => window.openCustomerDetail(c));
-      tbody.appendChild(tr);
-    });
-}
+export { renderCustomers, openCustomerDetail, closeCustomerSlideOver } from './customers.js';
 
-window.openCustomerDetail = (cust) => {
-  document.getElementById('slide-cust-name').textContent = cust.name;
-  const content = document.getElementById('slide-cust-content');
-  const tier = getTier(cust.totalSpent);
-  const tierColor = getTierColor(tier);
-  
-  // Get customer's orders from state
-  const custOrders = state.orders
-    .filter(o => (o.customerPhone || 'Unknown') === cust.phone)
-    .sort((a, b) => b.date - a.date);
-  
-  // Calculate stats
-  const completedOrders = custOrders.filter(o => o.status === 'completed');
-  const avgOrderValue = completedOrders.length > 0 
-    ? completedOrders.reduce((sum, o) => sum + o.total, 0) / completedOrders.length 
-    : 0;
-  
-  // Most ordered item
-  const itemFreq = {};
-  completedOrders.forEach(o => {
-    (o.items || []).forEach(i => {
-      const name = (i.name || 'Unknown').trim();
-      itemFreq[name] = (itemFreq[name] || 0) + (i.qty || i.quantity || 1);
-    });
-  });
-  const topItem = Object.entries(itemFreq).sort((a,b) => b[1] - a[1])[0];
-  
-  // Days since last visit
-  const daysSince = cust.lastVisit 
-    ? Math.floor((Date.now() - cust.lastVisit.getTime()) / (1000 * 60 * 60 * 24)) 
-    : null;
-  
-  let html = `
-    <div style="margin-bottom: 24px; display: flex; gap: 10px;">
-      <a href="tel:${cust.phone.replace(/\D/g,'')}" class="btn-primary btn-small" style="text-decoration: none;">Send Message / Call</a>
-    </div>
-    
-    <div class="crm-panel mb-m">
-      <h3 style="margin-bottom: 12px;">Customer Summary</h3>
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-        <div>
-          <div style="font-size: 12px; color: var(--gray); text-transform: uppercase;">Phone</div>
-          <div style="font-weight: bold;">${cust.phone}</div>
-        </div>
-        <div>
-          <div style="font-size: 12px; color: var(--gray); text-transform: uppercase;">Tier</div>
-          <div><span class="crm-badge" style="background: ${tierColor}33; color: ${tierColor}; border-color: ${tierColor};">${tier}</span></div>
-        </div>
-        <div>
-          <div style="font-size: 12px; color: var(--gray); text-transform: uppercase;">Total Spent</div>
-          <div style="font-weight: bold; color: var(--accent);">$${cust.totalSpent.toFixed(2)}</div>
-        </div>
-        <div>
-          <div style="font-size: 12px; color: var(--gray); text-transform: uppercase;">Loyalty Points</div>
-          <div style="font-weight: bold; color: var(--accent);">${(cust.loyaltyPoints || 0).toLocaleString()}</div>
-        </div>
-        <div>
-          <div style="font-size: 12px; color: var(--gray); text-transform: uppercase;">Avg Order Value</div>
-          <div style="font-weight: bold;">$${avgOrderValue.toFixed(2)}</div>
-        </div>
-        <div>
-          <div style="font-size: 12px; color: var(--gray); text-transform: uppercase;">Favorite Item</div>
-          <div style="font-weight: bold;">${topItem ? topItem[0] + ' (' + topItem[1] + 'x)' : 'N/A'}</div>
-        </div>
-        <div>
-          <div style="font-size: 12px; color: var(--gray); text-transform: uppercase;">Last Visit</div>
-          <div>${cust.lastVisit ? cust.lastVisit.toLocaleDateString() : 'N/A'}${daysSince !== null ? ` <span style="font-size: 11px; color: ${daysSince > 30 ? '#f44336' : daysSince > 14 ? '#ff9800' : '#4caf50'};">(${daysSince}d ago)</span>` : ''}</div>
-        </div>
-        <div>
-          <div style="font-size: 12px; color: var(--gray); text-transform: uppercase;">Total Orders</div>
-          <div style="font-weight: bold;">${cust.totalOrders}</div>
-        </div>
-      </div>
-    </div>
 
-    <div class="crm-panel">
-      <h3 style="margin-bottom: 12px;">Order History (${custOrders.length})</h3>
-  `;
-  
-  if (custOrders.length === 0) {
-    html += '<p style="color: var(--gray); text-align: center; padding: 16px;">No orders found.</p>';
-  } else {
-    custOrders.forEach(o => {
-      const statusColor = o.status === 'completed' ? '#4caf50' : o.status === 'cancelled' ? '#f44336' : '#ff9800';
-      html += `
-        <div style="border-bottom: 1px solid var(--border); padding: 12px 0;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <span style="font-size: 13px; color: var(--gray);">${o.date.toLocaleDateString()} ${o.date.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
-            <span style="font-size: 11px; padding: 2px 8px; border-radius: 4px; background: ${statusColor}22; color: ${statusColor}; text-transform: uppercase; font-weight: bold;">${o.status}</span>
-          </div>
-          <div style="font-size: 13px;">
-            ${(o.items || []).map(i => `<div style="display: flex; justify-content: space-between; padding: 2px 0;">
-              <span>${(i.qty || i.quantity || 1)}x ${escapeHtml(i.name)}</span>
-              <span style="color: var(--gray);">$${((i.price || 0) * (i.qty || i.quantity || 1)).toFixed(2)}</span>
-            </div>`).join('')}
-          </div>
-          <div style="text-align: right; font-weight: bold; margin-top: 4px; color: var(--accent);">$${o.total.toFixed(2)}</div>
-        </div>`;
-    });
-  }
-  
-  html += '</div>';
-  content.innerHTML = html;
-  document.getElementById('customer-slide-over').classList.add('open');
-};
-
-window.closeCustomerSlideOver = () => {
-  document.getElementById('customer-slide-over').classList.remove('open');
-};
 
 export function renderAllOrders() {
   const tbody = document.getElementById('orders-table-body');
   if(!tbody) return;
-  const term = document.getElementById('order-search').value.toLowerCase();
-  const statusFilter = document.getElementById('order-status-filter').value;
+  const term = (document.getElementById('order-search')?.value || '').toLowerCase().trim();
+  const statusFilter = document.getElementById('order-status-filter')?.value || 'all';
+  const channelFilter = document.getElementById('order-channel-filter')?.value || 'all';
+  const fulfillmentFilter = document.getElementById('order-fulfillment-filter')?.value || 'all';
+
+  const channelLabels = {
+    doordash: 'DoorDash',
+    ubereats: 'Uber Eats',
+    grubhub: 'Grubhub',
+    cards: 'Direct Cards',
+    cash: 'Direct Cash',
+    other: 'Direct Order'
+  };
 
   tbody.innerHTML = '';
   state.orders
-    .filter(o => o.id.toLowerCase().includes(term) || (o.customerName && o.customerName.toLowerCase().includes(term)))
+    .filter(o => !term || o.id.toLowerCase().includes(term) || (o.customerName && o.customerName.toLowerCase().includes(term)))
     .filter(o => statusFilter === 'all' || o.status === statusFilter)
+    .filter(o => {
+      if (channelFilter === 'all') return true;
+      const c = normalizeChannel(o.source || o.channel, o.sourceName || o.method, o.tenders, o.tenderType);
+      return c === channelFilter;
+    })
+    .filter(o => {
+      if (fulfillmentFilter === 'all') return true;
+      const f = normalizeFulfillmentType(o);
+      return f === fulfillmentFilter;
+    })
     .forEach(o => {
       const refund = o.refundedAmount || (o.refundedAmountCents ? o.refundedAmountCents / 100 : 0) || 0;
       const gross = typeof o.total === 'number' ? o.total : (parseFloat(o.total) || 0);
       const net = Math.max(0, gross - refund);
+
+      const channel = normalizeChannel(o);
+      const channelName = channelLabels[channel] || (o.source || o.method || 'Direct');
+      const fulfillmentType = normalizeFulfillmentType(o);
+      const isDelivery = fulfillmentType === 'delivery';
 
       let statusBadgeHtml = `<span class="status-badge status-pending">${escapeHtml(o.status || 'pending')}</span>`;
       if (o.status === 'completed') {
@@ -840,9 +767,9 @@ export function renderAllOrders() {
       } else if (o.status === 'cancelled') {
         statusBadgeHtml = `<span class="status-badge status-cancelled">cancelled</span>`;
       } else if (o.status === 'refunded') {
-        statusBadgeHtml = `<span class="status-badge" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 700;">REFUNDED</span>`;
+        statusBadgeHtml = `<span class="status-badge" style="background: transparent; color: #ef4444; border: 1px solid var(--border-admin); font-weight: 700;">REFUNDED</span>`;
       } else if (o.status === 'partially_refunded') {
-        statusBadgeHtml = `<span class="status-badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.4); font-weight: 700;">PARTIAL REFUND</span>`;
+        statusBadgeHtml = `<span class="status-badge" style="background: transparent; color: #f59e0b; border: 1px solid var(--border-admin); font-weight: 700;">PARTIAL REFUND</span>`;
       }
 
       let totalDisplay = `$${gross.toFixed(2)}`;
@@ -855,7 +782,13 @@ export function renderAllOrders() {
       tr.innerHTML = `
         <td data-label="ID">${o.id.substring(0,8)}</td>
         <td data-label="Customer"><strong>${escapeHtml(o.customerName || 'Guest')}</strong></td>
-        <td data-label="Date">${o.date.toLocaleDateString()}</td>
+        <td data-label="Channel &amp; Type">
+          <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap;">
+            <span class="order-channel-badge badge-${channel}">${escapeHtml(channelName)}</span>
+            <span class="badge-fulfillment ${isDelivery ? 'badge-delivery' : 'badge-pickup'}">${isDelivery ? 'Delivery' : 'Pickup'}</span>
+          </div>
+        </td>
+        <td data-label="Date">${o.date ? o.date.toLocaleDateString() : 'N/A'}</td>
         <td data-label="Total">${totalDisplay}</td>
         <td data-label="Status">${statusBadgeHtml}</td>
       `;
@@ -863,6 +796,7 @@ export function renderAllOrders() {
       tbody.appendChild(tr);
     });
 }
+window.renderAllOrders = renderAllOrders;
 
 // CSV Export for Orders
 export const exportOrdersBtn = document.getElementById('export-orders-btn');
@@ -908,6 +842,33 @@ window.openMockOrderDetail = (order) => {
   }
   const content = document.getElementById('modal-order-content');
   if (!content) return;
+
+  const channelLabels = {
+    doordash: 'DoorDash',
+    ubereats: 'Uber Eats',
+    grubhub: 'Grubhub',
+    cards: 'Direct Cards (Trailer / Web)',
+    cash: 'Direct Cash (Trailer)',
+    other: 'Direct Order'
+  };
+
+  const channel = normalizeChannel(order);
+  const channelName = channelLabels[channel] || (order.source || order.method || 'Direct');
+  const fulfillmentType = normalizeFulfillmentType(order);
+  const isDelivery = fulfillmentType === 'delivery';
+
+  // Compute realistic net financials
+  const fin = calculateOrderFinancials(order) || {
+    grossTotal: typeof order.total === 'number' ? order.total : (parseFloat(order.total) || 0),
+    effectiveGross: typeof order.total === 'number' ? order.total : (parseFloat(order.total) || 0),
+    subtotal: typeof order.subtotal === 'number' ? order.subtotal : (parseFloat(order.total) || 0),
+    tax: Number(order.tax || 0),
+    discount: Number(order.discount || 0),
+    commission: 0,
+    commissionRatePercent: isDelivery ? 30 : 6,
+    processingFee: 0,
+    realNetPayout: typeof order.total === 'number' ? order.total : (parseFloat(order.total) || 0)
+  };
   
   const itemsHtml = (order.items || []).map(i => {
     const qty = i.quantity || i.qty || 1;
@@ -931,15 +892,43 @@ window.openMockOrderDetail = (order) => {
   } else if (order.status === 'cancelled') {
     statusBadgeHtml = `<span class="status-badge status-cancelled">Cancelled</span>`;
   } else if (order.status === 'refunded') {
-    statusBadgeHtml = `<span class="status-badge" style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 700;">REFUNDED</span>`;
+    statusBadgeHtml = `<span class="status-badge" style="background: transparent; color: #ef4444; border: 1px solid var(--border-admin); font-weight: 700;">REFUNDED</span>`;
   } else if (order.status === 'partially_refunded') {
-    statusBadgeHtml = `<span class="status-badge" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.4); font-weight: 700;">PARTIAL REFUND</span>`;
+    statusBadgeHtml = `<span class="status-badge" style="background: transparent; color: #f59e0b; border: 1px solid var(--border-admin); font-weight: 700;">PARTIAL REFUND</span>`;
   }
 
+  const deliveryAddress = order.deliveryAddress || order.address || (order.fulfillments?.[0]?.deliveryDetails?.recipient?.address?.addressLine1) || '';
+  const driverNote = order.driverNote || order.courierNote || '';
+  const pType = order.pickup?.type === 'scheduled' ? 'Scheduled' : 'ASAP';
+
+  const fulfillmentBannerHtml = isDelivery ? `
+    <div style="background: var(--surface-admin); border: 1px solid var(--border-admin); border-left: 3px solid #ef4444; border-radius: 2px; padding: 10px 12px; margin-bottom: 16px;">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <span style="color: #ef4444; font-weight: 800; font-size: 12px; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 6px;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+          DELIVERY &middot; DRIVER COLLECTS (${escapeHtml(channelName)})
+        </span>
+        <span class="badge-fulfillment badge-delivery">DELIVERY</span>
+      </div>
+      ${deliveryAddress ? `<div style="font-size: 13px; color: var(--text-main); margin-top: 6px;"><strong>Deliver to:</strong> ${escapeHtml(deliveryAddress)}</div>` : ''}
+      ${driverNote ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 3px;"><strong>Courier Note:</strong> ${escapeHtml(driverNote)}</div>` : ''}
+    </div>
+  ` : `
+    <div style="background: var(--surface-admin); border: 1px solid var(--border-admin); border-left: 3px solid #10b981; border-radius: 2px; padding: 10px 12px; margin-bottom: 16px;">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <span style="color: #10b981; font-weight: 800; font-size: 12px; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 6px;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+          TRAILER PICKUP &middot; CUSTOMER AT WINDOW (${escapeHtml(pType)})
+        </span>
+        <span class="badge-fulfillment badge-pickup">PICKUP</span>
+      </div>
+    </div>
+  `;
+
   const returnsHtml = (order.returns && order.returns.length > 0) ? `
-    <div style="margin-top: 16px; background: rgba(239, 68, 68, 0.06); border: 1px solid rgba(239, 68, 68, 0.25); border-radius: 4px; padding: 12px;">
+    <div style="margin-top: 16px; background: var(--surface-admin); border: 1px solid var(--border-admin); border-radius: 2px; padding: 12px;">
       <div style="font-size: 12px; font-weight: 700; color: #ef4444; text-transform: uppercase; margin-bottom: 6px; display: flex; align-items: center; gap: 6px;">
-        <span>↩️</span>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path></svg>
         <span>Returned / Refunded Items</span>
       </div>
       ${order.returns.map(r => `
@@ -955,6 +944,24 @@ window.openMockOrderDetail = (order) => {
     </div>
   ` : '';
 
+  // Commission and fee explanation text
+  let feeRowHtml = '';
+  if (fin.isDeliveryApp) {
+    feeRowHtml = `
+      <div style="display: flex; justify-content: space-between; margin-bottom: 6px; color: #f59e0b; font-size: 13.5px;">
+        <span>${escapeHtml(channelName)} Commission (${fin.commissionRatePercent}% on ${isDelivery ? 'delivery' : 'pickup'}):</span>
+        <span style="font-weight: 600;">-$${fin.commission.toFixed(2)}</span>
+      </div>
+    `;
+  } else if (fin.channel === 'cards' && fin.processingFee > 0) {
+    feeRowHtml = `
+      <div style="display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--text-muted); font-size: 13.5px;">
+        <span>Card Processing Fee (Square ~2.6% + 10&cent;):</span>
+        <span style="font-weight: 600;">-$${fin.processingFee.toFixed(2)}</span>
+      </div>
+    `;
+  }
+
   content.innerHTML = `
     <!-- Order ID info banner -->
     <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; background: rgba(255,255,255,0.04); border: 1px solid var(--border-admin); border-radius: 4px; padding: 8px 12px; margin-bottom: 16px;">
@@ -965,11 +972,18 @@ window.openMockOrderDetail = (order) => {
       <button type="button" class="btn-outline btn-small" style="padding: 4px 10px; font-size: 12px; flex-shrink: 0;" onclick="navigator.clipboard && navigator.clipboard.writeText('${escapeHtml(order.id)}'); window.showToast && window.showToast('Order ID copied!');">Copy</button>
     </div>
 
+    <!-- Fulfillment Banner (Delivery vs Pickup) -->
+    ${fulfillmentBannerHtml}
+
     <!-- Customer and Date Meta -->
-    <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-admin); border-radius: 4px; padding: 12px; margin-bottom: 16px; font-size: 14px; display: flex; justify-content: space-between; align-items: center;">
+    <div style="background: rgba(255,255,255,0.02); border: 1px solid var(--border-admin); border-radius: 4px; padding: 12px; margin-bottom: 16px; font-size: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
       <div>
         <div style="color: var(--text-muted); margin-bottom: 4px;">Customer: <strong style="color: var(--text-main);">${escapeHtml(order.customerName || 'Walk-in / Guest')}</strong></div>
         <div style="color: var(--text-muted); font-size: 13px;">Placed on: <span style="color: var(--text-main);">${dateStr}</span></div>
+        <div style="margin-top: 6px; display: flex; gap: 6px; align-items: center;">
+          <span class="order-channel-badge badge-${channel}">${escapeHtml(channelName)}</span>
+          <span class="badge-fulfillment ${isDelivery ? 'badge-delivery' : 'badge-pickup'}">${isDelivery ? 'Delivery' : 'Pickup'}</span>
+        </div>
       </div>
       <div>${statusBadgeHtml}</div>
     </div>
@@ -986,7 +1000,7 @@ window.openMockOrderDetail = (order) => {
       </div>
       ${order.cardBrand ? `
       <div style="font-size: 12px; color: var(--text-muted); margin-top: 6px; display: flex; align-items: center; gap: 6px;">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg> Refunded to: ${escapeHtml(order.cardBrand)} ending in •••• ${escapeHtml(order.cardLast4 || '')}
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg> Refunded to: ${escapeHtml(order.cardBrand)} ending in &bull;&bull;&bull;&bull; ${escapeHtml(order.cardLast4 || '')}
       </div>
       ` : ''}
     </div>
@@ -1001,21 +1015,46 @@ window.openMockOrderDetail = (order) => {
     <!-- Returns if any -->
     ${returnsHtml}
 
-    <!-- Financial Breakdown -->
-    <div style="border-top: 2px solid var(--border-admin); padding-top: 12px; margin-top: 16px; font-size: 14px;">
+    <!-- Financial Breakdown & Net Earnings -->
+    <div style="border-top: 2px solid var(--border-admin); padding-top: 14px; margin-top: 16px; font-size: 14px;">
       <div style="display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--text-muted);">
-        <span>Original Total:</span>
-        <span>$${gross.toFixed(2)}</span>
+        <span>Food Subtotal:</span>
+        <span>$${fin.subtotal.toFixed(2)}</span>
       </div>
+      ${fin.tax > 0 ? `
+      <div style="display: flex; justify-content: space-between; margin-bottom: 6px; color: var(--text-muted);">
+        <span>Sales Tax (Owed to CA CDTFA):</span>
+        <span>$${fin.tax.toFixed(2)}</span>
+      </div>
+      ` : ''}
+      ${fin.discount > 0 ? `
+      <div style="display: flex; justify-content: space-between; margin-bottom: 6px; color: #ef4444;">
+        <span>Discounts / Promos:</span>
+        <span>-$${fin.discount.toFixed(2)}</span>
+      </div>
+      ` : ''}
       ${refund > 0 ? `
       <div style="display: flex; justify-content: space-between; margin-bottom: 6px; color: #ef4444; font-weight: 600;">
         <span>Refunded:</span>
         <span>-$${refund.toFixed(2)}</span>
       </div>
       ` : ''}
-      <div style="display: flex; justify-content: space-between; align-items: center; font-weight: bold; font-size: 18px; margin-top: 6px; border-top: 1px dashed var(--border-admin); padding-top: 8px;">
-        <span style="color: var(--text-main);">${refund > 0 ? 'Net Total' : 'Total'}</span>
-        <span style="color: var(--accent-admin); font-size: 20px;">$${net.toFixed(2)}</span>
+      ${feeRowHtml}
+      
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; border-top: 1px dashed var(--border-admin); padding-top: 8px;">
+        <span style="color: var(--text-muted); font-size: 13px;">Customer Charged:</span>
+        <span style="color: var(--text-main); font-weight: 600;">$${net.toFixed(2)}</span>
+      </div>
+
+      <!-- Real Net Take-Home ("How much really I made") -->
+      <div style="background: rgba(16, 185, 129, 0.08); border: 1px solid #10b981; border-radius: 4px; padding: 10px 14px; margin-top: 10px; display: flex; justify-content: space-between; align-items: center;">
+        <div>
+          <div style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: #10b981; letter-spacing: 0.5px;">Real Net Payout</div>
+          <div style="font-size: 11px; color: var(--text-muted);">After commissions, tax &amp; processing</div>
+        </div>
+        <div style="font-size: 22px; font-weight: 800; color: #10b981;">
+          $${fin.realNetPayout.toFixed(2)}
+        </div>
       </div>
     </div>
 
@@ -1024,11 +1063,13 @@ window.openMockOrderDetail = (order) => {
     <div style="margin-top: 20px; padding: 14px; background: rgba(239, 68, 68, 0.05); border: 1px solid rgba(239, 68, 68, 0.2); border-radius: 4px;">
       <div style="font-size: 11px; text-transform: uppercase; color: #ef4444; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 8px;">Refund Actions</div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-        <button type="button" class="btn-outline btn-small" onclick="window.issueAdminRefund('${escapeHtml(order.id)}', true, ${net})" style="flex: 1; min-width: 140px; padding: 8px 12px; font-weight: 600; font-size: 13px; border-color: rgba(239, 68, 68, 0.5); color: #ef4444;">
-          ↩️ Refund Full ($${net.toFixed(2)})
+        <button type="button" class="btn-outline btn-small" onclick="window.issueAdminRefund('${escapeHtml(order.id)}', true, ${net})" style="flex: 1; min-width: 140px; padding: 8px 12px; font-weight: 600; font-size: 13px; border-color: rgba(239, 68, 68, 0.5); color: #ef4444; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path></svg>
+          Refund Full ($${net.toFixed(2)})
         </button>
-        <button type="button" class="btn-outline btn-small" onclick="window.issueAdminRefund('${escapeHtml(order.id)}', false, ${net})" style="flex: 1; min-width: 140px; padding: 8px 12px; font-weight: 600; font-size: 13px; border-color: rgba(245, 158, 11, 0.5); color: #f59e0b;">
-          ↩️ Partial Item Refund
+        <button type="button" class="btn-outline btn-small" onclick="window.issueAdminRefund('${escapeHtml(order.id)}', false, ${net})" style="flex: 1; min-width: 140px; padding: 8px 12px; font-weight: 600; font-size: 13px; border-color: rgba(245, 158, 11, 0.5); color: #f59e0b; display: inline-flex; align-items: center; justify-content: center; gap: 6px;">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path></svg>
+          Partial Item Refund
         </button>
       </div>
     </div>
@@ -1315,41 +1356,18 @@ if (saveTiersBtn) {
 }
 
 // Event Listeners for Filters
-export const customerSearch = document.getElementById('customer-search');
-if (customerSearch) customerSearch.addEventListener('input', renderCustomers);
-
-export const customerTierFilter = document.getElementById('customer-tier-filter');
-if (customerTierFilter) customerTierFilter.addEventListener('change', renderCustomers);
-
-export const exportCustomersBtn = document.getElementById('btn-export-customers');
-if (exportCustomersBtn) {
-  exportCustomersBtn.addEventListener('click', () => {
-    if (state.customers.length === 0) return alert('No customers to export.');
-    const headers = ['Name', 'Phone', 'Email', 'Total Spent', 'Orders', 'Loyalty Points', 'Tier'];
-    const rows = state.customers.map(c => [
-      `"${c.name || ''}"`, 
-      c.phone || '', 
-      c.email || '', 
-      c.totalSpent.toFixed(2), 
-      c.totalOrders, 
-      c.loyaltyPoints, 
-      getTier(c.totalSpent)
-    ]);
-    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `customers_export_${new Date().toISOString().split('T')[0]}.csv`;
-    a.click();
-  });
-}
 
 export const orderSearch = document.getElementById('order-search');
 if (orderSearch) orderSearch.addEventListener('input', renderAllOrders);
 
 export const orderStatusFilter = document.getElementById('order-status-filter');
 if (orderStatusFilter) orderStatusFilter.addEventListener('change', renderAllOrders);
+
+export const orderChannelFilter = document.getElementById('order-channel-filter');
+if (orderChannelFilter) orderChannelFilter.addEventListener('change', renderAllOrders);
+
+export const orderFulfillmentFilter = document.getElementById('order-fulfillment-filter');
+if (orderFulfillmentFilter) orderFulfillmentFilter.addEventListener('change', renderAllOrders);
 
 export const reviewStatusFilter = document.getElementById('review-status-filter');
 if (reviewStatusFilter) reviewStatusFilter.addEventListener('change', renderReviews);
@@ -1359,7 +1377,7 @@ if (syncSquareBtn) {
   syncSquareBtn.addEventListener('click', async () => {
     const origHtml = syncSquareBtn.innerHTML;
     syncSquareBtn.disabled = true;
-    syncSquareBtn.innerHTML = '⏳ Syncing...';
+    syncSquareBtn.innerHTML = 'Syncing...';
     try {
       const resp = await fetch('https://us-central1-bigi-awasaana-7b3ce.cloudfunctions.net/syncSquareOrders');
       const data = await resp.json();
@@ -1375,6 +1393,973 @@ if (syncSquareBtn) {
       syncSquareBtn.disabled = false;
       syncSquareBtn.innerHTML = origHtml;
     }
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Today's Real Revenue Breakdown Modal
+// ─────────────────────────────────────────────────────────────────
+let currentRevenueModalTab = 'channel';
+let currentRevenueViewMode = (typeof window !== 'undefined' && window.innerWidth <= 768) ? 'cards' : 'cards';
+let currentRevenueModalFilter = 'all';
+let currentRevenueSelectedDate = 'today'; // 'today' | 'yesterday' | 'YYYY-MM-DD'
+let currentDailyRangeDays = 7;
+let currentCdtfaOptions = {
+  periodType: 'quarterly',
+  year: 2026,
+  quarter: 'Q4',
+  month: 11,
+  prepayments: 0
+};
+let lastGeneratedCdtfaReport = null;
+
+// Timezone & Date Key Utilities (America/Los_Angeles)
+const toLaDateKey = (d) => {
+  if (!d) return '';
+  const dateObj = d instanceof Date ? d : new Date(d);
+  if (isNaN(dateObj.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', { 
+    timeZone: 'America/Los_Angeles', 
+    year: 'numeric', 
+    month: '2-digit', 
+    day: '2-digit' 
+  }).format(dateObj);
+};
+
+const getYesterdayLaKey = () => {
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  return toLaDateKey(d);
+};
+
+const formatDisplayDateLa = (dateKey) => {
+  if (!dateKey) return '';
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return dt.toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric'
+  });
+};
+
+export function switchRevenueModalTab(tab) {
+  currentRevenueModalTab = tab;
+
+  // 1. Update sub-nav button active classes
+  const btnChannel = document.getElementById('rev-tab-btn-channel');
+  const btnDaily = document.getElementById('rev-tab-btn-daily');
+  const btnCdtfa = document.getElementById('rev-tab-btn-cdtfa');
+
+  if (btnChannel) btnChannel.classList.toggle('active', tab === 'channel');
+  if (btnDaily) btnDaily.classList.toggle('active', tab === 'daily');
+  if (btnCdtfa) btnCdtfa.classList.toggle('active', tab === 'cdtfa');
+
+  // 2. Toggle Tab Views
+  const viewChannel = document.getElementById('rev-tab-view-channel');
+  const viewDaily = document.getElementById('rev-tab-view-daily');
+  const viewCdtfa = document.getElementById('rev-tab-view-cdtfa');
+
+  if (viewChannel) viewChannel.style.display = tab === 'channel' ? 'block' : 'none';
+  if (viewDaily) viewDaily.style.display = tab === 'daily' ? 'block' : 'none';
+  if (viewCdtfa) viewCdtfa.style.display = tab === 'cdtfa' ? 'block' : 'none';
+
+  // 3. Header Action buttons toggle
+  const viewSwitcher = document.getElementById('rev-view-switcher');
+  const btnPrintHeader = document.getElementById('btn-print-cdtfa-header');
+  const btnPrintFooter = document.getElementById('btn-cdtfa-print-action');
+
+  if (viewSwitcher) {
+    const isChannel = tab === 'channel';
+    viewSwitcher.classList.toggle('rev-visible', isChannel);
+    viewSwitcher.classList.toggle('rev-hidden', !isChannel);
+    viewSwitcher.style.setProperty('display', isChannel ? 'flex' : 'none', 'important');
+  }
+
+  if (btnPrintHeader) {
+    const isCdtfa = tab === 'cdtfa';
+    btnPrintHeader.classList.toggle('rev-visible', isCdtfa);
+    btnPrintHeader.classList.toggle('rev-hidden', !isCdtfa);
+    btnPrintHeader.style.setProperty('display', isCdtfa ? 'inline-flex' : 'none', 'important');
+  }
+
+  if (btnPrintFooter) {
+    const isCdtfa = tab === 'cdtfa';
+    btnPrintFooter.classList.toggle('rev-visible', isCdtfa);
+    btnPrintFooter.classList.toggle('rev-hidden', !isCdtfa);
+    btnPrintFooter.style.setProperty('display', isCdtfa ? 'inline-flex' : 'none', 'important');
+  }
+
+  // 4. Trigger target tab render
+  if (tab === 'channel') {
+    renderRevenueBreakdownModal(currentRevenueModalFilter);
+  } else if (tab === 'daily') {
+    renderDailySalesTab();
+  } else if (tab === 'cdtfa') {
+    renderCdtfaTaxTab();
+  }
+}
+
+export function switchRevenueViewMode(mode) {
+  currentRevenueViewMode = mode;
+  const switcher = document.getElementById('rev-view-switcher');
+  if (switcher) {
+    const btnCards = document.getElementById('rev-view-btn-cards');
+    const btnTable = document.getElementById('rev-view-btn-table');
+    if (btnCards) btnCards.classList.toggle('active', mode === 'cards');
+    if (btnTable) btnTable.classList.toggle('active', mode === 'table');
+  }
+
+  const chCards = document.getElementById('modal-rev-channel-cards');
+  const chTableWrap = document.getElementById('modal-rev-channel-table-wrap');
+  const itmCards = document.getElementById('modal-rev-itemized-cards');
+  const itmTableWrap = document.getElementById('modal-rev-itemized-table-wrap');
+  const swipeHints = document.querySelectorAll('.rev-swipe-hint');
+
+  const showCards = mode === 'cards';
+
+  if (chCards) chCards.classList.toggle('is-hidden', !showCards);
+  if (chTableWrap) chTableWrap.classList.toggle('is-hidden', showCards);
+  if (itmCards) itmCards.classList.toggle('is-hidden', !showCards);
+  if (itmTableWrap) itmTableWrap.classList.toggle('is-hidden', showCards);
+
+  swipeHints.forEach(h => {
+    h.classList.toggle('is-hidden', showCards);
+    h.style.display = showCards ? 'none' : '';
+  });
+}
+
+export function setRevenueSelectedDate(dateVal) {
+  currentRevenueSelectedDate = dateVal;
+
+  const btnToday = document.getElementById('btn-date-today');
+  const btnYesterday = document.getElementById('btn-date-yesterday');
+  const customPicker = document.getElementById('rev-custom-date-picker');
+  const displayLabel = document.getElementById('rev-active-date-display');
+
+  if (btnToday) btnToday.classList.toggle('active', dateVal === 'today');
+  if (btnYesterday) btnYesterday.classList.toggle('active', dateVal === 'yesterday');
+
+  if (dateVal === 'today') {
+    if (displayLabel) displayLabel.textContent = 'Viewing: Today';
+    if (customPicker) customPicker.value = '';
+  } else if (dateVal === 'yesterday') {
+    if (displayLabel) displayLabel.textContent = 'Viewing: Yesterday';
+    if (customPicker) customPicker.value = '';
+  } else {
+    if (displayLabel) displayLabel.textContent = 'Viewing: ' + formatDisplayDateLa(dateVal);
+    if (customPicker) customPicker.value = dateVal;
+  }
+
+  renderRevenueBreakdownModal(currentRevenueModalFilter);
+}
+
+export function inspectDayFromHistory(dateKey) {
+  setRevenueSelectedDate(dateKey);
+  switchRevenueModalTab('channel');
+}
+
+export function setDailySalesRange(rangeVal) {
+  currentDailyRangeDays = rangeVal;
+
+  const btn7 = document.getElementById('btn-daily-7d');
+  const btn30 = document.getElementById('btn-daily-30d');
+  const btnMonth = document.getElementById('btn-daily-month');
+  const btnAll = document.getElementById('btn-daily-all');
+
+  if (btn7) btn7.classList.toggle('active', rangeVal === 7);
+  if (btn30) btn30.classList.toggle('active', rangeVal === 30);
+  if (btnMonth) btnMonth.classList.toggle('active', rangeVal === 'month');
+  if (btnAll) btnAll.classList.toggle('active', rangeVal === 'all');
+
+  renderDailySalesTab();
+}
+
+export function renderDailySalesTab() {
+  const tbody = document.getElementById('rev-daily-sales-tbody');
+  if (!tbody) return;
+
+  let startDateKey = null;
+  const todayKey = toLaDateKey(new Date());
+
+  if (typeof currentDailyRangeDays === 'number') {
+    const d = new Date();
+    d.setDate(d.getDate() - currentDailyRangeDays);
+    startDateKey = toLaDateKey(d);
+  } else if (currentDailyRangeDays === 'month') {
+    const [y, m] = todayKey.split('-').map(Number);
+    startDateKey = `${y}-${String(m).padStart(2, '0')}-01`;
+  }
+
+  const dailyReport = aggregateDailySales(state.orders || [], {
+    startDate: startDateKey,
+    endDate: null,
+    channelFilter: 'all'
+  });
+
+  // Update Executive Daily Stats
+  const statDays = document.getElementById('daily-stat-days');
+  const statOrders = document.getElementById('daily-stat-orders');
+  const statGross = document.getElementById('daily-stat-gross');
+  const statCuts = document.getElementById('daily-stat-cuts');
+  const statNet = document.getElementById('daily-stat-net');
+  const statAvg = document.getElementById('daily-stat-avg');
+
+  if (statDays) statDays.textContent = String(dailyReport.activeDayCount);
+  if (statOrders) statOrders.textContent = `${dailyReport.totalOrders} total orders`;
+  if (statGross) statGross.textContent = '$' + dailyReport.totalGross.toFixed(2);
+  if (statCuts) statCuts.textContent = '-$' + (dailyReport.totalAppCommissions + dailyReport.totalProcessingFees).toFixed(2);
+  if (statNet) statNet.textContent = '$' + dailyReport.totalRealNetPayout.toFixed(2);
+  if (statAvg) statAvg.textContent = `Avg $${dailyReport.averageDailyNet.toFixed(2)} / day`;
+
+  if (dailyReport.days.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="7" style="padding: 24px; text-align: center; color: var(--text-muted); font-size: 13px;">
+          No completed sales records found in this date range.
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  tbody.innerHTML = dailyReport.days.map(d => {
+    const isToday = d.dateKey === todayKey;
+    const isBest = dailyReport.bestDay && d.dateKey === dailyReport.bestDay.dateKey;
+    const badge = isToday 
+      ? `<span style="font-size: 10px; padding: 2px 5px; border-radius: 2px; background: rgba(59,130,246,0.15); color: #3b82f6; font-weight: 700; margin-left: 6px;">TODAY</span>`
+      : (isBest ? `<span style="font-size: 10px; padding: 2px 5px; border-radius: 2px; background: rgba(16,185,129,0.15); color: #10b981; font-weight: 700; margin-left: 6px;">PEAK</span>` : '');
+
+    const cutsAmt = d.appCommissions + d.processingFees;
+
+    return `
+      <tr style="border-bottom: 1px solid var(--border-admin); transition: background 0.15s ease;">
+        <td style="padding: 10px 12px; font-weight: 700; color: var(--text-main);">
+          ${d.displayDate} ${badge}
+        </td>
+        <td style="padding: 10px 12px; text-align: center; font-weight: 600; color: var(--text-main);">
+          ${d.orderCount}
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 600; color: var(--text-main);">
+          $${d.gross.toFixed(2)}
+        </td>
+        <td style="padding: 10px 12px; text-align: right; color: #ef4444; font-weight: 600;">
+          -$${d.tax.toFixed(2)}
+        </td>
+        <td style="padding: 10px 12px; text-align: right; color: #f97316; font-weight: 600;">
+          -$${cutsAmt.toFixed(2)}
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Outfit', sans-serif;">
+          $${d.realNetPayout.toFixed(2)}
+        </td>
+        <td style="padding: 10px 12px; text-align: center;">
+          <button type="button" class="btn-outline" style="padding: 4px 10px; font-size: 11.5px; font-weight: 700;" onclick="window.inspectDayFromHistory('${d.dateKey}')">
+            Inspect Day
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+export function setCdtfaPeriodType(type) {
+  currentCdtfaOptions.periodType = type;
+
+  const btnQ = document.getElementById('btn-cdtfa-quarterly');
+  const btnM = document.getElementById('btn-cdtfa-monthly');
+  const btnY = document.getElementById('btn-cdtfa-yearly');
+
+  if (btnQ) btnQ.classList.toggle('active', type === 'quarterly');
+  if (btnM) btnM.classList.toggle('active', type === 'monthly');
+  if (btnY) btnY.classList.toggle('active', type === 'yearly');
+
+  const qWrap = document.getElementById('cdtfa-quarter-wrap');
+  const mWrap = document.getElementById('cdtfa-month-wrap');
+
+  if (qWrap) qWrap.style.display = type === 'quarterly' ? 'flex' : 'none';
+  if (mWrap) mWrap.style.display = type === 'monthly' ? 'flex' : 'none';
+
+  renderCdtfaTaxTab();
+}
+
+export function setCdtfaQuarter(q) {
+  currentCdtfaOptions.quarter = q;
+  renderCdtfaTaxTab();
+}
+
+export function setCdtfaMonth(m) {
+  currentCdtfaOptions.month = Number(m);
+  renderCdtfaTaxTab();
+}
+
+export function setCdtfaYear(y) {
+  currentCdtfaOptions.year = Number(y);
+  renderCdtfaTaxTab();
+}
+
+export function updateCdtfaPrepayments(val) {
+  currentCdtfaOptions.prepayments = Math.max(0, parseFloat(val) || 0);
+  renderCdtfaTaxTab();
+}
+
+export function renderCdtfaTaxTab() {
+  const report = calculateCdtfaTaxReport(state.orders || [], currentCdtfaOptions);
+  lastGeneratedCdtfaReport = report;
+
+  // Format Helper
+  const fmt = (n) => '$' + (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  // Update Top 4 KPI Cards
+  const cGross = document.getElementById('cdtfa-card-gross');
+  const cOrders = document.getElementById('cdtfa-card-orders');
+  const cDeduct = document.getElementById('cdtfa-card-deduct');
+  const cTaxable = document.getElementById('cdtfa-card-taxable');
+  const cDue = document.getElementById('cdtfa-card-due');
+  const cDueDate = document.getElementById('cdtfa-card-due-date');
+
+  if (cGross) cGross.textContent = fmt(report.line1_grossSales);
+  if (cOrders) cOrders.textContent = `${report.totalOrders} orders (${report.directOrderCount} direct, ${report.marketplaceOrderCount} apps)`;
+  if (cDeduct) cDeduct.textContent = '-' + fmt(report.line2_marketplaceDeductions);
+  if (cTaxable) cTaxable.textContent = fmt(report.line4_taxableSales);
+  if (cDue) cDue.textContent = fmt(report.line9_remainingTaxDue);
+  if (cDueDate) cDueDate.textContent = 'Due: ' + report.dueDateLabel;
+
+  // Populate Line-by-Line CDTFA-401-A Worksheet Table
+  const worksheetTbody = document.getElementById('cdtfa-worksheet-tbody');
+  if (worksheetTbody) {
+    worksheetTbody.innerHTML = `
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 10px 12px; font-weight: 800; color: var(--text-muted);">Line 1</td>
+        <td style="padding: 10px 12px; font-weight: 700; color: var(--text-main);">
+          Total Gross Sales &amp; Receipts
+          <span style="display: block; font-size: 11px; font-weight: 400; color: var(--text-muted);">All channels combined: trailer POS cards, cash, website, DoorDash, Grubhub &amp; Uber Eats.</span>
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; font-family: monospace; font-size: 13.5px; color: var(--text-main);">
+          ${fmt(report.line1_grossSales)}
+        </td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 10px 12px; font-weight: 800; color: #3b82f6;">Line 2</td>
+        <td style="padding: 10px 12px; font-weight: 700; color: var(--text-main);">
+          Nontaxable Marketplace Facilitator Sales (AB 147)
+          <span style="display: block; font-size: 11px; font-weight: 400; color: var(--text-muted);">Delivery app sales where DoorDash, Grubhub, or Uber Eats collected and remitted tax directly to CDTFA.</span>
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; font-family: monospace; font-size: 13.5px; color: #3b82f6;">
+          -${fmt(report.line2_marketplaceDeductions)}
+        </td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 10px 12px; font-weight: 800; color: var(--text-muted);">Line 3</td>
+        <td style="padding: 10px 12px; font-weight: 600; color: var(--text-main);">
+          Other Nontaxable Deductions (Resale &amp; Customer Refunds)
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 700; font-family: monospace; font-size: 13px; color: var(--text-muted);">
+          -${fmt(report.line3_otherDeductions)}
+        </td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin); background: var(--hover-bg);">
+        <td style="padding: 10px 12px; font-weight: 800; color: #10b981;">Line 4</td>
+        <td style="padding: 10px 12px; font-weight: 800; color: var(--text-main);">
+          Taxable Transactions (Line 1 minus Line 2 minus Line 3)
+          <span style="display: block; font-size: 11px; font-weight: 400; color: var(--text-muted);">Net direct food sales subject to California sales tax.</span>
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; font-family: monospace; font-size: 14px; color: #10b981;">
+          ${fmt(report.line4_taxableSales)}
+        </td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 10px 12px; font-weight: 800; color: var(--text-muted);">Line 5</td>
+        <td style="padding: 10px 12px; color: var(--text-main);">
+          State, Local and County Base Tax @ <strong>7.25%</strong>
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 700; font-family: monospace; font-size: 13px; color: var(--text-main);">
+          ${fmt(report.line5_stateLocalTax)}
+        </td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 10px 12px; font-weight: 800; color: var(--text-muted);">Line 6</td>
+        <td style="padding: 10px 12px; color: var(--text-main);">
+          Los Angeles County District Taxes @ <strong>2.25%</strong> (Schedule A1-19: Measure H, M, R, Prop A/C)
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 700; font-family: monospace; font-size: 13px; color: var(--text-main);">
+          ${fmt(report.line6_districtTax)}
+        </td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin); background: var(--hover-bg);">
+        <td style="padding: 10px 12px; font-weight: 800; color: var(--text-main);">Line 7</td>
+        <td style="padding: 10px 12px; font-weight: 700; color: var(--text-main);">
+          Total Combined Sales Tax Liability @ ${report.combinedRatePercent}
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; font-family: monospace; font-size: 13.5px; color: var(--text-main);">
+          ${fmt(report.line7_totalTaxLiability)}
+        </td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 10px 12px; font-weight: 800; color: var(--text-muted);">Line 8</td>
+        <td style="padding: 10px 12px; color: var(--text-main);">
+          Advance Prepayments / Quarterly Prepayments Already Made to CDTFA
+        </td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 700; font-family: monospace; font-size: 13px; color: var(--text-muted);">
+          -${fmt(report.line8_prepayments)}
+        </td>
+      </tr>
+      <tr style="background: rgba(239,68,68,0.08); border-top: 2px solid #ef4444; border-bottom: 2px solid #ef4444;">
+        <td style="padding: 12px; font-weight: 900; color: #ef4444;">Line 9</td>
+        <td style="padding: 12px; font-weight: 800; color: #ef4444; font-size: 13.5px;">
+          NET SALES &amp; USE TAX DUE TO STATE OF CALIFORNIA (CDTFA)
+        </td>
+        <td style="padding: 12px; text-align: right; font-weight: 900; font-family: monospace; font-size: 15px; color: #ef4444;">
+          ${fmt(report.line9_remainingTaxDue)}
+        </td>
+      </tr>
+    `;
+  }
+
+  // Populate Marketplace Facilitator Audit Table
+  const marketTbody = document.getElementById('cdtfa-marketplace-tbody');
+  if (marketTbody) {
+    const mb = report.marketplaceBreakdown;
+    marketTbody.innerHTML = `
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 8px 12px; font-weight: 700; color: var(--text-main);">DoorDash</td>
+        <td style="padding: 8px 12px; text-align: center; color: var(--text-main);">${mb.doordash.orders}</td>
+        <td style="padding: 8px 12px; text-align: right; color: var(--text-main);">${fmt(mb.doordash.gross)}</td>
+        <td style="padding: 8px 12px; text-align: right; color: #3b82f6; font-weight: 700;">${fmt(mb.doordash.taxRemittedByApp)}</td>
+        <td style="padding: 8px 12px; text-align: center; color: #10b981; font-weight: 700;">$0.00 (Exempt under AB 147)</td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 8px 12px; font-weight: 700; color: var(--text-main);">Grubhub</td>
+        <td style="padding: 8px 12px; text-align: center; color: var(--text-main);">${mb.grubhub.orders}</td>
+        <td style="padding: 8px 12px; text-align: right; color: var(--text-main);">${fmt(mb.grubhub.gross)}</td>
+        <td style="padding: 8px 12px; text-align: right; color: #3b82f6; font-weight: 700;">${fmt(mb.grubhub.taxRemittedByApp)}</td>
+        <td style="padding: 8px 12px; text-align: center; color: #10b981; font-weight: 700;">$0.00 (Exempt under AB 147)</td>
+      </tr>
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td style="padding: 8px 12px; font-weight: 700; color: var(--text-main);">Uber Eats</td>
+        <td style="padding: 8px 12px; text-align: center; color: var(--text-main);">${mb.ubereats.orders}</td>
+        <td style="padding: 8px 12px; text-align: right; color: var(--text-main);">${fmt(mb.ubereats.gross)}</td>
+        <td style="padding: 8px 12px; text-align: right; color: #3b82f6; font-weight: 700;">${fmt(mb.ubereats.taxRemittedByApp)}</td>
+        <td style="padding: 8px 12px; text-align: center; color: #10b981; font-weight: 700;">$0.00 (Exempt under AB 147)</td>
+      </tr>
+    `;
+  }
+}
+
+export function printCdtfaVoucher() {
+  if (!lastGeneratedCdtfaReport) {
+    lastGeneratedCdtfaReport = calculateCdtfaTaxReport(state.orders || [], currentCdtfaOptions);
+  }
+  const html = generateCdtfaPrintableVoucher(lastGeneratedCdtfaReport);
+  const printWindow = window.open('', '_blank', 'width=900,height=750');
+  if (printWindow) {
+    printWindow.document.write(html);
+    printWindow.document.close();
+    printWindow.focus();
+    setTimeout(() => {
+      printWindow.print();
+    }, 350);
+  }
+}
+
+export function openTodayRevenueBreakdown(initialChannel = 'all') {
+  currentRevenueModalFilter = initialChannel;
+  currentRevenueSelectedDate = 'today';
+  const modal = document.getElementById('today-revenue-breakdown-modal');
+  if (!modal) return;
+  modal.style.removeProperty('display');
+  modal.classList.add('open');
+  modal.style.display = 'flex';
+
+  // Default to Channel Payout Ledger tab
+  switchRevenueModalTab('channel');
+
+  const defaultMode = (typeof window !== 'undefined' && window.innerWidth <= 768) ? 'cards' : 'cards';
+  switchRevenueViewMode(defaultMode);
+
+  renderRevenueBreakdownModal(currentRevenueModalFilter);
+}
+
+export function closeTodayRevenueBreakdown() {
+  const modal = document.getElementById('today-revenue-breakdown-modal');
+  if (!modal) return;
+  modal.classList.remove('open');
+  modal.style.setProperty('display', 'none', 'important');
+}
+
+export function filterRevenueModalOrders(channel) {
+  currentRevenueModalFilter = channel;
+  renderRevenueBreakdownModal(currentRevenueModalFilter);
+}
+
+function renderChannelCardsHtml(report, fmtDeduction, currentFilter) {
+  const ch = report.channels;
+  const totalCuts = (report.appCommissions || 0) + (report.processingFees || 0);
+
+  const channelsData = [
+    {
+      id: 'cards',
+      name: 'Direct Cards (Trailer / Web)',
+      rateBadge: '2.6% + 10¢ FEE',
+      badgeClass: 'badge-blue',
+      orders: ch.cards.orderCount,
+      subDetail: `${ch.cards.orderCount} pickup`,
+      gross: ch.cards.gross,
+      tax: ch.cards.tax,
+      discount: ch.cards.discount,
+      cutFee: ch.cards.fees,
+      cutLabel: 'Card Processing',
+      realNet: ch.cards.realNet
+    },
+    {
+      id: 'doordash',
+      name: 'DoorDash',
+      rateBadge: '30% DEL / 6% PICK',
+      badgeClass: 'badge-orange',
+      orders: ch.doordash.orderCount,
+      subDetail: `${ch.doordash.deliveryOrders} del ($${ch.doordash.deliveryCommission.toFixed(2)} @ 30%) &middot; ${ch.doordash.pickupOrders} pick ($${ch.doordash.pickupCommission.toFixed(2)} @ 6%)`,
+      gross: ch.doordash.gross,
+      tax: ch.doordash.tax,
+      discount: ch.doordash.discount,
+      cutFee: ch.doordash.commission,
+      cutLabel: 'App Commission',
+      realNet: ch.doordash.realNet
+    },
+    {
+      id: 'grubhub',
+      name: 'Grubhub',
+      rateBadge: '30% DEL / 6% PICK',
+      badgeClass: 'badge-orange',
+      orders: ch.grubhub.orderCount,
+      subDetail: `${ch.grubhub.deliveryOrders} del ($${ch.grubhub.deliveryCommission.toFixed(2)} @ 30%) &middot; ${ch.grubhub.pickupOrders} pick ($${ch.grubhub.pickupCommission.toFixed(2)} @ 6%)`,
+      gross: ch.grubhub.gross,
+      tax: ch.grubhub.tax,
+      discount: ch.grubhub.discount,
+      cutFee: ch.grubhub.commission,
+      cutLabel: 'App Commission',
+      realNet: ch.grubhub.realNet
+    },
+    {
+      id: 'ubereats',
+      name: 'Uber Eats',
+      rateBadge: '30% DEL / 6% PICK',
+      badgeClass: 'badge-teal',
+      orders: ch.ubereats.orderCount,
+      subDetail: `${ch.ubereats.deliveryOrders} del ($${ch.ubereats.deliveryCommission.toFixed(2)} @ 30%) &middot; ${ch.ubereats.pickupOrders} pick ($${ch.ubereats.pickupCommission.toFixed(2)} @ 6%)`,
+      gross: ch.ubereats.gross,
+      tax: ch.ubereats.tax,
+      discount: ch.ubereats.discount,
+      cutFee: ch.ubereats.commission,
+      cutLabel: 'App Commission',
+      realNet: ch.ubereats.realNet
+    }
+  ];
+
+  if (ch.cash && ch.cash.orderCount > 0) {
+    channelsData.push({
+      id: 'cash',
+      name: 'Direct Cash (Trailer)',
+      rateBadge: '0% FEE',
+      badgeClass: 'badge-emerald',
+      orders: ch.cash.orderCount,
+      subDetail: `${ch.cash.orderCount} pickup`,
+      gross: ch.cash.gross,
+      tax: ch.cash.tax,
+      discount: ch.cash.discount,
+      cutFee: 0,
+      cutLabel: 'Fee',
+      realNet: ch.cash.realNet
+    });
+  }
+
+  let html = channelsData.map(c => `
+    <div class="rev-channel-card" data-channel="${c.id}">
+      <div class="rev-card-top">
+        <div class="rev-card-title-group">
+          <span class="rev-channel-name">${c.name}</span>
+          <span class="rev-rate-badge ${c.badgeClass}">${c.rateBadge}</span>
+        </div>
+        <div class="rev-card-net-block">
+          <span class="rev-net-amount">$${c.realNet.toFixed(2)}</span>
+          <span class="rev-net-label">Real Net Take-Home</span>
+        </div>
+      </div>
+      <div class="rev-card-meta-line">
+        <span>${c.orders} Orders &middot; ${c.subDetail}</span>
+      </div>
+      <div class="rev-card-metrics-grid">
+        <div class="rev-card-metric">
+          <span class="rev-submetric-label">Gross Sales</span>
+          <span class="rev-submetric-val">$${c.gross.toFixed(2)}</span>
+        </div>
+        <div class="rev-card-metric">
+          <span class="rev-submetric-label">Sales Tax</span>
+          <span class="rev-submetric-val text-red">${fmtDeduction(c.tax)}</span>
+        </div>
+        <div class="rev-card-metric">
+          <span class="rev-submetric-label">${c.cutLabel}</span>
+          <span class="rev-submetric-val text-amber">${fmtDeduction(c.cutFee)}</span>
+        </div>
+        <div class="rev-card-metric">
+          <span class="rev-submetric-label">Coupons</span>
+          <span class="rev-submetric-val text-amber">${fmtDeduction(c.discount)}</span>
+        </div>
+      </div>
+    </div>
+  `).join('');
+
+  // Grand Total Card
+  html += `
+    <div class="rev-channel-card rev-channel-card-total">
+      <div class="rev-card-top">
+        <div class="rev-card-title-group">
+          <span class="rev-channel-name" style="font-size: 15px; font-weight: 800;">Grand Total Payout</span>
+          <span class="rev-rate-badge badge-emerald">Consolidated</span>
+        </div>
+        <div class="rev-card-net-block">
+          <span class="rev-net-amount" style="color: #10b981; font-size: 20px;">$${report.realNetTakeHome.toFixed(2)}</span>
+          <span class="rev-net-label" style="color: #10b981; font-weight: 700;">Money In Bank</span>
+        </div>
+      </div>
+      <div class="rev-card-meta-line">
+        <span>${report.totalOrders} Orders Processed</span>
+      </div>
+      <div class="rev-card-metrics-grid">
+        <div class="rev-card-metric">
+          <span class="rev-submetric-label">Consolidated Gross</span>
+          <span class="rev-submetric-val">$${report.effectiveGross.toFixed(2)}</span>
+        </div>
+        <div class="rev-card-metric">
+          <span class="rev-submetric-label">CDTFA Sales Tax</span>
+          <span class="rev-submetric-val text-red">${fmtDeduction(report.salesTax)}</span>
+        </div>
+        <div class="rev-card-metric">
+          <span class="rev-submetric-label">Total App Cuts &amp; Fees</span>
+          <span class="rev-submetric-val text-amber">${fmtDeduction(totalCuts)}</span>
+        </div>
+        <div class="rev-card-metric">
+          <span class="rev-submetric-label">Coupons / Promos</span>
+          <span class="rev-submetric-val text-amber">${fmtDeduction(report.couponsDiscounts)}</span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  return html;
+}
+
+function renderItemizedCardsHtml(orders, fmtDeduction) {
+  if (!orders || orders.length === 0) {
+    return `
+      <div class="rev-empty-state" style="padding: 32px 16px; text-align: center; color: var(--text-dim); background: var(--surface-admin); border: 1px solid var(--border-admin); border-radius: 2px;">
+        <p style="margin: 0; font-size: 13px;">No completed orders for this date in this filter.</p>
+      </div>
+    `;
+  }
+
+  return orders.map(o => {
+    const timeStr = o.date ? new Date(o.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--';
+    const isDelivery = o.fulfillmentType === 'delivery';
+    const isApp = o.isDeliveryApp;
+    
+    let fBadge = '';
+    if (isApp) {
+      fBadge = isDelivery
+        ? `<span class="rev-rate-badge badge-red">30% Delivery</span>`
+        : `<span class="rev-rate-badge badge-emerald">6% Pickup</span>`;
+    } else {
+      fBadge = `<span class="rev-rate-badge badge-blue">Pickup</span>`;
+    }
+
+    const cutAmt = isApp ? (o.commission || 0) : (o.processingFee || 0);
+
+    return `
+      <div class="rev-order-item-card">
+        <div class="rev-order-item-top">
+          <div style="display: flex; align-items: center; gap: 8px;">
+            <span class="rev-order-time">${timeStr}</span>
+            <span class="rev-order-channel">${o.channel.toUpperCase()}</span>
+            ${fBadge}
+          </div>
+          <span class="rev-order-net">$${o.realNetPayout.toFixed(2)}</span>
+        </div>
+        <div class="rev-order-customer">
+          <strong>${o.customerName || 'Guest'}</strong> &middot; ID: ${o.orderId.slice(-6)}
+        </div>
+        <div class="rev-order-deductions">
+          <div class="rev-deduct-pill">
+            <span>Gross $${o.effectiveGross.toFixed(2)} &middot; Tax ${fmtDeduction(o.tax)} &middot; Cut ${fmtDeduction(cutAmt)}</span>
+          </div>
+          <span class="rev-net-label">Real Net</span>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+export function renderRevenueBreakdownModal(channelFilter = 'all') {
+  // 1. Determine target date key (America/Los_Angeles)
+  let targetDateKey = '';
+  if (currentRevenueSelectedDate === 'today') {
+    targetDateKey = toLaDateKey(new Date());
+  } else if (currentRevenueSelectedDate === 'yesterday') {
+    targetDateKey = getYesterdayLaKey();
+  } else {
+    targetDateKey = currentRevenueSelectedDate;
+  }
+
+  // 2. Filter orders matching target date
+  const filteredOrders = (state.orders || []).filter(o => {
+    const status = String(o.status || '').toLowerCase();
+    const isCompleted = status === 'completed' || status === 'partially_refunded' || status === 'paid';
+    return o.date && toLaDateKey(o.date) === targetDateKey && isCompleted;
+  });
+
+  const report = aggregateRevenueBreakdown(filteredOrders);
+
+  // Clean deduction formatter
+  const fmtDeduction = (val) => {
+    const num = Math.abs(Number(val) || 0);
+    return num < 0.005 ? '$0.00' : '-$' + num.toFixed(2);
+  };
+
+  // Update top 5 metrics
+  const mGross = document.getElementById('modal-rev-gross');
+  const mTax = document.getElementById('modal-rev-tax');
+  const mDiscounts = document.getElementById('modal-rev-discounts');
+  const mCuts = document.getElementById('modal-rev-cuts');
+  const mRealNet = document.getElementById('modal-rev-real-net');
+
+  const totalCuts = (report.appCommissions || 0) + (report.processingFees || 0);
+
+  if (mGross) mGross.textContent = '$' + (report.effectiveGross || 0).toFixed(2);
+  if (mTax) mTax.textContent = fmtDeduction(report.salesTax);
+  if (mDiscounts) mDiscounts.textContent = fmtDeduction(report.couponsDiscounts);
+  if (mCuts) mCuts.textContent = fmtDeduction(totalCuts);
+  if (mRealNet) mRealNet.textContent = '$' + (report.realNetTakeHome || 0).toFixed(2);
+
+  // 1. Channel Cards (Mobile-first view)
+  const channelCardsContainer = document.getElementById('modal-rev-channel-cards');
+  if (channelCardsContainer) {
+    channelCardsContainer.innerHTML = renderChannelCardsHtml(report, fmtDeduction, channelFilter);
+  }
+
+  // 2. Channel Table Rows (Desktop/Comparative table)
+  const tbody = document.getElementById('modal-rev-channel-tbody');
+  if (tbody) {
+    const ch = report.channels;
+
+    const ddDel = ch.doordash.deliveryOrders > 0 ? `${ch.doordash.deliveryOrders} del ($${ch.doordash.deliveryCommission.toFixed(2)} @ 30%)` : `0 del`;
+    const ddPick = ch.doordash.pickupOrders > 0 ? `${ch.doordash.pickupOrders} pick ($${ch.doordash.pickupCommission.toFixed(2)} @ 6%)` : `0 pick`;
+
+    const ghDel = ch.grubhub.deliveryOrders > 0 ? `${ch.grubhub.deliveryOrders} del ($${ch.grubhub.deliveryCommission.toFixed(2)} @ 30%)` : `0 del`;
+    const ghPick = ch.grubhub.pickupOrders > 0 ? `${ch.grubhub.pickupOrders} pick ($${ch.grubhub.pickupCommission.toFixed(2)} @ 6%)` : `0 pick`;
+
+    const ueDel = ch.ubereats.deliveryOrders > 0 ? `${ch.ubereats.deliveryOrders} del ($${ch.ubereats.deliveryCommission.toFixed(2)} @ 30%)` : `0 del`;
+    const uePick = ch.ubereats.pickupOrders > 0 ? `${ch.ubereats.pickupOrders} pick ($${ch.ubereats.pickupCommission.toFixed(2)} @ 6%)` : `0 pick`;
+
+    const rows = [
+      {
+        channel: 'Direct Cards (Trailer / Web)',
+        orders: ch.cards.orderCount,
+        delivery: '-',
+        pickup: `${ch.cards.orderCount} pickup`,
+        gross: ch.cards.gross,
+        tax: ch.cards.tax,
+        discount: ch.cards.discount,
+        cutFee: ch.cards.fees,
+        feeLabel: 'Card processing fee (2.6%+10¢)',
+        realNet: ch.cards.realNet
+      },
+      {
+        channel: 'DoorDash',
+        orders: ch.doordash.orderCount,
+        delivery: ddDel,
+        pickup: ddPick,
+        gross: ch.doordash.gross,
+        tax: ch.doordash.tax,
+        discount: ch.doordash.discount,
+        cutFee: ch.doordash.commission,
+        feeLabel: '30% delivery / 6% pickup',
+        realNet: ch.doordash.realNet
+      },
+      {
+        channel: 'Grubhub',
+        orders: ch.grubhub.orderCount,
+        delivery: ghDel,
+        pickup: ghPick,
+        gross: ch.grubhub.gross,
+        tax: ch.grubhub.tax,
+        discount: ch.grubhub.discount,
+        cutFee: ch.grubhub.commission,
+        feeLabel: '30% delivery / 6% pickup',
+        realNet: ch.grubhub.realNet
+      },
+      {
+        channel: 'Uber Eats',
+        orders: ch.ubereats.orderCount,
+        delivery: ueDel,
+        pickup: uePick,
+        gross: ch.ubereats.gross,
+        tax: ch.ubereats.tax,
+        discount: ch.ubereats.discount,
+        cutFee: ch.ubereats.commission,
+        feeLabel: '30% delivery / 6% pickup',
+        realNet: ch.ubereats.realNet
+      }
+    ];
+
+    if (ch.cash && ch.cash.orderCount > 0) {
+      rows.push({
+        channel: 'Direct Cash (Trailer)',
+        orders: ch.cash.orderCount,
+        delivery: '-',
+        pickup: `${ch.cash.orderCount} pickup`,
+        gross: ch.cash.gross,
+        tax: ch.cash.tax,
+        discount: ch.cash.discount,
+        cutFee: 0,
+        feeLabel: '0% fee',
+        realNet: ch.cash.realNet
+      });
+    }
+
+    let html = rows.map(r => `
+      <tr style="border-bottom: 1px solid var(--border-admin); transition: background 0.15s ease;">
+        <td style="padding: 10px 12px; font-weight: 700; color: var(--text-main);">${r.channel}</td>
+        <td style="padding: 10px 12px; text-align: center; color: var(--text-main); font-weight: 600;">${r.orders}</td>
+        <td style="padding: 10px 12px; color: var(--text-muted); font-size: 11.5px;">${r.delivery}</td>
+        <td style="padding: 10px 12px; color: var(--text-muted); font-size: 11.5px;">${r.pickup}</td>
+        <td style="padding: 10px 12px; text-align: right; color: var(--text-main); font-weight: 600;">$${r.gross.toFixed(2)}</td>
+        <td style="padding: 10px 12px; text-align: right; color: #ef4444;">${fmtDeduction(r.tax)}</td>
+        <td style="padding: 10px 12px; text-align: right; color: #f59e0b;">${fmtDeduction(r.discount)}</td>
+        <td style="padding: 10px 12px; text-align: right; color: #f97316;" title="${r.feeLabel}">${fmtDeduction(r.cutFee)}</td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Outfit', sans-serif;">$${r.realNet.toFixed(2)}</td>
+      </tr>
+    `).join('');
+
+    // Grand Total Row
+    html += `
+      <tr style="background: var(--hover-bg); border-top: 2px solid var(--border-admin); font-weight: 800;">
+        <td style="padding: 12px; color: var(--text-main);">Grand Total</td>
+        <td style="padding: 12px; text-align: center; color: var(--text-main);">${report.totalOrders}</td>
+        <td style="padding: 12px; color: var(--text-muted);" colspan="2">Consolidated Channel Payout</td>
+        <td style="padding: 12px; text-align: right; color: var(--text-main); font-family: 'Outfit', sans-serif;">$${report.effectiveGross.toFixed(2)}</td>
+        <td style="padding: 12px; text-align: right; color: #ef4444; font-family: 'Outfit', sans-serif;">${fmtDeduction(report.salesTax)}</td>
+        <td style="padding: 12px; text-align: right; color: #f59e0b; font-family: 'Outfit', sans-serif;">${fmtDeduction(report.couponsDiscounts)}</td>
+        <td style="padding: 12px; text-align: right; color: #f97316; font-family: 'Outfit', sans-serif;">${fmtDeduction(totalCuts)}</td>
+        <td style="padding: 12px; text-align: right; color: #10b981; font-size: 14px; font-family: 'Outfit', sans-serif;">$${report.realNetTakeHome.toFixed(2)}</td>
+      </tr>
+    `;
+
+    tbody.innerHTML = html;
+  }
+
+  // 3. Itemized Orders (both cards and table)
+  let ordersToDisplay = report.itemizedOrders || [];
+  if (channelFilter && channelFilter !== 'all') {
+    ordersToDisplay = ordersToDisplay.filter(o => o.channel === channelFilter);
+  }
+
+  // Update filter buttons styling
+  const filterContainer = document.getElementById('modal-rev-channel-filter');
+  if (filterContainer) {
+    const btns = filterContainer.querySelectorAll('button');
+    btns.forEach(b => {
+      const onclickAttr = b.getAttribute('onclick') || '';
+      b.style.background = '';
+      b.style.color = '';
+      b.style.fontWeight = '';
+      if (onclickAttr.includes(`'${channelFilter}'`)) {
+        b.classList.add('active');
+      } else {
+        b.classList.remove('active');
+      }
+    });
+  }
+
+  // Render Mobile Itemized Cards
+  const itemizedCardsContainer = document.getElementById('modal-rev-itemized-cards');
+  if (itemizedCardsContainer) {
+    itemizedCardsContainer.innerHTML = renderItemizedCardsHtml(ordersToDisplay, fmtDeduction);
+  }
+
+  // Render Desktop Itemized Table
+  const itemizedTbody = document.getElementById('modal-rev-itemized-tbody');
+  if (itemizedTbody) {
+    if (ordersToDisplay.length === 0) {
+      itemizedTbody.innerHTML = `
+        <tr>
+          <td colspan="9" style="padding: 24px; text-align: center; color: var(--text-dim); font-size: 13px;">
+            No completed orders for ${channelFilter === 'all' ? 'this date in this filter' : channelFilter}.
+          </td>
+        </tr>
+      `;
+    } else {
+      itemizedTbody.innerHTML = ordersToDisplay.map(o => {
+        const timeStr = o.date ? new Date(o.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--';
+        const isDelivery = o.fulfillmentType === 'delivery';
+        const isApp = o.isDeliveryApp;
+        
+        let fBadge = '';
+        if (isApp) {
+          fBadge = isDelivery
+            ? `<span style="font-size: 10px; padding: 2px 6px; border-radius: 2px; background: transparent; color: var(--text-muted); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;">Delivery (30% cut)</span>`
+            : `<span style="font-size: 10px; padding: 2px 6px; border-radius: 2px; background: transparent; color: var(--text-muted); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;">Pickup (6% cut)</span>`;
+        } else {
+          fBadge = `<span style="font-size: 10px; padding: 2px 6px; border-radius: 2px; background: transparent; color: var(--text-muted); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;">Pickup</span>`;
+        }
+
+        const channelBadge = `<span style="font-size: 10px; font-weight: 700; color: var(--text-main); text-transform: uppercase;">${o.channel}</span>`;
+        const cutAmt = isApp ? (o.commission || 0) : (o.processingFee || 0);
+
+        return `
+          <tr style="border-bottom: 1px solid var(--border-admin);">
+            <td style="padding: 8px 10px; color: var(--text-muted); font-size: 11.5px; white-space: nowrap;">${timeStr}</td>
+            <td style="padding: 8px 10px;">${channelBadge}</td>
+            <td style="padding: 8px 10px; color: var(--text-main); font-weight: 600; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${o.customerName || 'Guest'}</td>
+            <td style="padding: 8px 10px;">${fBadge}</td>
+            <td style="padding: 8px 10px; text-align: right; color: var(--text-main); font-weight: 600;">$${o.effectiveGross.toFixed(2)}</td>
+            <td style="padding: 8px 10px; text-align: right; color: #ef4444;">${fmtDeduction(o.tax)}</td>
+            <td style="padding: 8px 10px; text-align: right; color: #f59e0b;">${fmtDeduction(o.discount)}</td>
+            <td style="padding: 8px 10px; text-align: right; color: #f97316;">${fmtDeduction(cutAmt)}</td>
+            <td style="padding: 8px 10px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Outfit', sans-serif;">$${o.realNetPayout.toFixed(2)}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+}
+
+// Bind to window for HTML event handlers
+window.openTodayRevenueBreakdown = openTodayRevenueBreakdown;
+window.closeTodayRevenueBreakdown = closeTodayRevenueBreakdown;
+window.filterRevenueModalOrders = filterRevenueModalOrders;
+window.switchRevenueViewMode = switchRevenueViewMode;
+window.switchRevenueModalTab = switchRevenueModalTab;
+window.setRevenueSelectedDate = setRevenueSelectedDate;
+window.setDailySalesRange = setDailySalesRange;
+window.inspectDayFromHistory = inspectDayFromHistory;
+window.setCdtfaPeriodType = setCdtfaPeriodType;
+window.setCdtfaQuarter = setCdtfaQuarter;
+window.setCdtfaMonth = setCdtfaMonth;
+window.setCdtfaYear = setCdtfaYear;
+window.updateCdtfaPrepayments = updateCdtfaPrepayments;
+window.renderDailySalesTab = renderDailySalesTab;
+window.renderCdtfaTaxTab = renderCdtfaTaxTab;
+window.printCdtfaVoucher = printCdtfaVoucher;
+
+
+// Close modal on Escape key or backdrop click
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeTodayRevenueBreakdown();
+});
+
+const revModal = document.getElementById('today-revenue-breakdown-modal');
+if (revModal) {
+  revModal.addEventListener('click', (e) => {
+    if (e.target === revModal) closeTodayRevenueBreakdown();
   });
 }
 

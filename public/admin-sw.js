@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bigi-admin-cache-v2';
+const CACHE_NAME = 'bigi-admin-cache-v3';
 
 self.addEventListener('install', (e) => {
   // Service worker installed. We don't precache anything since the admin needs live data.
@@ -9,9 +9,8 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keyList) => {
       return Promise.all(keyList.map((key) => {
-        if (key !== CACHE_NAME) {
-          return caches.delete(key);
-        }
+        // Clear all caches for admin to ensure completely fresh live data
+        return caches.delete(key);
       }));
     })
   );

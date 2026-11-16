@@ -1,14 +1,18 @@
 import './catering.js';
-import { loadAnalytics } from './expenses.js';
+import { loadAnalytics, initExpensesV2 } from './expenses.js';
 import { renderLiveOrders, renderCatering, showToast, playFloorChime } from './orders.js';
 import { loadPickupSettings, renderUpcomingScheduledOrders } from './settings.js';
 import { fetchRetailOrders } from './shipping.js';
 import { loadTvDisplaySettings } from './menu.js';
-import { toggleMobileMenu, state, renderDashboard, renderCustomers, renderAllOrders, renderReviews, renderLoyalty } from './shared.js';
+import { toggleMobileMenu, state, renderDashboard, renderAllOrders, renderReviews, renderLoyalty } from './shared.js';
+import { initCustomersCRM, renderCustomers } from './customers.js';
+import { processCustomersAndOrders } from './customers-engine.js';
 import { db } from '../firebase.js';
 import { collection, query, orderBy, onSnapshot, doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { iconSun, iconMoon } from '../icons.js';
 import { initRewardsListener } from './rewards.js';
+import { calculateOrderFinancials } from './revenue-engine.js';
+import { initCareersAdmin } from './careers.js';
 
 export function initCRMData() {
   // 0. Listen to Rewards & Redemptions Catalog
@@ -18,18 +22,43 @@ export function initCRMData() {
     console.error('Error initializing rewards listener:', err);
   }
 
+  // 0b. Initialize Customers & Loyalty CRM V2
+  try {
+    initCustomersCRM();
+  } catch (err) {
+    console.error('Error initializing Customers CRM V2:', err);
+  }
+
   // 1. Listen to Settings
   window.settingsUnsub = onSnapshot(doc(db, 'settings', 'loyalty'), (docSnap) => {
     if (docSnap.exists()) {
       state.tiers = docSnap.data();
-      document.getElementById('tier-silver').value = state.tiers.silver || 100;
-      document.getElementById('tier-gold').value = state.tiers.gold || 300;
+      const sEl = document.getElementById('tier-silver');
+      const gEl = document.getElementById('tier-gold');
+      if (sEl) sEl.value = state.tiers.silver || 100;
+      if (gEl) gEl.value = state.tiers.gold || 300;
     }
-    renderLoyalty();
-    renderCustomers();
+    syncCustomersAndDependentViews();
   }, (err) => {
     console.warn('Loyalty settings listener notice:', err);
   });
+
+  // 1b. Listen to Firestore 'customers' collection
+  state.firestoreCustomers = [];
+  try {
+    const custQuery = collection(db, 'customers');
+    window.customersUnsub = onSnapshot(custQuery, (snapshot) => {
+      state.firestoreCustomers = [];
+      snapshot.forEach(docSnap => {
+        state.firestoreCustomers.push({ id: docSnap.id, ...docSnap.data() });
+      });
+      syncCustomersAndDependentViews();
+    }, (err) => {
+      console.warn('Customers collection listener notice:', err);
+    });
+  } catch (err) {
+    console.warn('Error setting up customers listener:', err);
+  }
 
   // 2. Listen to Reviews
   const rq = query(collection(db, 'reviews'), orderBy('date', 'desc'));
@@ -44,7 +73,7 @@ export function initCRMData() {
     console.warn('Reviews listener notice:', err);
   });
 
-  // 3. Listen to Orders (builds state.orders and state.customers)
+  // 3. Listen to Orders (builds state.orders and segregates VIPs vs Walk-In Tap Stream)
   let firstOrdersLoad = true;
   const oq = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
   window.ordersUnsub = onSnapshot(oq, (snapshot) => {
@@ -66,7 +95,6 @@ export function initCRMData() {
     firstOrdersLoad = false;
 
     state.orders = [];
-    const custMap = {};
 
     snapshot.forEach(d => {
       const o = d.data();
@@ -78,60 +106,84 @@ export function initCRMData() {
       const refundAmt = typeof o.refundedAmount === 'number' ? o.refundedAmount : (parseFloat(o.refundedAmount) || (o.refundedAmountCents ? o.refundedAmountCents / 100 : 0) || 0);
       const netTotal = typeof o.netTotal === 'number' ? o.netTotal : Math.max(0, parsedTotal - refundAmt);
       
+      const fin = calculateOrderFinancials({
+        ...o,
+        id: d.id,
+        total: parsedTotal,
+        refundedAmount: refundAmt,
+        netTotal,
+        date: oDate
+      });
+
       const order = {
         id: d.id,
         ...o,
         total: parsedTotal,
         refundedAmount: refundAmt,
         netTotal: netTotal,
-        date: oDate
+        date: oDate,
+        financials: fin,
+        channel: fin.channel,
+        fulfillmentType: fin.fulfillmentType,
+        isDeliveryApp: fin.isDeliveryApp,
+        subtotal: fin.subtotal,
+        tax: fin.tax,
+        discount: fin.discount,
+        commission: fin.commission,
+        processingFee: fin.processingFee,
+        realNetPayout: fin.realNetPayout
       };
       
       state.orders.push(order);
-
-      const phone = o.customerPhone || 'Unknown';
-      if (!custMap[phone]) {
-        custMap[phone] = {
-          id: phone,
-          name: o.customerName || 'Unknown',
-          phone: phone,
-          totalSpent: 0,
-          totalOrders: 0,
-          lastVisit: null,
-          loyaltyPoints: 0,
-          notes: ""
-        };
-      }
-      
-      // We take the most recent name if there are multiple orders for the same phone
-      if (!custMap[phone].lastVisit || oDate > custMap[phone].lastVisit) {
-        custMap[phone].name = o.customerName || custMap[phone].name;
-      }
-
-      if (o.status === 'completed' || o.status === 'partially_refunded') {
-        const spentToAdd = Math.max(0, parsedTotal - refundAmt);
-        custMap[phone].totalSpent += spentToAdd;
-        custMap[phone].totalOrders += 1;
-        custMap[phone].loyaltyPoints += Math.floor(spentToAdd); // 1 point per $1 spent
-        if (!custMap[phone].lastVisit || oDate > custMap[phone].lastVisit) {
-          custMap[phone].lastVisit = oDate;
-        }
-      }
     });
 
-    state.customers = Object.values(custMap).sort((a,b) => b.totalSpent - a.totalSpent);
-    
-    // Render everything dependent on Orders
-    renderLiveOrders(snapshot);
-    renderDashboard();
-    renderCustomers();
-    renderAllOrders();
-    renderUpcomingScheduledOrders();
-    renderLoyalty();
-    if (typeof window.renderEconomics === 'function') window.renderEconomics();
+    // Synchronize Customer streams & update views
+    syncCustomersAndDependentViews(snapshot);
   }, (err) => {
     console.warn('Orders listener notice:', err);
   });
+
+  function syncCustomersAndDependentViews(orderSnapshot) {
+    try {
+      const result = processCustomersAndOrders({
+        orders: state.orders || [],
+        firestoreCustomers: state.firestoreCustomers || [],
+        tiers: state.tiers || { silver: 100, gold: 300 }
+      });
+
+      state.registeredCustomers = result.registeredCustomers;
+      state.cardTapCustomers = result.cardTapCustomers;
+      state.guestTapOrders = result.guestTapOrders;
+      state.guestTapSummary = result.guestTapSummary;
+      state.customerPulseMetrics = result.pulseMetrics;
+      state.customers = result.registeredCustomers; // Clean VIP array without 'Unknown' or 'Guest'
+    } catch (e) {
+      console.warn('processCustomersAndOrders error:', e);
+      if (!state.customers || state.customers.length === 0) {
+        state.customers = state.firestoreCustomers || [];
+      }
+    }
+
+    if (orderSnapshot) {
+      try {
+        renderLiveOrders(orderSnapshot);
+      } catch (e) {
+        console.warn('renderLiveOrders error:', e);
+      }
+    }
+    try { renderDashboard(); } catch (e) { console.warn('renderDashboard error:', e); }
+    try { renderCustomers(); } catch (e) { console.warn('renderCustomers error:', e); }
+    try { renderAllOrders(); } catch (e) { console.warn('renderAllOrders error:', e); }
+    try { renderUpcomingScheduledOrders(); } catch (e) { console.warn('renderUpcomingScheduledOrders error:', e); }
+    try { renderLoyalty(); } catch (e) { console.warn('renderLoyalty error:', e); }
+    if (typeof window.renderEconomics === 'function') {
+      try {
+        window.renderEconomics();
+      } catch (e) {
+        console.warn('renderEconomics error:', e);
+      }
+    }
+  }
 
   // 4. Listen to Catering Inquiries
   const cq = query(collection(db, 'catering_inquiries'), orderBy('createdAt', 'desc'));
@@ -201,6 +253,19 @@ export function initCRMData() {
     console.warn('Catering catalog listener notice:', err);
   });
 
+  // 4d-2. Listen to Curated Catering Packages (Live on /catering)
+  const packagesQuery = query(collection(db, 'catering_packages'));
+  window.cateringPackagesUnsub = onSnapshot(packagesQuery, (snapshot) => {
+    state.cateringPackages = [];
+    snapshot.forEach(d => {
+      state.cateringPackages.push({ id: d.id, ...d.data() });
+    });
+    state.cateringPackages.sort((a, b) => (Number(a.sortOrder) || 99) - (Number(b.sortOrder) || 99));
+    if (typeof window.renderCateringPackagesAdmin === 'function') window.renderCateringPackagesAdmin();
+  }, (err) => {
+    console.warn('Catering packages listener notice:', err);
+  });
+
   // 4e. Listen to Catering Agreements (Waivers, E-Signatures & Penalties)
   const agreementsQuery = query(collection(db, 'catering_agreements'), orderBy('createdAt', 'desc'));
   window.cateringAgreementsUnsub = onSnapshot(agreementsQuery, (snapshot) => {
@@ -262,15 +327,28 @@ export function initCRMData() {
     console.warn('Events notice:', err);
   });
 
-  loadAnalytics();
-  if (typeof window.initEconomicsListeners === 'function') window.initEconomicsListeners();
-  if (typeof window.initDealsListener === 'function') window.dealsUnsub = window.initDealsListener();
-  loadPickupSettings();
-  fetchRetailOrders();
-  loadCartPromoSettings();
-  loadTvPromoSettings();
-  loadTvDisplaySettings();
-  loadPopupSettings();
+  try { loadAnalytics(); } catch (e) { console.warn('loadAnalytics notice:', e); }
+  try { initExpensesV2(); } catch (e) { console.warn('initExpensesV2 notice:', e); }
+  if (typeof window.initEconomicsListeners === 'function') {
+    try { window.initEconomicsListeners(); } catch (e) { console.warn('initEconomicsListeners notice:', e); }
+  }
+  if (typeof window.initDealsListener === 'function') {
+    try { window.dealsUnsub = window.initDealsListener(); } catch (e) { console.warn('initDealsListener notice:', e); }
+  }
+  try { loadPickupSettings(); } catch (e) { console.warn('loadPickupSettings notice:', e); }
+  try { fetchRetailOrders(); } catch (e) { console.warn('fetchRetailOrders notice:', e); }
+  try { loadCartPromoSettings(); } catch (e) { console.warn('loadCartPromoSettings notice:', e); }
+  try { loadTvPromoSettings(); } catch (e) { console.warn('loadTvPromoSettings notice:', e); }
+  try { loadTvDisplaySettings(); } catch (e) { console.warn('loadTvDisplaySettings notice:', e); }
+  try { loadPopupSettings(); } catch (e) { console.warn('loadPopupSettings notice:', e); }
+  if (typeof window.initPayrollModule === 'function') {
+    try { window.initPayrollModule(); } catch (e) { console.warn('initPayrollModule notice:', e); }
+  }
+  try {
+    initCareersAdmin();
+  } catch (err) {
+    console.error('Failed to init careers admin:', err);
+  }
 }
 
 export async function loadTvPromoSettings() {
@@ -514,6 +592,10 @@ export function normalizeAdminViewId(rawId) {
   if (['expenses', 'expense-view', 'receipts'].includes(clean)) {
     return 'expense-view';
   }
+  // Payroll
+  if (['payroll', 'payroll-view', 'paystubs', 'tax-filings'].includes(clean)) {
+    return 'payroll-view';
+  }
   // Reviews
   if (['reviews', 'reviews-view'].includes(clean)) {
     return 'reviews-view';
@@ -620,6 +702,30 @@ export function switchAdminView(targetId) {
     if (titleText) activeHeaderTitle.textContent = titleText;
   }
 
+  if (targetId === 'dashboard-view') {
+    if (typeof window.renderDashboard === 'function') {
+      try { window.renderDashboard(); } catch (e) { console.warn('renderDashboard error:', e); }
+    }
+  }
+
+  if (targetId === 'live-orders-view') {
+    if (typeof window.renderLiveOrders === 'function') {
+      try { window.renderLiveOrders(); } catch (e) { console.warn('renderLiveOrders error:', e); }
+    }
+  }
+
+  if (targetId === 'orders-view') {
+    if (typeof window.renderAllOrders === 'function') {
+      try { window.renderAllOrders(); } catch (e) { console.warn('renderAllOrders error:', e); }
+    }
+  }
+
+  if (targetId === 'loyalty-view') {
+    if (typeof window.renderLoyalty === 'function') {
+      try { window.renderLoyalty(); } catch (e) { console.warn('renderLoyalty error:', e); }
+    }
+  }
+
   if (targetId === 'tv-layout-view') {
     if (typeof window.renderTvLayout === 'function') window.renderTvLayout();
     if (typeof window.setupTvLayoutListeners === 'function') window.setupTvLayoutListeners();
@@ -627,7 +733,19 @@ export function switchAdminView(targetId) {
 
   if (targetId === 'analytics-view') {
     if (typeof window.loadAnalytics === 'function') {
-      window.loadAnalytics();
+      try { window.loadAnalytics(); } catch (e) { console.warn('loadAnalytics error:', e); }
+    }
+  }
+
+  if (targetId === 'customers-view') {
+    if (typeof window.renderCustomers === 'function') {
+      try { window.renderCustomers(); } catch (e) { console.warn('renderCustomers error:', e); }
+    }
+  }
+
+  if (targetId === 'expense-view') {
+    if (typeof window.initExpensesV2 === 'function') {
+      try { window.initExpensesV2(); } catch (e) { console.warn('initExpensesV2 error:', e); }
     }
   }
 
@@ -637,6 +755,11 @@ export function switchAdminView(targetId) {
     if (typeof window.renderConfirmedBookings === 'function') window.renderConfirmedBookings();
     if (typeof window.renderPackageRequests === 'function') window.renderPackageRequests();
     if (typeof window.renderCateringCatalog === 'function') window.renderCateringCatalog();
+    if (typeof window.renderCateringPackagesAdmin === 'function') window.renderCateringPackagesAdmin();
+  }
+
+  if (targetId === 'payroll-view') {
+    if (typeof window.initPayrollModule === 'function') window.initPayrollModule();
   }
 }
 window.switchAdminView = switchAdminView;
