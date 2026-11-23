@@ -610,7 +610,7 @@ export function renderPosCategories() {
     const isActive = posState.activeCategory === cat ? 'active' : '';
     const label = cat === 'ALL' ? 'All Items' : cat;
     return `
-      <button type="button" class="pos-cat-pill ${isActive}" onclick="window.selectPosCategory('${escapeHtml(cat)}')">
+      <button type="button" class="pos-cat-pill ${isActive}" data-cat="${escapeHtml(cat)}" onclick="window.selectPosCategory(this.getAttribute('data-cat'))">
         ${escapeHtml(label)}
       </button>
     `;
@@ -672,16 +672,18 @@ export function renderPosCatalog() {
   grid.innerHTML = filtered.map(item => {
     const isSoldOut = Boolean(item.isSoldOut || item.soldOut);
     const soldOutClass = isSoldOut ? 'sold-out' : '';
-    const clickHandler = isSoldOut 
-      ? `window.showPosToast('Item &quot;${escapeHtml(item.name)}&quot; is currently sold out (86).', true)` 
-      : (item.hasModifiers ? `window.openPosModifierModal('${item.id}')` : `window.addPosItem('${item.id}')`);
 
     const imgTag = item.img 
       ? `<img src="${item.img}" alt="${escapeHtml(item.name)}" class="pos-card-img" loading="lazy" onerror="this.onerror=null;this.parentElement.innerHTML='<div class=\\'pos-card-noimg\\'>Halal Grill</div>';">` 
       : `<div class="pos-card-noimg">Halal Grill</div>`;
 
     return `
-      <div class="pos-product-card ${soldOutClass}" onclick="${clickHandler}" tabindex="0" role="button" aria-label="Add ${escapeHtml(item.name)} to cart">
+      <div class="pos-product-card ${soldOutClass}" 
+        data-item-id="${escapeHtml(item.id)}" 
+        data-sold-out="${isSoldOut}" 
+        data-item-name="${escapeHtml(item.name)}" 
+        onclick="window.handlePosProductCardClick(this)" 
+        tabindex="0" role="button" aria-label="Add ${escapeHtml(item.name)} to cart">
         <div class="pos-card-media">
           ${imgTag}
           ${isSoldOut ? `<span class="pos-sold-out-badge">Sold Out (86)</span>` : ''}
@@ -699,6 +701,24 @@ export function renderPosCatalog() {
     `;
   }).join('');
 }
+
+export function handlePosProductCardClick(cardEl) {
+  if (!cardEl) return;
+  const itemId = cardEl.getAttribute('data-item-id');
+  const isSoldOut = cardEl.getAttribute('data-sold-out') === 'true';
+  const itemName = cardEl.getAttribute('data-item-name') || 'Item';
+  if (isSoldOut) {
+    showPosToast(`Item "${itemName}" is currently sold out (86).`, true);
+    return;
+  }
+  const item = posState.catalog.find(i => i.id === itemId);
+  if (item && item.hasModifiers) {
+    openPosModifierModal(itemId);
+  } else {
+    addPosItem(itemId);
+  }
+}
+window.handlePosProductCardClick = handlePosProductCardClick;
 
 export function handlePosSearch(query) {
   posState.searchQuery = query;
@@ -1225,7 +1245,12 @@ export function openPosModifierModal(itemId) {
             const isSelected = currentSelectedMods.some(m => m.groupName === group.name && m.name === opt.name);
             const priceLabel = opt.price > 0 ? ` +$${opt.price.toFixed(2)}` : '';
             return `
-              <button type="button" class="pos-mod-option-btn ${isSelected ? 'selected' : ''}" onclick="window.togglePosModOption('${escapeHtml(group.name)}', '${escapeHtml(opt.name)}', ${opt.price}, ${Boolean(group.multi)})">
+              <button type="button" class="pos-mod-option-btn ${isSelected ? 'selected' : ''}" 
+                data-group="${escapeHtml(group.name)}" 
+                data-opt="${escapeHtml(opt.name)}" 
+                data-price="${Number(opt.price) || 0}" 
+                data-multi="${Boolean(group.multi)}" 
+                onclick="window.handlePosModOptionClick(this)">
                 <span>${escapeHtml(opt.name)}</span>
                 <span style="font-size: 11px; opacity: 0.85;">${priceLabel}</span>
               </button>
@@ -1246,6 +1271,16 @@ export function openPosModifierModal(itemId) {
   body.innerHTML = groupsHtml + notesHtml;
   overlay.classList.add('active');
 }
+
+export function handlePosModOptionClick(btn) {
+  if (!btn) return;
+  const groupName = btn.getAttribute('data-group') || '';
+  const optName = btn.getAttribute('data-opt') || '';
+  const price = parseFloat(btn.getAttribute('data-price')) || 0;
+  const isMulti = btn.getAttribute('data-multi') === 'true';
+  togglePosModOption(groupName, optName, price, isMulti);
+}
+window.handlePosModOptionClick = handlePosModOptionClick;
 
 export function togglePosModOption(groupName, optName, price, isMulti) {
   if (isMulti) {
@@ -1269,7 +1304,7 @@ export function togglePosModOption(groupName, optName, price, isMulti) {
   body.querySelectorAll('.pos-mod-group').forEach(groupEl => {
     const gName = groupEl.dataset.group;
     groupEl.querySelectorAll('.pos-mod-option-btn').forEach(btn => {
-      const oName = btn.querySelector('span').textContent.trim();
+      const oName = btn.getAttribute('data-opt') || btn.querySelector('span')?.textContent?.trim() || '';
       const isSel = currentSelectedMods.some(m => m.groupName === gName && m.name === oName);
       btn.classList.toggle('selected', isSel);
     });

@@ -58,7 +58,7 @@
     const code = String(err.code || '').toLowerCase();
     if (name === 'notsupportederror' || name === 'notallowederror' || name === 'aborterror') return true;
     if (code === 'permission-denied') return true;
-    if (str.includes('no supported source') || str.includes('the play() request was interrupted') || str.includes('audiocontext') || str.includes('resizeobserver loop limit exceeded') || str.includes('missing or insufficient permissions') || str.includes('permission-denied')) return true;
+    if (str.includes('no supported source') || str.includes('the play() request was interrupted') || str.includes('audiocontext') || str.includes('resizeobserver loop limit exceeded') || str.includes('missing or insufficient permissions') || str.includes('permission-denied') || str.includes('send was called before connect')) return true;
     return false;
   }
   window.onerror = function(msg, url, line, col, error) {
