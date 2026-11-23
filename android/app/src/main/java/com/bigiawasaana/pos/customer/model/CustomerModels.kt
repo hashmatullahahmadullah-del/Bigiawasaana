@@ -1,0 +1,143 @@
+package com.bigiawasaana.pos.customer.model
+
+/**
+ * BIGI AWASAANA CUSTOMER TERMINAL — DOMAIN MODELS
+ * Build 11: Promotional Pre-Payment Offer, In-Place Tip Selection, and One-Screen Checkout
+ */
+
+enum class ScreenState {
+    WELCOME_IDLE,
+    PAIRING_CODE_ENTRY,
+    WAITING_FOR_CASHIER,
+    PROMOTION,
+    ORDER_REVIEW,
+    TIP_SELECTION,
+    CUSTOMER_CONFIRMATION,
+    SIMULATED_TAP_TO_PAY,
+    PAYMENT_PROCESSING,
+    PAYMENT_SUCCESS,
+    PAYMENT_FAILURE,
+    RECEIPT_SELECTION,
+    DISCONNECTED,
+    SESSION_EXPIRED
+}
+
+enum class TipOption(val label: String, val percentage: Double?) {
+    NO_TIP("No Tip", 0.0),
+    TIP_10("10%", 0.10),
+    TIP_15("15%", 0.15),
+    TIP_18("18%", 0.18),
+    TIP_20("20%", 0.20),
+    CUSTOM("Custom", null)
+}
+
+enum class ReceiptChoice {
+    NONE,
+    SMS,
+    EMAIL,
+    PRINT
+}
+
+enum class PromotionRewardType(val code: String, val label: String) {
+    NONE("none", "No Thanks"),
+    DISCOUNT_2("discount_2", "$2 OFF"),
+    FREE_DRINK("free_drink", "FREE DRINK")
+}
+
+enum class PromotionApprovalStatus {
+    IDLE,
+    PENDING_APPROVAL,
+    APPROVED,
+    REJECTED
+}
+
+data class EligibleDrink(
+    val id: String,
+    val name: String,
+    val price: Double,
+    val imageUrl: String = ""
+)
+
+data class PromotionState(
+    val selectedType: PromotionRewardType = PromotionRewardType.NONE,
+    val selectedDrinkId: String = "",
+    val selectedDrinkName: String = "",
+    val selectedDrinkPrice: Double = 0.0,
+    val approvalStatus: PromotionApprovalStatus = PromotionApprovalStatus.IDLE,
+    val rejectionMessage: String = "",
+    val eligibleDrinks: List<EligibleDrink> = emptyList()
+)
+
+data class ModifierItem(
+    val groupName: String,
+    val name: String,
+    val price: Double
+)
+
+data class LineItem(
+    val lineId: String,
+    val itemId: String,
+    val name: String,
+    val unitPrice: Double,
+    val quantity: Int,
+    val lineTotal: Double,
+    val modifiers: List<ModifierItem> = emptyList(),
+    val notes: String = ""
+)
+
+data class FinancialSnapshot(
+    val baseSubtotalCents: Long = 0L,
+    val baseSubtotal: Double = 0.0,
+    val discountCents: Long = 0L,
+    val discountTotal: Double = 0.0,
+    val discountedSubtotalCents: Long = 0L,
+    val discountedSubtotal: Double = 0.0,
+    val salesTaxCents: Long = 0L,
+    val salesTax: Double = 0.0,
+    val taxRate: Double = 0.1025, // CDTFA Reseda Base + County Measures
+    val tipCents: Long = 0L,
+    val tipAmount: Double = 0.0,
+    val grandTotalCents: Long = 0L,
+    val grandTotal: Double = 0.0
+)
+
+data class CheckoutSession(
+    val sessionId: String,
+    val registerId: String,
+    val deviceId: String,
+    val status: String = "ORDER_REVIEW",
+    val orderType: String = "walk_in",
+    val customerName: String = "Walk-in Guest",
+    val lines: List<LineItem> = emptyList(),
+    val financials: FinancialSnapshot = FinancialSnapshot(),
+    val quoteVersion: String = "",
+    val selectedTipOption: TipOption = TipOption.NO_TIP,
+    val customTipInput: String = "",
+    val tipRevision: Int = 0,
+    val calculatedTipCents: Long = 0L,
+    val calculatedGrandTotalCents: Long = 0L,
+    val promotionState: PromotionState = PromotionState(),
+    val appliedRewardLabel: String = "",
+    val paymentNonce: String = "",
+    val paymentErrorReason: String = "",
+    val completedOrderId: String = "",
+    val receiptChoice: ReceiptChoice = ReceiptChoice.NONE,
+    val receiptContact: String = "",
+    val expiresAt: Long = 0L
+)
+
+sealed class SdkAuthResult {
+    data class Success(
+        val appId: String,
+        val locationId: String,
+        val accessToken: String
+    ) : SdkAuthResult()
+
+    data class Failure(val error: String) : SdkAuthResult()
+}
+
+sealed class SessionPollResult {
+    data class Active(val session: CheckoutSession) : SessionPollResult()
+    object Idle : SessionPollResult()
+    data class Error(val message: String) : SessionPollResult()
+}

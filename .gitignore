@@ -31,5 +31,12 @@ dist-ssr
 !.env.example
 
 functions/.env
+staging_users.json
+
+# Android build outputs
+android/app/build/
+android/.gradle/
+android/build/
+
 
 scratch/full_security_audit.md
