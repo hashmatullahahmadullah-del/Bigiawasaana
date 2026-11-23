@@ -1269,6 +1269,268 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
   const urlPath = req.path || req.url || '';
 
   try {
+    // ─── ROUTE 0: GET /menu (Authoritative Menu Snapshot for Native Cashier App)
+    if (req.method === 'GET' && (urlPath.includes('/menu') || urlPath.includes('/catalog'))) {
+      const snap = await db.collection('menu').get();
+      const items = [];
+      const categoriesSet = new Set();
+      snap.forEach(docSnap => {
+        const d = docSnap.data();
+        const channels = Array.isArray(d.channels) ? d.channels : ['pos', 'web', 'delivery'];
+        if (d.channels && !channels.includes('pos')) return;
+
+        let mods = Array.isArray(d.modifierGroups) && d.modifierGroups.length > 0 ? d.modifierGroups : null;
+        if (!mods && Array.isArray(d.modifiers) && d.modifiers.length > 0) mods = d.modifiers;
+        if (!mods) {
+          const synth = [];
+          if (Array.isArray(d.variants) && d.variants.length > 0) {
+            synth.push({
+              name: "Size / Variant",
+              required: true,
+              minSelections: 1,
+              maxSelections: 1,
+              multi: false,
+              options: d.variants.map(v => ({ name: v.name, price: Number(v.price) || 0 }))
+            });
+          }
+          if (Array.isArray(d.addOns) && d.addOns.length > 0) {
+            synth.push({
+              name: "Add-Ons",
+              required: false,
+              minSelections: 0,
+              maxSelections: 10,
+              multi: true,
+              options: d.addOns.map(a => ({ name: a.name, price: Number(a.price) || 0 }))
+            });
+          }
+          if (synth.length > 0) mods = synth;
+        }
+
+        let imgUrl = d.img || d.image || d.imageUrl || '';
+        if (imgUrl && typeof imgUrl === 'string' && imgUrl.includes('firebasestorage.googleapis.com') && imgUrl.includes('menu-images')) {
+          const match = imgUrl.match(/menu-images%2F([^?&]+)/);
+          if (match && match[1]) {
+            imgUrl = `https://www.bigiawasaana.com/m-img/${match[1]}?cb=2`;
+          }
+        }
+
+        let rawCategory = (d.category || 'General').trim();
+        let normCategory = rawCategory;
+        const catLower = rawCategory.toLowerCase();
+        if (catLower.includes('kabob') || catLower === 'charcoal kabobs') {
+          normCategory = 'Charcoal Kabobs';
+        } else if (catLower.includes('afghan plate') || catLower === 'platters' || catLower.includes('platter')) {
+          normCategory = 'Traditional Afghan Plates';
+        } else if (catLower.includes('burger')) {
+          normCategory = 'Burgers & Sandwiches';
+        } else if (catLower.includes('wrap') || catLower.includes('roll')) {
+          normCategory = 'Wraps & Rolls';
+        } else if (catLower.includes('street') || catLower.includes('bite') || catLower.includes('side') || catLower.includes('samosa') || catLower.includes('soup') || catLower.includes('bolani')) {
+          normCategory = 'Street Bites & Sides';
+        } else if (catLower.includes('drink') || catLower.includes('beverage') || catLower.includes('chai') || catLower.includes('doogh') || catLower.includes('tea') || catLower.includes('water')) {
+          normCategory = 'Drinks';
+        } else if (catLower.includes('sweet') || catLower.includes('dessert') || catLower.includes('firni') || catLower.includes('finish')) {
+          normCategory = 'Desserts & Sweets';
+        }
+
+        categoriesSet.add(normCategory);
+
+        const isSoldOut = Boolean(d.soldOut || d.isSoldOut);
+
+        items.push({
+          id: docSnap.id,
+          name: d.name || 'Unnamed Dish',
+          category: normCategory,
+          rawCategory: rawCategory,
+          price: typeof d.price === 'number' ? d.price : (parseFloat(d.price) || 0),
+          img: imgUrl,
+          desc: d.description || d.desc || '',
+          isSoldOut: isSoldOut,
+          soldOut: isSoldOut,
+          hasModifiers: Boolean(mods && mods.length > 0),
+          modifiers: mods || [],
+          variants: Array.isArray(d.variants) ? d.variants : [],
+          addOns: Array.isArray(d.addOns) ? d.addOns : []
+        });
+      });
+
+      return res.status(200).json({
+        success: true,
+        count: items.length,
+        categories: Array.from(categoriesSet),
+        items
+      });
+    }
+
+    // ─── ROUTE: POST /cart/tenderCash (Cash Tender on Native POS)
+    if (req.method === 'POST' && urlPath.includes('/cart/tenderCash')) {
+      const body = req.body || {};
+      const { deviceId, sessionId, lines, cashReceived, orderType, customerName, notes, discountPercent, discountAmount } = body;
+      const targetDevice = deviceId || 'pixel8a_terminal_01';
+
+      if (!Array.isArray(lines) || lines.length === 0) {
+        return res.status(400).json({ error: 'Cart is empty. Add dishes first.' });
+      }
+
+      const serverFinancials = await validateOrderFinancials(lines, discountPercent, discountAmount, 0, 0);
+      const grandTotal = serverFinancials.grandTotal;
+      const received = Number(cashReceived) || grandTotal;
+      if (received < grandTotal) {
+        return res.status(400).json({ error: `Insufficient cash tendered. Total is $${grandTotal.toFixed(2)}, received $${received.toFixed(2)}.` });
+      }
+
+      const changeDue = Math.max(0, received - grandTotal);
+      const orderId = `pos_cash_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+
+      const orderDoc = {
+        orderId,
+        id: orderId,
+        source: 'pos',
+        registerId: 'reg_chromebook_01',
+        deviceId: targetDevice,
+        orderType: orderType || 'walk_in',
+        customerName: (customerName || '').trim().slice(0, 80) || 'Walk-in Guest',
+        items: serverFinancials.verifiedLines,
+        lines: serverFinancials.verifiedLines,
+        financials: serverFinancials,
+        baseSubtotal: serverFinancials.baseSubtotal,
+        discountTotal: serverFinancials.discountTotal,
+        discountedSubtotal: serverFinancials.discountedSubtotal,
+        salesTax: serverFinancials.salesTax,
+        tax: serverFinancials.salesTax,
+        taxRate: serverFinancials.taxRate,
+        tipAmount: 0.0,
+        tip: 0.0,
+        grandTotal: serverFinancials.grandTotal,
+        total: serverFinancials.grandTotal,
+        status: 'pending',
+        kdsHidden: false,
+        tenderType: 'Cash',
+        paymentStatus: 'PAID',
+        paymentDetails: {
+          method: 'Cash',
+          cashReceived: received,
+          changeDue,
+          status: 'COMPLETED'
+        },
+        notes: (notes || '').trim().slice(0, 200),
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      };
+
+      await db.collection('orders').doc(orderId).set(orderDoc);
+
+      const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${targetDevice}`);
+      await sessRef.set({
+        sessionId: sessionId || `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+        registerId: 'reg_chromebook_01',
+        deviceId: targetDevice,
+        status: 'PAYMENT_SUCCESS',
+        paymentStatus: 'PAID',
+        completedOrderId: orderId,
+        finalTotal: grandTotal,
+        finalTotalCents: serverFinancials.grandTotalCents,
+        lines: serverFinancials.verifiedLines,
+        financials: serverFinancials,
+        paymentDetails: {
+          method: 'Cash',
+          cashReceived: received,
+          changeDue
+        },
+        updatedAt: Date.now()
+      }, { merge: true });
+
+      return res.status(200).json({
+        success: true,
+        orderId,
+        grandTotal,
+        cashReceived: received,
+        changeDue,
+        status: 'PAID'
+      });
+    }
+
+    // ─── ROUTE: GET /orders (Recent Orders for Native POS)
+    if (req.method === 'GET' && urlPath.includes('/orders')) {
+      const snap = await db.collection('orders')
+        .orderBy('createdAt', 'desc')
+        .limit(40)
+        .get();
+
+      const ordersList = [];
+      snap.forEach(docSnap => {
+        const d = docSnap.data();
+        ordersList.push({
+          orderId: d.orderId || docSnap.id,
+          orderType: d.orderType || 'walk_in',
+          customerName: d.customerName || 'Walk-in Guest',
+          grandTotal: d.grandTotal || d.total || 0,
+          paymentStatus: d.paymentStatus || 'PAID',
+          tenderType: d.tenderType || d.paymentDetails?.method || 'Cash',
+          status: d.status || 'pending',
+          itemCount: Array.isArray(d.items) ? d.items.reduce((acc, i) => acc + (i.quantity || 1), 0) : (d.lines ? d.lines.length : 0),
+          lines: d.items || d.lines || [],
+          createdAt: d.createdAt?.toMillis ? d.createdAt.toMillis() : (typeof d.createdAt === 'number' ? d.createdAt : Date.now())
+        });
+      });
+
+      return res.status(200).json({
+        success: true,
+        count: ordersList.length,
+        orders: ordersList
+      });
+    }
+
+    // ─── ROUTE: /heldOrders (Held Drafts Management)
+    if (urlPath.includes('/heldOrders')) {
+      if (req.method === 'GET') {
+        const snap = await db.collection('pos_drafts').where('status', '==', 'held').get();
+        const drafts = [];
+        const now = Date.now();
+        snap.forEach(docSnap => {
+          const d = docSnap.data();
+          if (!d.expiresAt || d.expiresAt > now) {
+            drafts.push({
+              draftId: docSnap.id,
+              customerName: d.customerName || 'Held Order',
+              orderType: d.orderType || 'walk_in',
+              itemCount: Array.isArray(d.lines) ? d.lines.reduce((acc, l) => acc + (l.quantity || 1), 0) : 0,
+              grandTotal: d.financials?.grandTotal || d.grandTotal || 0,
+              lines: d.lines || [],
+              notes: d.notes || '',
+              createdAt: d.createdAt?.toMillis ? d.createdAt.toMillis() : Date.now()
+            });
+          }
+        });
+        return res.status(200).json({ success: true, count: drafts.length, drafts });
+      } else if (req.method === 'POST' && urlPath.includes('/save')) {
+        const body = req.body || {};
+        const { draftId, customerName, orderType, lines, notes } = body;
+        const dId = draftId || `draft_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+        const serverFinancials = await validateOrderFinancials(lines || []);
+        await db.collection('pos_drafts').doc(dId).set({
+          draftId: dId,
+          registerId: 'reg_chromebook_01',
+          customerName: customerName || 'Held Ticket',
+          orderType: orderType || 'walk_in',
+          status: 'held',
+          lines: serverFinancials.verifiedLines,
+          financials: serverFinancials,
+          notes: notes || '',
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          expiresAt: Date.now() + (24 * 60 * 60 * 1000)
+        });
+        return res.status(200).json({ success: true, draftId: dId });
+      } else if (req.method === 'POST' && urlPath.includes('/release')) {
+        const body = req.body || {};
+        const { draftId } = body;
+        if (draftId) {
+          await db.collection('pos_drafts').doc(draftId).delete().catch(() => {});
+        }
+        return res.status(200).json({ success: true });
+      }
+    }
+
     // ─── ROUTE 1: GET /session or /activeSession (Polled by Pixel 8a over HTTPS)
     if (req.method === 'GET' && (urlPath.includes('/session') || urlPath.includes('/activeSession'))) {
       const deviceId = req.query.deviceId || req.headers['x-device-id'] || 'pixel8a_terminal_01';
