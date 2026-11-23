@@ -492,9 +492,20 @@ class CustomerTerminalViewModel(
 
             if (result is PaymentTapResult.Success) {
                 sessionTimerJob?.cancel()
+                _lastPaymentResult.value = com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Success(
+                    paymentId = "pay_sim_ok",
+                    orderId = result.orderId,
+                    authorizationCode = "AUTH_SIM_OK",
+                    cardBrand = "VISA",
+                    lastFour = "4242",
+                    entryMethod = "CONTACTLESS_TAP",
+                    totalMoneyCents = session.calculatedGrandTotalCents,
+                    tipMoneyCents = session.calculatedTipCents
+                )
                 _currentSession.update { it?.copy(completedOrderId = result.orderId) }
                 _screenState.value = ScreenState.PAYMENT_SUCCESS
             } else if (result is PaymentTapResult.Declined) {
+                _lastPaymentResult.value = com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Failure(result.reason)
                 _currentSession.update { it?.copy(paymentErrorReason = result.reason) }
                 _screenState.value = ScreenState.PAYMENT_FAILURE
             }

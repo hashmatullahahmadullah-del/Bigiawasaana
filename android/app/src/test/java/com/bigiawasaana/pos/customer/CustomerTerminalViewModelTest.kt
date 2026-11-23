@@ -211,11 +211,12 @@ class CustomerTerminalViewModelTest {
 
         viewModel.onSessionUpdated(updatedSession)
 
-        // Screen must remain ORDER_REVIEW and tip invalidated to NO_TIP
+        // Screen remains ORDER_REVIEW and tip is smoothly recalculated on new subtotal
         assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
         assertEquals("qv_new_version_456", viewModel.currentSession.value?.quoteVersion)
-        assertEquals(0L, viewModel.currentSession.value?.calculatedTipCents)
-        assertEquals(2701L, viewModel.currentSession.value?.calculatedGrandTotalCents)
+        // 20% of $24.50 = $4.90 (490 cents)
+        assertEquals(490L, viewModel.currentSession.value?.calculatedTipCents)
+        assertEquals(3191L, viewModel.currentSession.value?.calculatedGrandTotalCents)
     }
 
     @Test
