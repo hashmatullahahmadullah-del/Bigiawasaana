@@ -1,5 +1,4 @@
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
-const { GoogleGenAI } = require("@google/genai");
 const { isAdminContext } = require("./shared");
 
 exports.generateSeoBlog = onCall({ maxInstances: 5 }, async (request) => {
@@ -21,6 +20,7 @@ exports.generateSeoBlog = onCall({ maxInstances: 5 }, async (request) => {
   }
 
   try {
+    const { GoogleGenAI } = require("@google/genai");
     const ai = new GoogleGenAI({ apiKey });
     
     const prompt = `You are an expert SEO copywriter and food blogger. 

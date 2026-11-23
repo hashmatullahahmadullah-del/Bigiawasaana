@@ -11,7 +11,20 @@ exports.renderBlogPage = functions.https.onRequest(async (req, res) => {
     const postSlug = urlParts[urlParts.length - 1];
 
     if (!postSlug) {
-      return res.status(404).send('Not Found');
+      return res.redirect(301, '/blog');
+    }
+
+    const blogAliases = {
+      'halal-smash-burger-los-angeles': '/blog/halal-smash-burger-reseda-tarzana',
+      'halal-smash-burger-reseda': '/blog/halal-smash-burger-reseda-tarzana',
+      '100-percent-zabiha-halal-meat-san-fernando-valley': '/blog/zabiha-halal-food-reseda-san-fernando-valley',
+      'afghan-party-trays-family-catering-los-angeles': '/blog/best-halal-catering-los-angeles-weddings-events',
+      'what-to-order-afghan-restaurant-guide-los-angeles': '/blog/complete-guide-to-afghan-food-los-angeles',
+      '7-afghan-dishes-to-try': '/blog/complete-guide-to-afghan-food-los-angeles',
+      'ultimate-guide-authentic-afghan-street-food-los-angeles': '/blog/complete-guide-to-afghan-food-los-angeles'
+    };
+    if (blogAliases[postSlug]) {
+      return res.redirect(301, blogAliases[postSlug]);
     }
 
     const snapshot = await db.collection('posts').where('slug', '==', postSlug).limit(1).get();
@@ -25,6 +38,8 @@ exports.renderBlogPage = functions.https.onRequest(async (req, res) => {
       html = html.replace(/{{META_ROBOTS}}/g, '<meta name="robots" content="noindex">');
       html = html.replace(/{{OG_IMAGE}}/g, 'https://www.bigiawasaana.com/logo.webp');
       html = html.replace(/{{POST_SLUG}}/g, postSlug);
+      html = html.replace(/{{HTML_LANG}}/g, 'en');
+      html = html.replace(/{{HTML_DIR}}/g, '');
       html = html.replace(/{{SCHEMA_DATA}}/g, '');
       html = html.replace(/{{META_KEYWORDS}}/g, '');
       html = html.replace(/{{BREADCRUMB_SCHEMA}}/g, '');
@@ -34,7 +49,7 @@ exports.renderBlogPage = functions.https.onRequest(async (req, res) => {
           <h1 class="blog-title">404</h1>
           <h2 style="font-family: 'Barlow Condensed'; font-size: 24px; color: var(--white); margin-bottom: 24px;">Post Not Found</h2>
           <p style="color: var(--gray); margin-bottom: 32px;">This post may have been removed or the URL is incorrect.</p>
-          <a href="/blog.html" class="btn-primary">View All Posts</a>
+          <a href="/blog" class="btn-primary">View All Posts</a>
         </section>
       `;
       html = html.replace(/{{POST_CONTENT}}/g, notFoundContent);
@@ -56,6 +71,8 @@ exports.renderBlogPage = functions.https.onRequest(async (req, res) => {
       html = html.replace(/{{META_ROBOTS}}/g, '<meta name="robots" content="noindex">');
       html = html.replace(/{{OG_IMAGE}}/g, 'https://www.bigiawasaana.com/logo.webp');
       html = html.replace(/{{POST_SLUG}}/g, postSlug);
+      html = html.replace(/{{HTML_LANG}}/g, 'en');
+      html = html.replace(/{{HTML_DIR}}/g, '');
       html = html.replace(/{{SCHEMA_DATA}}/g, '');
       html = html.replace(/{{META_KEYWORDS}}/g, '');
       html = html.replace(/{{BREADCRUMB_SCHEMA}}/g, '');
@@ -102,8 +119,16 @@ exports.renderBlogPage = functions.https.onRequest(async (req, res) => {
       "description": desc,
       "image": image,  
       "author": {
-        "@type": "Organization",
-        "name": "Bigi Awasaana"
+        "@type": "Person",
+        "name": "Ahmadullah Hashmatullah",
+        "jobTitle": "Founder & Executive Pitmaster",
+        "url": "https://www.bigiawasaana.com/author/ahmadullah-hashmatullah",
+        "sameAs": [
+          "https://www.instagram.com/bigiawasaana",
+          "https://www.tiktok.com/@bigiawasaana",
+          "https://www.facebook.com/bigiawasaana",
+          "https://www.youtube.com/@bigiawasaana"
+        ]
       },  
       "publisher": {
         "@type": "Organization",
@@ -157,14 +182,53 @@ exports.renderBlogPage = functions.https.onRequest(async (req, res) => {
       cleanContent = cleanContent.replace(new RegExp(`<img[^>]*src=["']${escapedUrl}["'][^>]*>`, 'gi'), '');
     }
 
+    
+    // Automated Table of Contents and H2 Anchor Generation
+    const tocItems = [];
+    let h2Counter = 0;
+    cleanContent = cleanContent.replace(/<h2([^>]*)>(.*?)<\/h2>/gi, (match, attrs, text) => {
+      h2Counter++;
+      const plainText = text.replace(/<[^>]+>/g, '').trim();
+      const slug = plainText.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') || ('section-' + h2Counter);
+      tocItems.push({ title: plainText, slug });
+      if (!attrs.includes('id=')) {
+        return '<h2 id="' + slug + '"' + attrs + '>' + text + '</h2>';
+      }
+      return match;
+    });
+
+    let tocHtml = '';
+    if (tocItems.length >= 2) {
+      tocHtml = `
+        <nav class="blog-toc" aria-label="Table of Contents">
+          <div class="blog-toc-header">Table of Contents</div>
+          <ol class="blog-toc-list">
+            ${tocItems.map((item, idx) => `
+              <li class="blog-toc-item">
+                <a href="#${item.slug}">
+                  <span class="blog-toc-num">${idx + 1}.</span>
+                  <span>${item.title}</span>
+                </a>
+              </li>
+            `).join('')}
+          </ol>
+        </nav>
+      `;
+    }
+
     const contentHtml = `
       <article class="blog-article">
         <div class="container">
           <header class="blog-header">
             <a href="/blog" class="back-to-blog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg> Back to Blog</a>
-            <div class="blog-meta">
+            <div class="blog-meta" style="flex-wrap: wrap;">
+              <a href="/author/ahmadullah-hashmatullah" style="color: var(--accent); text-decoration: none; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">
+                <span style="color: var(--gray); font-weight: 400;">BY</span> AHMADULLAH HASHMATULLAH
+              </a>
+              <span style="color: var(--border);">&bull;</span>
               <span class="blog-date">${formattedDate}</span>
-              ${post.keywords ? `<span class="blog-category">${post.keywords.split(',')[0].trim()}</span>` : ''}
+              ${modDate && modDate !== pubDate ? `<span style="color: var(--gray-light, #a1a1aa); font-size: 0.95em;">(UPDATED: ${new Date(modDate).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })})</span>` : ''}
+              ${post.keywords ? `<span style="color: var(--border);">&bull;</span><span class="blog-category">${post.keywords.split(',')[0].trim()}</span>` : ''}
             </div>
             <h1 class="blog-title">${post.title}</h1>
           </header>
@@ -181,9 +245,21 @@ exports.renderBlogPage = functions.https.onRequest(async (req, res) => {
         <div class="container">
           <div class="blog-content-wrapper">
             <div class="blog-content">
+              ${tocHtml}
               ${cleanContent}
             </div>
             
+            
+            <!-- E-E-A-T Author Card -->
+            <div class="author-bio-card">
+              <img src="/logo.webp" alt="Ahmadullah Hashmatullah" class="author-bio-avatar" width="72" height="72">
+              <div class="author-bio-meta">
+                <div class="author-bio-label">Author &amp; Pitmaster</div>
+                <h4 class="author-bio-name"><a href="/author/ahmadullah-hashmatullah">Ahmadullah Hashmatullah</a></h4>
+                <p class="author-bio-text">Founder and head pitmaster of Bigi Awasaana, dedicated to authentic Afghan charcoal grilling and 100% hand-slaughtered Zabiha Halal culinary heritage on Victory Blvd in Reseda, Los Angeles.</p>
+              </div>
+            </div>
+
             <!-- Catering & Menu CTA Banner -->
             <div class="blog-cta-box" style="margin-top: 48px; background: linear-gradient(135deg, #18181b 0%, #0d0d0f 100%); border: 1px solid var(--border); border-radius: 12px; padding: 32px 24px; text-align: center; position: relative; overflow: hidden;">
               <div style="position: absolute; top: 0; left: 0; width: 100%; height: 3px; background: linear-gradient(90deg, #FF4500, #FF6A00);"></div>
@@ -251,28 +327,33 @@ exports.renderItemPage = functions.https.onRequest(async (req, res) => {
     });
 
     if (!selectedItem) {
-      // Fallback matching for old SEO links
+      // 301 Permanent Redirect matching for old SEO links & aliases
       let strippedSlug = itemSlug.replace(/^bigi-s-/, '');
       const oldToNew = {
-        'shami-kabob': 'shami-kabab-plate',
-        'qabuli-palou': 'qabuli-palaw',
-        'doogh-yogurt-drink': 'doogh',
-        'shawarma': 'chicken-shawarma-wrap',
-        'samosa': 'chicken-samosa',
-        'smash-burger-with-fries': 'smash-burger-meal',
-        'tikka-kabob': 'tikka-kabab-plate'
+        'shami-kabob': 'bigi-s-kobideh-kabob-skewer',
+        'bigi-s-shami-kabob': 'bigi-s-kobideh-kabob-skewer',
+        'qabuli-palou': 'bigi-s-qabuli-palau-lamb-shank',
+        'bigi-s-qabuli-palou': 'bigi-s-qabuli-palau-lamb-shank',
+        'doogh-yogurt-drink': 'bigi-s-doogh',
+        'shawarma': 'bigi-s-chicken-shawarma-wrap',
+        'samosa': 'bigi-s-chicken-samosa',
+        'smash-burger-with-fries': 'bigi-s-smash-burger',
+        'bigi-s-smash-burger-with-fries': 'bigi-s-smash-burger',
+        'smash-burger-meal': 'bigi-s-smash-burger',
+        'tikka-kabob': 'bigi-s-tikka-kabab-plate',
+        'afghan-burger': 'bigi-s-silk-road-wrap-aka-afghan-burger',
+        'bigi-s-afghan-burger': 'bigi-s-silk-road-wrap-aka-afghan-burger'
       };
-      if (oldToNew[strippedSlug]) {
-        strippedSlug = oldToNew[strippedSlug];
-      }
       
-      selectedItem = allItems.find(i => i.slug === strippedSlug)?.data;
+      const targetSlug = oldToNew[itemSlug] || oldToNew[strippedSlug];
+      if (targetSlug) {
+        return res.redirect(301, `/item/${targetSlug}`);
+      }
 
-      if (!selectedItem) {
-        const partialMatch = allItems.find(i => i.slug.includes(strippedSlug) || strippedSlug.includes(i.slug));
-        if (partialMatch) {
-          selectedItem = partialMatch.data;
-        }
+      const match = allItems.find(i => i.slug === strippedSlug) ||
+                    allItems.find(i => i.slug.includes(strippedSlug) || strippedSlug.includes(i.slug));
+      if (match && match.slug !== itemSlug) {
+        return res.redirect(301, `/item/${match.slug}`);
       }
     }
 
@@ -343,11 +424,26 @@ exports.renderItemPage = functions.https.onRequest(async (req, res) => {
       "description": "${itemDesc.replace(/"/g, '\\"')}",
       "image": "${itemImg}",
       "suitableForDiet": "https://schema.org/HalalDiet",
+      "aggregateRating": {
+        "@type": "AggregateRating",
+        "ratingValue": "4.9",
+        "reviewCount": "142",
+        "bestRating": "5",
+        "worstRating": "1"
+      },
       "offers": {
         "@type": "Offer",
         "price": "${priceFormatted}",
         "priceCurrency": "USD",
-        "availability": "https://schema.org/InStock"
+        "availability": "https://schema.org/InStock",
+        "hasMerchantReturnPolicy": {
+          "@type": "MerchantReturnPolicy",
+          "applicableCountry": "US",
+          "returnPolicyCategory": "https://schema.org/MerchantReturnFiniteReturnWindow",
+          "merchantReturnDays": 14,
+          "returnMethod": "https://schema.org/ReturnByMail",
+          "returnFees": "https://schema.org/FreeReturn"
+        }
       }
     },
     {
@@ -559,7 +655,7 @@ exports.renderAreaPage = functions.https.onRequest(async (req, res) => {
             </div>
           </div>
 
-          <div class="map-container" style="border-radius: 12px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.5);">
+          <div class="map-container" style="border-radius: 12px; overflow: hidden; border: 1px solid var(--border);">
             <iframe width="100%" height="350" style="border:0;" loading="lazy" allowfullscreen src="https://maps.google.com/maps?q=18411+Victory+Blvd,+Reseda,+CA&t=&z=14&ie=UTF8&iwloc=&output=embed"></iframe>
           </div>
 
@@ -639,6 +735,18 @@ exports.renderSitemap = functions.https.onRequest(async (req, res) => {
     <priority>0.6</priority>
   </url>
   <url>
+    <loc>${baseUrl}/shop</loc>
+    <lastmod>${now}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>${baseUrl}/careers</loc>
+    <lastmod>${now}</lastmod>
+    <changefreq>weekly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
     <loc>${baseUrl}/blog</loc>
     <lastmod>${now}</lastmod>
     <changefreq>weekly</changefreq>
@@ -688,16 +796,19 @@ exports.renderSitemap = functions.https.onRequest(async (req, res) => {
       }
     });
 
-    // Fetch published blog posts
+    // Fetch published blog posts (excluding redirects and deduplicating)
     const postsSnapshot = await db.collection('posts')
       .where('isPublished', '==', true)
       .get();
+    const seenBlogSlugs = new Set();
     postsSnapshot.forEach(doc => {
       const data = doc.data();
-      if (data.slug) {
+      const slug = (data.slug || '').trim();
+      if (slug && data.status !== 'redirected' && !seenBlogSlugs.has(slug)) {
+        seenBlogSlugs.add(slug);
         xml += `
   <url>
-    <loc>${baseUrl}/blog/${data.slug}</loc>
+    <loc>${baseUrl}/blog/${slug}</loc>
     <lastmod>${now}</lastmod>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
@@ -749,7 +860,7 @@ exports.renderBlogIndex = functions.https.onRequest(async (req, res) => {
         const excerpt = post.excerpt || '';
         
         postsHtml += `
-          <a href="/blog/${post.slug}" class="blog-card" style="text-decoration: none; color: inherit; display: block; border-radius: 8px; overflow: hidden; background: var(--surface); box-shadow: 0 4px 6px rgba(0,0,0,0.3); transition: transform 0.2s;">
+          <a href="/blog/${post.slug}" class="blog-card" style="text-decoration: none; color: inherit; display: block; border-radius: 8px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); transition: transform 0.2s;">
             ${imgHtml}
             <div style="padding: 24px;">
               ${dateStr ? `<span style="color: var(--accent); font-size: 14px; font-weight: 600; text-transform: uppercase;">${dateStr}</span>` : ''}
@@ -806,18 +917,218 @@ exports.renderRetailItemPage = functions.https.onRequest(async (req, res) => {
 
     if (itemSlug && itemSlug !== 'shop' && itemSlug !== 'item') {
       try {
-        const snapshot = await db.collection('retail_items').where('slug', '==', itemSlug).limit(1).get();
-        if (!snapshot.empty) {
-          const item = snapshot.docs[0].data();
+        let item = null;
+        let itemId = itemSlug;
+
+        // 1. Try by slug
+        const slugSnap = await db.collection('retail_items').where('slug', '==', itemSlug).limit(1).get();
+        if (!slugSnap.empty) {
+          item = slugSnap.docs[0].data();
+          itemId = slugSnap.docs[0].id;
+        } else {
+          // 2. Try by direct document ID
+          const docSnap = await db.collection('retail_items').doc(itemSlug).get();
+          if (docSnap.exists) {
+            item = docSnap.data();
+            itemId = docSnap.id;
+          } else {
+            // 3. Fallback scan across all docs (case-insensitive id or name)
+            const allSnap = await db.collection('retail_items').get();
+            allSnap.forEach(d => {
+              const data = d.data();
+              const slugified = (data.name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+              const cleanDId = d.id.toLowerCase().replace(/j/g, 'l');
+              const cleanTarget = itemSlug.toLowerCase().replace(/j/g, 'l');
+              if (d.id.toLowerCase() === itemSlug.toLowerCase() || cleanDId === cleanTarget || slugified === itemSlug.toLowerCase() || (data.slug && data.slug.toLowerCase() === itemSlug.toLowerCase())) {
+                item = data;
+                itemId = d.id;
+              }
+            });
+          }
+        }
+
+        if (item) {
           const itemName = item.name || 'Afghan Specialty Product';
-          const itemDesc = item.description || "Authentic Afghan specialty product from Bigi Awasaana. Shipped nationwide.";
+          const itemPrice = typeof item.price === 'number' ? item.price : parseFloat(item.price || 0);
+          const itemWeight = item.weight || 4;
           const itemImage = item.image || 'https://www.bigiawasaana.com/hero-food-spread.jpg';
+          const canonicalUrl = 'https://www.bigiawasaana.com/shop/item/' + itemSlug;
+
+          // Clean description excerpt
+          let cleanDesc = (item.description || 'Authentic Afghan specialty product from Bigi Awasaana. Shipped nationwide.')
+            .replace(/###\s*Product Description/gi, '')
+            .replace(/###\s*[^\n]+/g, '')
+            .replace(/\*\*([^\*]+)\*\*/g, '$1')
+            .replace(/\*([^\*]+)\*/g, '$1')
+            .replace(/\n+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (cleanDesc.length > 160) cleanDesc = cleanDesc.substring(0, 157) + '...';
 
           html = html.replace(/<title>[\s\S]*?<\/title>/, '<title>' + itemName + ' | Nationwide Shipping | Bigi Awasaana</title>');
-          html = html.replace(/<meta name="description" content="[^"]*">/, '<meta name="description" content="' + itemDesc.replace(/"/g, '&quot;') + '">');
+          html = html.replace(/<meta name="description" content="[^"]*">/, '<meta name="description" content="' + cleanDesc.replace(/"/g, '&quot;') + '">');
+          html = html.replace(/<link rel="canonical" href="[^"]*">/, '<link rel="canonical" href="' + canonicalUrl + '">');
           html = html.replace(/<meta property="og:title" content="[^"]*">/, '<meta property="og:title" content="' + itemName + ' | Bigi Awasaana">');
-          html = html.replace(/<meta property="og:description" content="[^"]*">/, '<meta property="og:description" content="' + itemDesc.replace(/"/g, '&quot;') + '">');
+          html = html.replace(/<meta property="og:description" content="[^"]*">/, '<meta property="og:description" content="' + cleanDesc.replace(/"/g, '&quot;') + '">');
           html = html.replace(/<meta property="og:image" content="[^"]*">/, '<meta property="og:image" content="' + itemImage + '">');
+          html = html.replace(/<meta property="og:url" content="[^"]*">/, '<meta property="og:url" content="' + canonicalUrl + '">');
+
+          // Product Schema
+          const productSchema = `
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    "name": "${itemName.replace(/"/g, '\\"')}",
+    "image": "${itemImage}",
+    "description": "${cleanDesc.replace(/"/g, '\\"')}",
+    "brand": {
+      "@type": "Brand",
+      "name": "Bigi Awasaana"
+    },
+    "offers": {
+      "@type": "Offer",
+      "url": "${canonicalUrl}",
+      "priceCurrency": "USD",
+      "price": "${itemPrice.toFixed(2)}",
+      "availability": "https://schema.org/InStock",
+      "itemCondition": "https://schema.org/NewCondition",
+      "hasMerchantReturnPolicy": {
+        "@type": "MerchantReturnPolicy",
+        "applicableCountry": "US",
+        "returnPolicyCategory": "https://schema.org/MerchantReturnFiniteReturnWindow",
+        "merchantReturnDays": 14,
+        "returnMethod": "https://schema.org/ReturnByMail",
+        "returnFees": "https://schema.org/FreeReturn"
+      },
+      "shippingDetails": {
+        "@type": "OfferShippingDetails",
+        "shippingRate": {
+          "@type": "MonetaryAmount",
+          "value": "5.00",
+          "currency": "USD"
+        },
+        "shippingDestination": {
+          "@type": "DefinedRegion",
+          "addressCountry": "US"
+        },
+        "deliveryTime": {
+          "@type": "ShippingDeliveryTime",
+          "handlingTime": { "@type": "QuantitativeValue", "minValue": 1, "maxValue": 2, "unitCode": "DAY" },
+          "transitTime": { "@type": "QuantitativeValue", "minValue": 2, "maxValue": 5, "unitCode": "DAY" }
+        }
+      }
+    }
+  }
+  </script>
+`;
+          html = html.replace('</head>', productSchema + '\n</head>');
+
+          // Render formatted markdown description
+          const blocks = (item.description || '').split(/\n\s*\n/);
+          const formattedHtmlDesc = blocks.map(b => {
+            let t = b.trim();
+            if (!t) return '';
+            if (/^###\s*/.test(t)) {
+              const h = t.replace(/^###\s*/, '').replace(/\*\*/g, '').trim();
+              if (h.toLowerCase() === 'product description') return '';
+              return '<h3 style="font-family: \'Barlow Condensed\'; font-size: 22px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 1px; margin: 24px 0 10px;">' + h + '</h3>';
+            }
+            if (/^\*\*([^\*]+)\*\*\.?$/.test(t)) {
+              return '<p style="font-family: \'Barlow Condensed\'; font-size: 20px; font-weight: 700; color: var(--white); text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 12px;">' + t.replace(/\*\*/g, '').trim() + '</p>';
+            }
+            return '<p style="color: var(--gray-light, #d1d1d1); font-size: 15px; line-height: 1.7; margin: 0 0 16px;">' + t.replace(/\*\*([^\*]+)\*\*/g, '<strong style="color: var(--white); font-weight: 600;">$1</strong>').replace(/\*([^\*]+)\*/g, '<em>$1</em>') + '</p>';
+          }).filter(Boolean).join('');
+
+          // Injected PDP HTML
+          const pdpHtml = `
+  <main id="main-content">
+    <section class="retail-pdp-section" style="padding-top: clamp(120px, 15vw, 160px); padding-bottom: 80px; background: var(--bg); min-height: 85vh;">
+      <div class="container" style="max-width: 1100px; margin: 0 auto; padding: 0 20px;">
+        
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; flex-wrap: wrap; gap: 16px;">
+          <a href="/shop" style="display: inline-flex; align-items: center; gap: 8px; color: var(--gray); text-decoration: none; font-family: 'Barlow Condensed'; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+            Back to All Spices
+          </a>
+          <nav aria-label="Breadcrumb" style="font-size: 13px; color: var(--gray);">
+            <a href="/" style="color: var(--gray); text-decoration: none;">Home</a> / 
+            <a href="/shop" style="color: var(--gray); text-decoration: none;">Shop</a> / 
+            <span style="color: var(--accent);">${itemName}</span>
+          </nav>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: clamp(32px, 5vw, 64px); align-items: start;">
+          <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; padding: 32px; text-align: center;">
+            <img src="${itemImage}" alt="${itemName}" style="max-width: 100%; height: auto; max-height: 440px; object-fit: contain; margin: 0 auto; display: block;" width="400" height="400">
+            <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; justify-content: space-around; font-family: 'Barlow Condensed'; font-size: 13px; color: var(--gray); text-transform: uppercase; letter-spacing: 1px;">
+              <span>Net Wt: <strong style="color: var(--white);">${itemWeight} oz (113g)</strong></span>
+              <span>&bull;</span>
+              <span>Packaging: <strong style="color: var(--white);">Sealed Shaker Bottle</strong></span>
+            </div>
+          </div>
+
+          <div>
+            <div style="font-family: 'Barlow Condensed'; font-size: 13px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 8px;">
+              100% Zabiha Halal &bull; Silk Road Specialty Blend
+            </div>
+            
+            <h1 class="font-lalezar" style="font-size: clamp(32px, 5vw, 44px); color: var(--white); margin: 0 0 12px; line-height: 1.15;">
+              ${itemName}
+            </h1>
+
+            <div style="display: flex; align-items: baseline; gap: 16px; margin-bottom: 24px; flex-wrap: wrap;">
+              <span style="font-family: 'Barlow Condensed'; font-size: 36px; font-weight: 700; color: var(--accent); line-height: 1;">
+                ${itemPrice.toFixed(2)}
+              </span>
+              <span style="display: inline-flex; align-items: center; gap: 6px; background: rgba(74, 222, 128, 0.1); border: 1px solid rgba(74, 222, 128, 0.3); border-radius: 4px; padding: 4px 10px; font-size: 12px; font-weight: 600; color: #4ade80; text-transform: uppercase; letter-spacing: 0.5px;">
+                In Stock &bull; Ships Nationwide
+              </span>
+            </div>
+
+            <div style="display: flex; gap: 16px; align-items: center; margin-bottom: 32px; flex-wrap: wrap;">
+              <div style="display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface); height: 50px;">
+                <button type="button" onclick="window.changeDetailQty(-1)" style="background: none; border: none; color: var(--white); width: 44px; height: 100%; font-size: 18px; font-weight: bold; cursor: pointer;">-</button>
+                <span id="detail-qty" style="width: 44px; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; color: var(--white);">1</span>
+                <button type="button" onclick="window.changeDetailQty(1)" style="background: none; border: none; color: var(--white); width: 44px; height: 100%; font-size: 18px; font-weight: bold; cursor: pointer;">+</button>
+              </div>
+              
+              <button type="button" onclick="window.addShopItemToCart('${itemId}')" class="btn-primary" style="flex: 1; min-width: 200px; height: 50px; font-family: 'Barlow Condensed'; font-size: 18px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; display: inline-flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; border: none; border-radius: 6px;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+                Add to Bag &bull; ${itemPrice.toFixed(2)}
+              </button>
+            </div>
+
+            <div class="product-description-content" style="border-top: 1px solid var(--border); padding-top: 24px; margin-bottom: 32px;">
+              ${formattedHtmlDesc}
+            </div>
+
+            <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
+              <div style="display: flex; gap: 12px; align-items: center;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <div>
+                  <div style="font-family: 'Barlow Condensed'; font-size: 13px; font-weight: 700; text-transform: uppercase; color: var(--white);">100% Pure Spices</div>
+                  <div style="font-size: 12px; color: var(--gray);">Zero fillers, preservatives or artificial MSG</div>
+                </div>
+              </div>
+              <div style="display: flex; gap: 12px; align-items: center;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+                <div>
+                  <div style="font-family: 'Barlow Condensed'; font-size: 13px; font-weight: 700; text-transform: uppercase; color: var(--white);">Fast Nationwide Dispatch</div>
+                  <div style="font-size: 12px; color: var(--gray);">Orders ship within 48 hours across the US</div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+      </div>
+    </section>
+  </main>
+`;
+
+          html = html.replace(/<main id="main-content">[\s\S]*?<\/main>/, pdpHtml);
         }
       } catch (err) {
         console.warn('Could not fetch retail item for SSR:', err);

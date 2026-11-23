@@ -1,5 +1,5 @@
 import { showToast } from './orders.js';
-import { state } from './shared.js';
+import { state, toLaDateKey } from './shared.js';
 import { db } from '../firebase.js';
 import { collection, query, orderBy, onSnapshot, doc, getDoc, setDoc, deleteDoc, serverTimestamp, where } from 'firebase/firestore';
 
@@ -135,10 +135,10 @@ export async function loadProfitData() {
   }
   updateFixedCostsSummaryUI();
 
-  // Set default date for sales entry
-  const today = new Date().toISOString().split('T')[0];
+  // Set default date for sales entry (pinned to America/Los_Angeles)
+  const today = toLaDateKey(new Date());
   const dsDate = document.getElementById('ds-date');
-  if (dsDate) dsDate.value = today;
+  if (dsDate && !dsDate.value) dsDate.value = today;
 
   // Listen for Sales Logs
   if (salesProfitUnsub) salesProfitUnsub();
@@ -210,13 +210,14 @@ export function updateProfitDashboard() {
     }
   });
 
-  // 1b. Auto-sync completed online orders from state.orders
+  // 1b. Auto-sync completed online orders from state.orders (using LA timezone date keys)
   if (state.orders && state.orders.length > 0) {
     state.orders.forEach(o => {
       if (o.status !== 'completed') return;
       const oDate = o.date;
       if (!oDate || oDate < thirtyDaysAgo) return;
-      const dateStr = oDate.toISOString().split('T')[0];
+      const dateStr = toLaDateKey(oDate);
+      if (!dateStr) return;
       if (!dailyData[dateStr]) dailyData[dateStr] = { sales: 0, onlineOrders: 0, expenses: 0 };
       dailyData[dateStr].sales += (o.total || 0);
       dailyData[dateStr].onlineOrders += (o.total || 0);
@@ -226,7 +227,7 @@ export function updateProfitDashboard() {
   // Show online orders hint on the daily sales form
   const dsHint = document.getElementById('ds-online-hint');
   if (dsHint) {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = toLaDateKey(new Date());
     const todayOnline = dailyData[todayStr]?.onlineOrders || 0;
     dsHint.textContent = todayOnline > 0 ? `Online orders today: $${todayOnline.toFixed(2)} (auto-included)` : '';
   }
@@ -244,7 +245,7 @@ export function updateProfitDashboard() {
   for (let i = 29; i >= 0; i--) {
     const d = new Date();
     d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split('T')[0];
+    const dateStr = toLaDateKey(d);
     if (!dailyData[dateStr]) dailyData[dateStr] = { sales: 0, expenses: 0 };
   }
 
@@ -518,7 +519,7 @@ export function updateProfitDashboard() {
             align: 'end',
             labels: {
               color: tickColor,
-              font: { size: 12, family: "'Outfit', sans-serif" },
+              font: { size: 12, family: "'Plus Jakarta Sans', sans-serif" },
               usePointStyle: true,
               boxWidth: 8,
               boxHeight: 8,
@@ -610,7 +611,8 @@ export function updateProfitDashboard() {
   const dowCount = [0, 0, 0, 0, 0, 0, 0];
   
   sortedDates.forEach(dateStr => {
-    const d = new Date(dateStr + 'T12:00:00');
+    const d = dateStr.includes('T') ? new Date(dateStr) : new Date(dateStr + 'T12:00:00');
+    if (isNaN(d.getTime())) return;
     // getDay(): 0=Sun, 1=Mon, ..., 6=Sat
     // We want 0=Mon, 6=Sun
     let dayIdx = d.getDay() - 1;
@@ -690,7 +692,8 @@ export function updateProfitDashboard() {
   let thisSales = 0, thisExp = 0, lastSales = 0, lastExp = 0;
 
   Object.keys(dailyData).forEach(dateStr => {
-    const d = new Date(dateStr + 'T12:00:00');
+    const d = dateStr.includes('T') ? new Date(dateStr) : new Date(dateStr + 'T12:00:00');
+    if (isNaN(d.getTime())) return;
     if (d >= thisWeekStart) {
       thisSales += dailyData[dateStr].sales;
       thisExp += dailyData[dateStr].expenses + dailyFixedCost;

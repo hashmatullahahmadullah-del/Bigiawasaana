@@ -69,13 +69,14 @@ async function runAudit() {
   const posts = [];
   snap.forEach(doc => {
     const d = doc.data();
+    if (d.status === 'redirected' || d.isPublished === false) return;
     posts.push({
       id: doc.id,
-      slug: d.slug,
+      slug: d.slug || doc.id,
       title: d.title || '',
       keywords: d.keywords || '',
       excerpt: d.excerpt || '',
-      isPublished: d.isPublished !== false
+      isPublished: true
     });
   });
 

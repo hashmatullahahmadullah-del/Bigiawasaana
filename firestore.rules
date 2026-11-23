@@ -4,13 +4,17 @@ service cloud.firestore {
     
     function isAdmin() {
       return request.auth != null && (
-        request.auth.token.email.matches('(?i)^bigiawasaana@gmail\\.com$') ||
-        request.auth.token.email.matches('(?i)^admin@bigiawasaana\\.com$')
+        ('email' in request.auth.token && (
+          request.auth.token.email.matches('(?i)^bigiawasaana@gmail\\.com$') ||
+          request.auth.token.email.matches('(?i)^bigiawasaanallc@gmail\\.com$') ||
+          request.auth.token.email.matches('(?i)^admin@bigiawasaana\\.com$')
+        )) ||
+        ('admin' in request.auth.token && request.auth.token.admin == true)
       );
     }
 
     function isKds() {
-      return request.auth != null && request.auth.token.kds == true;
+      return request.auth != null && 'kds' in request.auth.token && request.auth.token.kds == true;
     }
 
     function isAdminOrKds() {
@@ -45,17 +49,20 @@ service cloud.firestore {
       allow list: if isAdminOrKds();
       
       // Only admins or KDS can update or delete
-      // Allow status changes OR kdsHidden toggle (used by KDS dismiss button)
-      allow update: if isAdminOrKds()
-        && (request.resource.data.status in ['pending', 'preparing', 'ready', 'completed', 'scheduled', 'canceled']
-            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['kdsHidden', 'updatedAt']));
+      // KDS is strictly restricted to updating status, kdsHidden, and updatedAt (cannot touch price, cards, or customer data)
+      // Admins can perform full updates
+      allow update: if isAdmin()
+        || (isKds()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'kdsHidden', 'updatedAt'])
+            && (!('status' in request.resource.data) || request.resource.data.status in ['pending', 'preparing', 'ready', 'completed', 'scheduled', 'canceled']));
             
       allow delete: if isAdmin();
     }
 
     // Settings Collection
     match /settings/{doc} {
-      allow read: if doc in ['pickupConfig', 'popup', 'cart_promo', 'tv_promo', 'tv_display', 'kds', 'loyalty', 'fixed_costs'] || isAdmin();
+      // Sensitive docs like 'kds' (holding the KDS access PIN) are strictly admin-only.
+      allow read: if doc in ['pickupConfig', 'popup', 'cart_promo', 'tv_promo', 'tv_display', 'loyalty', 'fixed_costs'] || isAdmin();
       allow write: if isAdmin();
     }
     
@@ -79,6 +86,22 @@ service cloud.firestore {
                     && request.resource.data.details.size() < 2000;
       allow read, update, delete: if isAdmin(); // Only admins can view and manage
     }
+
+    // Job Applications Collection (Careers Page)
+    match /job_applications/{appId} {
+      allow create: if request.resource.data.keys().hasAll(['fullName', 'phone', 'email', 'position', 'createdAt'])
+                    && request.resource.data.fullName is string
+                    && request.resource.data.fullName.size() > 0
+                    && request.resource.data.fullName.size() < 100
+                    && request.resource.data.phone is string
+                    && request.resource.data.phone.size() > 0
+                    && request.resource.data.phone.size() < 30
+                    && request.resource.data.email is string
+                    && request.resource.data.email.size() > 0
+                    && request.resource.data.email.size() < 100
+                    && request.resource.data.position is string;
+      allow read, update, delete: if isAdmin(); // Only admins can view and manage
+    }
     
     // Catering Quotes Collection (Admin Managed; Public client direct access denied)
     match /catering_quotes/{quote} {
@@ -98,6 +121,12 @@ service cloud.firestore {
 
     // Catering Package Templates Collection (Public read, Authenticated Admin write)
     match /catering_package_templates/{template} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Catering Popular Preset Packages (Public read, Authenticated Admin write)
+    match /catering_packages/{pkg} {
       allow read: if true;
       allow write: if isAdmin();
     }
@@ -207,6 +236,51 @@ service cloud.firestore {
     
     // Customers Collection (Managed via Cloud Functions; Admin view/manage)
     match /customers/{customer} {
+      allow read, write: if isAdmin();
+    }
+
+    // POS Drafts Collection (Persistent register drafts, Admin / Employee managed)
+    match /pos_drafts/{draftId} {
+      allow read, write: if isAdmin();
+    }
+
+    // POS Device Registration, Pairing Codes & Customer Checkout Sessions (Admin / Server Managed)
+    match /pos_devices/{deviceId} {
+      allow read, write: if isAdmin();
+    }
+    match /pos_pairing_codes/{code} {
+      allow read, write: if isAdmin();
+    }
+    match /pos_checkout_sessions/{sessionId} {
+      allow read, write: if isAdmin();
+    }
+    match /pos_simulated_orders/{orderId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Payroll & Tax Filings Collections (Strictly Admin Only)
+    match /payroll_employees/{employeeId} {
+      allow read, write: if isAdmin();
+    }
+    match /payroll_timecards/{timecardId} {
+      allow read, write: if isAdmin();
+    }
+    match /payroll_runs/{runId} {
+      allow read, write: if isAdmin();
+    }
+    match /payroll_paystubs/{stubId} {
+      allow read, write: if isAdmin();
+    }
+    match /payroll_tax_liabilities/{periodKey} {
+      allow read, write: if isAdmin();
+    }
+    match /payroll_tax_filings/{filingId} {
+      allow read, write: if isAdmin();
+    }
+    match /payroll_tax_form_overrides/{overrideId} {
+      allow read, write: if isAdmin();
+    }
+    match /payroll_audit_logs/{logId} {
       allow read, write: if isAdmin();
     }
     

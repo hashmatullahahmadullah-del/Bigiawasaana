@@ -48,6 +48,7 @@ exports.refundSquarePayment = require('./orders').refundSquarePayment;
 
 exports.getOrderTracking = require('./orders').getOrderTracking;
 exports.getReorderItems = require('./orders').getReorderItems;
+exports.getWaitTimeForecast = require('./orders').getWaitTimeForecast;
 
 // Catering Quote & Payment System
 exports.lookupCustomerQuote = require('./catering-quotes').lookupCustomerQuote;
@@ -61,8 +62,62 @@ exports.convertPackageRequestToQuote = require('./catering-packages').convertPac
 
 // Catering Agreements, Waivers & Penalty System
 exports.createCateringWaiver = require('./catering-agreements').createCateringWaiver;
+exports.updateCateringWaiver = require('./catering-agreements').updateCateringWaiver;
 exports.lookupCateringWaiver = require('./catering-agreements').lookupCateringWaiver;
 exports.signCateringWaiver = require('./catering-agreements').signCateringWaiver;
 exports.payWaiverDeposit = require('./catering-agreements').payWaiverDeposit;
 exports.markWaiverCashReceived = require('./catering-agreements').markWaiverCashReceived;
+exports.updateCustomerCateringRequests = require('./catering-agreements').updateCustomerCateringRequests;
+exports.sendCateringWaiverEmail = require('./catering-agreements').sendCateringWaiverEmail;
+
+// Payroll, CA Pay Stubs, & Tax Filing System
+exports.syncSquarePayrollData = require('./payroll').syncSquarePayrollData;
+exports.approvePayrollRun = require('./payroll').approvePayrollRun;
+exports.voidPayrollRun = require('./payroll').voidPayrollRun;
+exports.sendPayStubEmails = require('./payroll').sendPayStubEmails;
+exports.submitOrRecordTaxFiling = require('./payroll').submitOrRecordTaxFiling;
+exports.checkPayrollTaxDeadlinesCron = require('./payroll').checkPayrollTaxDeadlinesCron;
+
+// Employee Time Clock & Meal Break System (CA Labor Code Compliant)
+exports.getEmployeeClockStatus = require('./payroll').getEmployeeClockStatus;
+exports.clockInEmployee = require('./payroll').clockInEmployee;
+exports.recordBreakPunch = require('./payroll').recordBreakPunch;
+exports.clockOutEmployee = require('./payroll').clockOutEmployee;
+exports.syncTimecardsToPayroll = require('./payroll').syncTimecardsToPayroll;
+exports.adjustTimecardManager = require('./payroll').adjustTimecardManager;
+
+// Employee Self-Service Portal & Careers Application Engine
+exports.employeePortalLogin = require('./payroll').employeePortalLogin;
+exports.getEmployeePortalData = require('./payroll').getEmployeePortalData;
+exports.submitJobApplication = require('./payroll').submitJobApplication;
+
+// Bigi Awasaana POS System (Phase 2 & 3 Server Authority, Pairing & Checkout Sessions)
+exports.validateAndSavePosDraft = require('./pos').validateAndSavePosDraft;
+exports.claimPosDraft = require('./pos').claimPosDraft;
+exports.releasePosDraft = require('./pos').releasePosDraft;
+exports.cancelPosDraft = require('./pos').cancelPosDraft;
+exports.listPosDrafts = require('./pos').listPosDrafts;
+exports.submitPosOrder = require('./pos').submitPosOrder;
+exports.createDevicePairingCode = require('./pos').createDevicePairingCode;
+exports.completeDevicePairing = require('./pos').completeDevicePairing;
+exports.createPosCheckoutSession = require('./pos').createPosCheckoutSession;
+exports.confirmSessionTipAndTotal = require('./pos').confirmSessionTipAndTotal;
+exports.updatePosCheckoutSession = require('./pos').updatePosCheckoutSession;
+exports.completePosCheckoutPayment = require('./pos').completePosCheckoutPayment;
+exports.recordDeviceHeartbeat = require('./pos').recordDeviceHeartbeat;
+exports.getDeviceStatus = require('./pos').getDeviceStatus;
+exports.getActiveCheckoutSessionForDevice = require('./pos').getActiveCheckoutSessionForDevice;
+exports.posDeviceApi = require('./pos').posDeviceApi;
+exports.cancelPosCheckoutSession = require('./pos').cancelPosCheckoutSession;
+exports.getPosCheckoutSession = require('./pos').getPosCheckoutSession;
+
+// Bigi Awasaana POS System (Phase 3E Square Terminal Fallback Integration)
+exports.createTerminalDeviceCode = require('./terminalCheckout').createTerminalDeviceCode;
+exports.getTerminalDeviceCode = require('./terminalCheckout').getTerminalDeviceCode;
+exports.createSquareTerminalCheckout = require('./terminalCheckout').createSquareTerminalCheckout;
+exports.getSquareTerminalCheckoutStatus = require('./terminalCheckout').getSquareTerminalCheckoutStatus;
+exports.cancelSquareTerminalCheckout = require('./terminalCheckout').cancelSquareTerminalCheckout;
+
+
+
 

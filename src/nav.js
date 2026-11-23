@@ -227,7 +227,7 @@ function renderPopup(data, lastUpdate, dismissedKey) {
   overlay.innerHTML = `
     <div class="global-popup-content">
       <button class="global-popup-close">&times;</button>
-      <h2 style="font-family: 'Barlow Condensed'; font-size: 28px; font-weight: 700; text-transform: uppercase; margin-bottom: 12px; letter-spacing: 1px; color: var(--white);">${data.title || 'Announcement'}</h2>
+      <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 28px; font-weight: 700; text-transform: uppercase; margin-bottom: 12px; letter-spacing: 1px; color: var(--white);">${data.title || 'Announcement'}</h2>
       <p style="color: var(--gray); line-height: 1.5; font-size: 16px; margin: 0;">${formattedMessage}</p>
       ${btnHtml}
     </div>
@@ -347,27 +347,27 @@ function initCookieBanner() {
     bottom: 0; left: 0; right: 0;
     background: var(--surface);
     border-top: 1px solid var(--border);
-    padding: 24px;
-    z-index: 9999;
+    padding: clamp(14px, 3vw, 24px);
+    z-index: 995;
     display: flex;
     flex-wrap: wrap;
     gap: 16px;
     align-items: center;
     justify-content: space-between;
-    box-shadow: 0 -4px 20px rgba(0,0,0,0.5);
+    box-shadow: none;
   `;
 
   banner.innerHTML = `
     <div style="flex: 1; min-width: 250px;">
-      <h3 style="margin: 0 0 8px 0; font-family: 'Barlow Condensed'; letter-spacing: 1px; color: var(--accent);">WE VALUE YOUR PRIVACY</h3>
+      <h3 style="margin: 0 0 8px 0; font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: 1px; color: var(--accent);">WE VALUE YOUR PRIVACY</h3>
       <p style="margin: 0; font-size: 14px; color: var(--gray); line-height: 1.5;">
         We use essential cookies to keep items in your cart and keep you logged in. We also use optional analytics cookies to help us improve our menu and website. 
-        <a href="/privacy.html" style="color: var(--white); text-decoration: underline;">Read our privacy policy</a>.
+        <a href="/privacy" style="color: var(--white); text-decoration: underline;">Read our privacy policy</a>.
       </p>
     </div>
-    <div style="display: flex; gap: 12px; flex-shrink: 0;">
-      <button id="cookie-reject" type="button" class="btn-outline" style="padding: 12px 24px; font-size: 14px;">Reject Non-Essential</button>
-      <button id="cookie-accept" type="button" class="btn-primary" style="padding: 12px 24px;">Accept All</button>
+    <div style="display: flex; gap: 10px; flex-wrap: wrap; width: auto; max-width: 100%;">
+      <button id="cookie-reject" type="button" class="btn-outline" style="padding: 10px 18px; font-size: 13px; flex: 1 1 auto; text-align: center;">Reject Non-Essential</button>
+      <button id="cookie-accept" type="button" class="btn-primary" style="padding: 10px 18px; font-size: 13px; flex: 1 1 auto; text-align: center;">Accept All</button>
     </div>
   `;
 

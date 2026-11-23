@@ -291,7 +291,7 @@ export function renderUpcomingScheduledOrders() {
         <td data-label="Total" style="padding: 12px;">$${o.total.toFixed(2)}</td>
         <td data-label="Items" style="padding: 12px;">${qty} items</td>
         <td data-label="Status" style="padding: 12px;">
-          <span style="display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 11px; background: rgba(255,255,255,0.1); color: var(--white); text-transform: uppercase;">
+          <span style="display: inline-block; padding: 4px 8px; border-radius: 4px; font-size: 11px; background: var(--hover-bg); border: 1px solid var(--border-admin); color: var(--text-main); text-transform: uppercase;">
             ${o.status}
           </span>
         </td>

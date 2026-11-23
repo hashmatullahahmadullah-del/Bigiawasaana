@@ -1,23 +1,18 @@
-const CACHE_NAME = 'bigi-admin-cache-v3';
+const CACHE_NAME = 'bigi-admin-cache-v5';
 
-self.addEventListener('install', (e) => {
-  // Service worker installed. We don't precache anything since the admin needs live data.
+self.addEventListener('install', () => {
+  // Service worker installed. Do not precache since admin & TVs require live data.
   self.skipWaiting();
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((keyList) => {
-      return Promise.all(keyList.map((key) => {
-        // Clear all caches for admin to ensure completely fresh live data
-        return caches.delete(key);
-      }));
-    })
+      return Promise.all(keyList.map((key) => caches.delete(key)));
+    }).then(() => self.clients.claim())
   );
-  return self.clients.claim();
 });
 
-self.addEventListener('fetch', (e) => {
-  // Let the browser handle fetches normally, prioritizing network
-  e.respondWith(fetch(e.request));
-});
+// Intentionally no fetch handler: intercepting cross-origin requests via
+// e.respondWith(fetch(e.request)) subjects scripts/styles/fonts to connect-src
+// CSP rules and breaks external assets across /tv1, /tv2, and /admin.

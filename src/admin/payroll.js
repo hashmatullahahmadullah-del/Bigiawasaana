@@ -45,7 +45,15 @@ import {
   aggregateQuarterlyFilings,
   buildPayrollCsv,
   isValidAbaRouting,
-  buildNachaAchFile
+  buildNachaAchFile,
+  normalizeSsn,
+  formatSsnInput,
+  maskSsn,
+  getComplianceRules,
+  inferDefaultTtoc,
+  validateEmployeeWageCompliance,
+  renderWageTheftNoticeHtml,
+  renderSb294KnowYourRightsHtml
 } from '../../functions/payroll-engine.mjs';
 
 const payrollState = {
@@ -58,6 +66,9 @@ const payrollState = {
   runs: [],
   paystubs: [],
   timecards: [],
+  modalSsnDigits: '',
+  modalSsnLegacyOnly: false,
+  modalSsnRevealed: false,
   liabilities: {},
   filings: [],
   config: { ...EMPLOYER_DEFAULTS },
@@ -561,6 +572,7 @@ function computePreviewLineItems() {
       employee: emp,
       entry: calcEntry,
       employerConfig,
+      taxYear: Number(taxYear || employerConfig.taxYear || 2026),
       payFrequency,
       priorYtd
     });
@@ -676,6 +688,7 @@ export function renderRunPayrollCards() {
       employee: emp,
       entry: calcEntry,
       employerConfig,
+      taxYear: Number(taxYear || employerConfig.taxYear || 2026),
       payFrequency,
       priorYtd
     });
@@ -1092,6 +1105,7 @@ async function approvePayrollRunClientFallback({ periodStart, periodEnd, payDate
         employee: { id, ...empData },
         entry,
         employerConfig,
+        taxYear: Number(taxYear || employerConfig.taxYear || 2026),
         payFrequency: payFrequency || employerConfig.payFrequency,
         priorYtd
       });
@@ -1813,13 +1827,30 @@ export function renderTeamTab() {
     const taxSetup = is1099
       ? 'W-9 / 1099-NEC'
       : `W-4: ${emp.w4?.filingStatus || 'single'} | DE 4: ${emp.de4?.regularAllowances ?? 0} allow`;
+    const hasFullSsn = normalizeSsn(emp.ssn).isFull;
+    const maskedSsn = maskSsn(emp.ssnLast4 || emp.ssn);
+    const compCheck = validateEmployeeWageCompliance(emp, {
+      year: payrollState.config?.taxYear || payrollState.taxYear || 2026,
+      jurisdiction: payrollState.config?.jurisdiction || 'la_city'
+    });
+    const criticalAlert = compCheck.errors[0]?.label || '';
+    const pendingCount = compCheck.warnings.length;
 
     return `
       <tr>
-        <td data-label="Worker"><strong>${escapeHtml(emp.fullName)}</strong><div style="font-size:11px;color:var(--text-muted);">${escapeHtml(emp.role || '')}</div></td>
+        <td data-label="Worker"><strong>${escapeHtml(emp.fullName)}</strong><div style="font-size:11px;color:var(--text-muted);">${escapeHtml(emp.role || '')}${!is1099 && emp.ttoc ? ` &middot; TTOC ${escapeHtml(emp.ttoc)}` : ''}</div></td>
         <td data-label="Classification">${is1099 ? '1099' : emp.payType === 'salary' ? 'W-2 Salary' : 'W-2 Hourly'}</td>
-        <td data-label="Pay Rate">${escapeHtml(rateDisplay)}</td>
-        <td data-label="Tax Setup">${escapeHtml(taxSetup)}</td>
+        <td data-label="Pay Rate">
+          <div>${escapeHtml(rateDisplay)}</div>
+          ${criticalAlert ? `<div style="font-size:10.5px;color:#ef4444;font-weight:700;margin-top:2px;">${escapeHtml(criticalAlert)}</div>` : ''}
+        </td>
+        <td data-label="Tax Setup">
+          <div>${escapeHtml(taxSetup)}</div>
+          <div style="font-size:11px;font-family:monospace;color:${hasFullSsn ? 'var(--text-muted)' : '#d97706'};margin-top:2px;">
+            SSN: ${escapeHtml(maskedSsn)}${hasFullSsn ? '' : ' (Needs full 9-digit SSN)'}
+          </div>
+          ${pendingCount > 0 ? `<div style="font-size:10.5px;color:#d97706;margin-top:2px;">${pendingCount} compliance item${pendingCount > 1 ? 's' : ''} pending (Edit to complete)</div>` : '<div style="font-size:10.5px;color:#10b981;margin-top:2px;">2026 CA / IRS Compliant</div>'}
+        </td>
         <td data-label="${yr} YTD Gross">$${ytdGross.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
         <td data-label="Status"><span class="status-badge ${active ? 'status-completed' : 'status-canceled'}">${active ? 'ACTIVE' : 'INACTIVE'}</span></td>
         <td data-label="Actions">
@@ -1911,10 +1942,10 @@ export function advanceEmployeeModalStep(delta) {
         document.getElementById('pe-full-name')?.focus();
         return;
       }
-      const ssn = String(document.getElementById('pe-ssn-last4')?.value || '').replace(/\D/g, '').slice(-4);
-      if (ssn.length !== 4) {
-        showToast('Please enter the last 4 digits of SSN / TIN (required for pay stubs).', true);
-        document.getElementById('pe-ssn-last4')?.focus();
+      const ssnCheck = validateModalSsn();
+      if (!ssnCheck.ok) {
+        showToast(ssnCheck.error, true);
+        document.getElementById('pe-ssn')?.focus();
         return;
       }
     }
@@ -2025,6 +2056,144 @@ export function toggleEmployeeModalMode() {
 }
 window.toggleEmployeeModalMode = toggleEmployeeModalMode;
 
+/* ─────────────────────────────────────────────────────────────────
+   FULL 9-DIGIT SSN / TIN INPUT & AUTOMATIC MASKING CONTROLLER
+   ───────────────────────────────────────────────────────────────── */
+function syncSsnFieldUI(focusedInputId = null) {
+  const digits = payrollState.modalSsnDigits || '';
+  const isLegacy = Boolean(payrollState.modalSsnLegacyOnly);
+  const revealed = Boolean(payrollState.modalSsnRevealed);
+  const norm = normalizeSsn(digits);
+
+  const getDisplayVal = (id) => {
+    if (isLegacy && digits.length === 4) {
+      return `***-**-${digits}`;
+    }
+    if (norm.isFull) {
+      return (revealed || focusedInputId === id) ? norm.formatted : norm.masked;
+    }
+    return formatSsnInput(digits);
+  };
+
+  ['pe-ssn', 'pe-qa-ssn'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.value = getDisplayVal(id);
+  });
+
+  ['pe-ssn-toggle', 'pe-qa-ssn-toggle'].forEach((btnId) => {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    if (isLegacy && !norm.isFull) {
+      btn.textContent = 'Update';
+    } else {
+      btn.textContent = revealed ? 'Mask' : 'Show';
+    }
+  });
+
+  ['pe-ssn-helper', 'pe-qa-ssn-helper'].forEach((helperId) => {
+    const helper = document.getElementById(helperId);
+    if (!helper) return;
+    if (isLegacy && digits.length === 4) {
+      helper.textContent = `Only last 4 digits (***-**-${digits}) are saved. Enter full 9-digit SSN before filing IRS W-2 / 1099-NEC or CA EDD DE 9C.`;
+      helper.style.color = '#d97706';
+    } else if (norm.isFull) {
+      helper.textContent = `Full 9-digit SSN ready for IRS filings. Masked to ${norm.masked} on pay stubs and dashboards.`;
+      helper.style.color = '';
+    } else {
+      helper.textContent = helperId === 'pe-qa-ssn-helper'
+        ? 'Required by IRS for W-2 / 1099-NEC filings. Masked to ***-**-XXXX on pay stubs.'
+        : 'Required by IRS for Form W-2 / 1099-NEC & CA EDD filings. Automatically masked to ***-**-XXXX on pay stubs (CA LC § 226) and employee copies.';
+      helper.style.color = '';
+    }
+  });
+}
+
+export function handleSsnFieldInput(inputId) {
+  const el = document.getElementById(inputId);
+  if (!el) return;
+  let raw = String(el.value || '');
+
+  // If user typed directly into a masked display string (e.g. ***-**-6789 -> ***-**-67891)
+  if (raw.includes('*')) {
+    const afterMask = raw.replace(/\*/g, '').replace(/-/g, '').replace(/\D/g, '');
+    const prevLast4 = (payrollState.modalSsnDigits || '').slice(-4);
+    if (prevLast4 && afterMask.startsWith(prevLast4) && afterMask.length > prevLast4.length) {
+      raw = afterMask.slice(prevLast4.length);
+    } else if (prevLast4 && afterMask.length < prevLast4.length) {
+      raw = '';
+    } else {
+      raw = afterMask;
+    }
+  }
+
+  const digits = raw.replace(/\D/g, '').slice(0, 9);
+  payrollState.modalSsnDigits = digits;
+  payrollState.modalSsnLegacyOnly = false;
+  syncSsnFieldUI(inputId);
+}
+window.handleSsnFieldInput = handleSsnFieldInput;
+
+export function handleSsnFieldFocus(inputId) {
+  const el = document.getElementById(inputId);
+  if (!el) return;
+  if (el.value && el.value.includes('*')) {
+    try { el.select(); } catch (_) {}
+  }
+}
+window.handleSsnFieldFocus = handleSsnFieldFocus;
+
+export function handleSsnFieldBlur(inputId) {
+  const el = document.getElementById(inputId);
+  if (!el) return;
+  const existing = payrollState.editingEmployeeId
+    ? payrollState.employees.find(x => x.id === payrollState.editingEmployeeId)
+    : null;
+
+  // If editing a worker and user cleared/left empty accidentally without typing new digits, keep empty or restore only if untouched
+  if (!payrollState.modalSsnDigits && existing && !el.value) {
+    // Allow intentional clearing during replacement; validation will catch incomplete SSN on save
+  }
+  syncSsnFieldUI(null);
+}
+window.handleSsnFieldBlur = handleSsnFieldBlur;
+
+export function toggleSsnFieldMask() {
+  const norm = normalizeSsn(payrollState.modalSsnDigits);
+  if (payrollState.modalSsnLegacyOnly && !norm.isFull) {
+    payrollState.modalSsnLegacyOnly = false;
+    payrollState.modalSsnDigits = '';
+    payrollState.modalSsnRevealed = true;
+    syncSsnFieldUI();
+    const qaVisible = document.getElementById('pe-qa-view')?.style.display !== 'none';
+    document.getElementById(qaVisible ? 'pe-qa-ssn' : 'pe-ssn')?.focus();
+    showToast('Enter the full 9-digit SSN / TIN (XXX-XX-XXXX) for IRS compliance.');
+    return;
+  }
+
+  payrollState.modalSsnRevealed = !payrollState.modalSsnRevealed;
+  syncSsnFieldUI();
+
+  if (payrollState.modalSsnRevealed && payrollState.editingEmployeeId && norm.isFull) {
+    logPayrollAuditEvent('unmask_employee_ssn_modal', { employeeId: payrollState.editingEmployeeId });
+  }
+}
+window.toggleSsnFieldMask = toggleSsnFieldMask;
+
+function validateModalSsn() {
+  const norm = normalizeSsn(payrollState.modalSsnDigits);
+  if (norm.isFull) {
+    return { ok: true, ssn: norm.formatted, ssnLast4: norm.last4, isLegacyOnly: false };
+  }
+  if (payrollState.editingEmployeeId && payrollState.modalSsnLegacyOnly && norm.last4.length === 4) {
+    return { ok: true, ssn: '', ssnLast4: norm.last4, isLegacyOnly: true };
+  }
+  return {
+    ok: false,
+    error: 'Please enter the full 9-digit SSN / TIN (XXX-XX-XXXX). Required by the IRS for W-2 / 1099-NEC filings and automatically masked to the last 4 digits on pay stubs.'
+  };
+}
+
 export function openEmployeeModal(empId = null) {
   payrollState.editingEmployeeId = empId;
   const emp = empId ? payrollState.employees.find(e => e.id === empId) : null;
@@ -2054,15 +2223,41 @@ export function openEmployeeModal(empId = null) {
   setVal('pe-pay-type', emp?.payType || 'hourly');
   setVal('pe-hourly-rate', emp?.hourlyRate ?? '20.00');
   setVal('pe-annual-salary', emp?.annualSalary ?? '');
-  setVal('pe-ssn-last4', emp?.ssnLast4 || '');
+  setVal('pe-hire-date', emp?.hireDate || '');
+  setVal('pe-ttoc', emp?.ttoc || inferDefaultTtoc(emp?.role || ''));
+  const loadedFullSsn = normalizeSsn(emp?.ssn);
+  const loadedLast4 = normalizeSsn(emp?.ssnLast4).last4;
+  payrollState.modalSsnRevealed = false;
+  if (loadedFullSsn.isFull) {
+    payrollState.modalSsnDigits = loadedFullSsn.digits;
+    payrollState.modalSsnLegacyOnly = false;
+  } else if (loadedLast4.length === 4) {
+    payrollState.modalSsnDigits = loadedLast4;
+    payrollState.modalSsnLegacyOnly = true;
+  } else {
+    payrollState.modalSsnDigits = '';
+    payrollState.modalSsnLegacyOnly = false;
+  }
+  syncSsnFieldUI();
   setVal('pe-payment-method', emp?.paymentMethod || 'Direct Deposit');
   setVal('pe-bank-last4', emp?.bankLast4 || '');
   setVal('pe-square-id', emp?.squareTeamMemberId || '');
   setVal('pe-clock-pin', emp?.clockPin || '');
 
-  // California Paid Sick Leave (SB 616 / LC § 246)
-  setVal('pe-sick-policy', emp?.sickLeavePolicy || 'accrual_30_to_1');
-  setVal('pe-sick-balance', emp?.sickLeaveAvailableHours ?? emp?.sickLeaveBalanceHours ?? (emp?.sickLeavePolicy === 'frontload_40' ? 40 : 0));
+  // City of LA (48h LAMC § 187.04) & California Paid Sick Leave (SB 616 / LC § 246)
+  const defaultSickPolicy = emp?.sickLeavePolicy || ((payrollState.config?.jurisdiction || 'la_city') === 'la_city' ? 'frontload_48_la' : 'accrual_30_to_1');
+  setVal('pe-sick-policy', defaultSickPolicy);
+  const defaultSickBal = defaultSickPolicy === 'frontload_48_la' ? 48 : (defaultSickPolicy === 'frontload_40' ? 40 : 0);
+  setVal('pe-sick-balance', emp?.sickLeaveAvailableHours ?? emp?.sickLeaveBalanceHours ?? defaultSickBal);
+
+  // 2026 CA SB 294 Emergency Contact & Onboarding Compliance Records
+  setVal('pe-ec-name', emp?.emergencyContact?.name || '');
+  setVal('pe-ec-phone', emp?.emergencyContact?.phone || '');
+  setChk('pe-ec-detention-notify', emp?.emergencyContact?.notifyOnDetention !== false);
+  setVal('pe-de34-date', emp?.compliance?.de34FiledDate || emp?.compliance?.de542FiledDate || '');
+  setVal('pe-i9-date', emp?.compliance?.i9VerifiedDate || '');
+  setVal('pe-lc2810-date', emp?.compliance?.lc2810NoticeDate || '');
+  setVal('pe-sb294-date', emp?.compliance?.sb294NoticeDate || '');
 
   // W-4 (2026)
   setVal('pe-w4-status', emp?.w4?.filingStatus || 'single');
@@ -2108,6 +2303,7 @@ export function openEmployeeModal(empId = null) {
   // Sync conditional visibility
   handleWorkerTypeChange(emp?.workerType || 'w2');
   handlePayTypeChange(emp?.payType || 'hourly');
+  updateEmployeeWageComplianceBanner();
 
   // Default to Guided Q&A mode for new team members, expert for editing
   setEmployeeModalMode(empId ? 'expert' : 'qa');
@@ -2117,9 +2313,104 @@ export function openEmployeeModal(empId = null) {
 }
 window.openEmployeeModal = openEmployeeModal;
 
+export function updateEmployeeWageComplianceBanner() {
+  const banner = document.getElementById('pe-wage-compliance-banner');
+  if (!banner) return;
+  const workerType = document.getElementById('pe-worker-type')?.value || 'w2';
+  if (workerType === '1099') {
+    banner.style.display = 'none';
+    banner.textContent = '';
+    return;
+  }
+  const payType = document.getElementById('pe-pay-type')?.value || 'hourly';
+  const hourlyRate = Number(document.getElementById('pe-hourly-rate')?.value) || 0;
+  const annualSalary = Number(document.getElementById('pe-annual-salary')?.value) || 0;
+  const sickLeavePolicy = document.getElementById('pe-sick-policy')?.value || 'frontload_48_la';
+  const year = Number(payrollState.config?.taxYear || payrollState.taxYear || 2026);
+  const jurisdiction = payrollState.config?.jurisdiction || 'la_city';
+
+  const check = validateEmployeeWageCompliance(
+    { workerType, payType, hourlyRate, annualSalary, sickLeavePolicy, ssn: '123-45-6789' },
+    { year, jurisdiction }
+  );
+  const messages = [
+    ...check.errors.map(e => ({ level: 'error', text: e.label })),
+    ...check.warnings.filter(w => w.code === 'LA_SICK_LEAVE_48H').map(w => ({ level: 'warn', text: w.label }))
+  ];
+
+  if (messages.length === 0) {
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+    return;
+  }
+  const hasError = messages.some(m => m.level === 'error');
+  banner.style.display = 'block';
+  banner.style.borderColor = hasError ? '#ef4444' : '#d97706';
+  banner.style.background = hasError ? 'rgba(239, 68, 68, 0.08)' : 'rgba(217, 119, 6, 0.08)';
+  banner.innerHTML = `<strong>${hasError ? 'Wage Compliance Alert:' : 'Compliance Notice:'}</strong> ${messages.map(m => escapeHtml(m.text)).join(' &middot; ')}`;
+}
+window.updateEmployeeWageComplianceBanner = updateEmployeeWageComplianceBanner;
+
+export function printEmployeeComplianceNotice(noticeType) {
+  const str = (id) => (document.getElementById(id)?.value || '').trim();
+  const num = (id) => Math.max(0, Number(document.getElementById(id)?.value) || 0);
+  const chk = (id) => Boolean(document.getElementById(id)?.checked);
+  const today = toLocalYmd(new Date());
+
+  const empPreview = {
+    fullName: str('pe-full-name') || 'Employee',
+    role: str('pe-role'),
+    hireDate: str('pe-hire-date') || today,
+    payType: str('pe-pay-type') || 'hourly',
+    hourlyRate: num('pe-hourly-rate'),
+    annualSalary: num('pe-annual-salary'),
+    paymentMethod: str('pe-payment-method') || 'Direct Deposit',
+    sickLeavePolicy: str('pe-sick-policy') || 'frontload_48_la',
+    emergencyContact: {
+      name: str('pe-ec-name'),
+      phone: str('pe-ec-phone'),
+      notifyOnDetention: chk('pe-ec-detention-notify')
+    },
+    compliance: {
+      lc2810NoticeDate: str('pe-lc2810-date') || today,
+      sb294NoticeDate: str('pe-sb294-date') || today
+    }
+  };
+
+  // Auto-stamp notice date if currently blank
+  if (noticeType === 'lc2810' && !str('pe-lc2810-date')) {
+    const el = document.getElementById('pe-lc2810-date');
+    if (el) el.value = today;
+  }
+  if (noticeType === 'sb294' && !str('pe-sb294-date')) {
+    const el = document.getElementById('pe-sb294-date');
+    if (el) el.value = today;
+  }
+
+  const html = noticeType === 'sb294'
+    ? renderSb294KnowYourRightsHtml(empPreview, payrollState.config || EMPLOYER_DEFAULTS)
+    : renderWageTheftNoticeHtml(empPreview, payrollState.config || EMPLOYER_DEFAULTS);
+  const title = noticeType === 'sb294'
+    ? `CA SB 294 Workplace Know Your Rights — ${empPreview.fullName}`
+    : `CA LC 2810.5 Wage Theft Notice — ${empPreview.fullName}`;
+
+  const w = window.open('', '_blank', 'width=900,height=960');
+  if (!w) {
+    showToast('Popup blocked — allow popups to print compliance notices.', true);
+    return;
+  }
+  w.document.open();
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{margin:20px;background:#fff;}@media print{body{margin:0;}}</style></head><body>${html}<script>window.onload=function(){setTimeout(function(){window.print();},250);};</script></body></html>`);
+  w.document.close();
+}
+window.printEmployeeComplianceNotice = printEmployeeComplianceNotice;
+
 export function closeEmployeeModal() {
   const modal = document.getElementById('payroll-employee-modal');
   if (!modal) return;
+  payrollState.modalSsnDigits = '';
+  payrollState.modalSsnLegacyOnly = false;
+  payrollState.modalSsnRevealed = false;
   modal.classList.remove('open');
   modal.style.display = 'none';
 }
@@ -2133,11 +2424,15 @@ async function savePayrollEmployee(e) {
     return;
   }
 
-  const ssnLast4 = String(document.getElementById('pe-ssn-last4')?.value || '').replace(/\D/g, '').slice(-4);
-  if (ssnLast4.length !== 4) {
-    showToast('Enter the last 4 digits of SSN / TIN (required on CA LC § 226 pay stubs).', true);
+  const ssnCheck = validateModalSsn();
+  if (!ssnCheck.ok) {
+    showToast(ssnCheck.error, true);
+    const qaVisible = document.getElementById('pe-qa-view')?.style.display !== 'none';
+    document.getElementById(qaVisible ? 'pe-qa-ssn' : 'pe-ssn')?.focus();
     return;
   }
+  const ssnLast4 = ssnCheck.ssnLast4;
+  const ssnFull = ssnCheck.ssn;
 
   const yr = String(payrollState.taxYear || 2026);
   const existing = payrollState.editingEmployeeId
@@ -2152,27 +2447,56 @@ async function savePayrollEmployee(e) {
 
   const workerType = str('pe-worker-type') || 'w2';
   const payType = workerType === '1099' ? 'contractor' : (str('pe-pay-type') || 'hourly');
+  const roleStr = str('pe-role');
+  const hourlyRateVal = num('pe-hourly-rate');
+  const annualSalaryVal = num('pe-annual-salary');
+  const sickPolicyVal = str('pe-sick-policy') || 'frontload_48_la';
+
+  // Surface immediate compliance toast warning if below LA minimum wage or CA exempt floor
+  const wageGuard = validateEmployeeWageCompliance(
+    { workerType, payType, hourlyRate: hourlyRateVal, annualSalary: annualSalaryVal, sickLeavePolicy: sickPolicyVal, ssn: ssnFull || existing?.ssn || '' },
+    { year: Number(payrollState.config?.taxYear || payrollState.taxYear || 2026), jurisdiction: payrollState.config?.jurisdiction || 'la_city' }
+  );
+  if (wageGuard.errors.length > 0) {
+    showToast(`Compliance warning: ${wageGuard.errors[0].label}`, true);
+  }
 
   const docData = {
     fullName,
-    role: str('pe-role'),
+    role: roleStr,
     email: str('pe-email'),
     phone: str('pe-phone'),
     address: str('pe-address'),
     cityStateZip: str('pe-city-state-zip'),
     workerType,
     payType,
-    hourlyRate: num('pe-hourly-rate'),
-    annualSalary: num('pe-annual-salary'),
+    hourlyRate: hourlyRateVal,
+    annualSalary: annualSalaryVal,
+    hireDate: str('pe-hire-date') || existing?.hireDate || '',
+    ttoc: str('pe-ttoc') || existing?.ttoc || inferDefaultTtoc(roleStr),
+    ssn: ssnFull || existing?.ssn || '',
     ssnLast4,
     paymentMethod: str('pe-payment-method') || 'Direct Deposit',
     bankLast4: String(str('pe-bank-last4')).replace(/\D/g, '').slice(-4),
     squareTeamMemberId: str('pe-square-id'),
     clockPin: String(str('pe-clock-pin')).replace(/\D/g, '').slice(0, 4) || existing?.clockPin || String(Math.floor(1000 + Math.random() * 9000)),
     status: str('pe-status') || existing?.status || 'active',
-    sickLeavePolicy: str('pe-sick-policy') || 'accrual_30_to_1',
+    sickLeavePolicy: sickPolicyVal,
     sickLeaveAvailableHours: num('pe-sick-balance'),
     sickLeaveBalanceHours: num('pe-sick-balance'),
+    emergencyContact: {
+      name: str('pe-ec-name'),
+      phone: str('pe-ec-phone'),
+      notifyOnDetention: chk('pe-ec-detention-notify')
+    },
+    compliance: {
+      ...(existing?.compliance || {}),
+      de34FiledDate: workerType !== '1099' ? str('pe-de34-date') : (existing?.compliance?.de34FiledDate || ''),
+      de542FiledDate: workerType === '1099' ? str('pe-de34-date') : (existing?.compliance?.de542FiledDate || ''),
+      i9VerifiedDate: str('pe-i9-date'),
+      lc2810NoticeDate: str('pe-lc2810-date'),
+      sb294NoticeDate: str('pe-sb294-date')
+    },
     w4: {
       filingStatus: str('pe-w4-status') || 'single',
       multipleJobs: chk('pe-w4-multi'),
@@ -2284,7 +2608,7 @@ export async function importSquareTeamToPayroll() {
       });
       created++;
     }
-    showToast(`Imported ${created} new team members from Square (update last-4 SSN and W-4 before payroll).`);
+    showToast(`Imported ${created} new team members from Square (enter full 9-digit SSN and W-4 before payroll).`);
   } catch (err) {
     if (isFunctionUnavailableError(err)) {
       showToast('Square Team import requires Cloud Functions deployed. You can add workers directly using Add Team Member.', true);
@@ -2741,31 +3065,38 @@ export function applyOfficialFormZoom(zoom) {
   if (!printableEl || !scrollPane) return;
 
   const firstSheet = printableEl.querySelector('.irs-government-sheet');
-  const sheetWidth = firstSheet ? (firstSheet.offsetWidth || 720) : 720;
-  const availWidth = Math.max(260, scrollPane.clientWidth - 16);
+  const baseSheetWidth = 780;
+  const sheetWidth = firstSheet ? Math.max(740, firstSheet.scrollWidth || baseSheetWidth) : baseSheetWidth;
+  const availWidth = Math.max(240, scrollPane.clientWidth - 24);
 
   let scale = 1.0;
   if (zoom === 'fit') {
-    scale = Math.min(1.0, Math.max(0.35, availWidth / sheetWidth));
+    scale = Math.min(1.0, Math.max(0.30, availWidth / sheetWidth));
     currentOfficialFormZoom = 'fit';
     if (zoomLabel) zoomLabel.textContent = Math.round(scale * 100) + '% (Fit)';
   } else {
-    scale = Math.min(2.0, Math.max(0.35, Number(zoom) || 1.0));
+    scale = Math.min(2.0, Math.max(0.30, Number(zoom) || 1.0));
     currentOfficialFormZoom = scale;
     if (zoomLabel) zoomLabel.textContent = Math.round(scale * 100) + '%';
   }
 
   printableEl.style.transformOrigin = 'top center';
   printableEl.style.transform = 'scale(' + scale + ')';
+  printableEl.style.width = sheetWidth + 'px';
+  printableEl.style.margin = '0 auto';
 
   if (zoomWrapper) {
     if (scale < 1.0) {
       const unscaledHeight = printableEl.scrollHeight || 600;
+      zoomWrapper.style.width = Math.min(availWidth, Math.ceil(sheetWidth * scale)) + 'px';
       zoomWrapper.style.height = (Math.ceil(unscaledHeight * scale) + 24) + 'px';
       zoomWrapper.style.overflow = 'hidden';
+      zoomWrapper.style.margin = '0 auto';
     } else {
+      zoomWrapper.style.width = 'auto';
       zoomWrapper.style.height = 'auto';
       zoomWrapper.style.overflow = 'visible';
+      zoomWrapper.style.margin = '0 auto';
     }
   }
 }
@@ -2789,10 +3120,27 @@ window.zoomInOfficialForm = zoomInOfficialForm;
 
 export function zoomOutOfficialForm() {
   const cur = (typeof currentOfficialFormZoom === 'number') ? currentOfficialFormZoom : 1.0;
-  const next = Math.max(0.35, Math.round((cur - 0.15) * 100) / 100);
+  const next = Math.max(0.30, Math.round((cur - 0.15) * 100) / 100);
   applyOfficialFormZoom(next);
 }
 window.zoomOutOfficialForm = zoomOutOfficialForm;
+
+if (typeof window !== 'undefined') {
+  let officialFormResizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(officialFormResizeTimer);
+    officialFormResizeTimer = setTimeout(() => {
+      const modal = document.getElementById('payroll-official-form-modal');
+      if (modal && modal.classList.contains('open') && payrollState.activeOfficialForm?.viewMode === 'sheet') {
+        if (currentOfficialFormZoom === 'fit' || window.innerWidth <= 840) {
+          fitOfficialFormToScreen();
+        } else {
+          applyOfficialFormZoom(currentOfficialFormZoom);
+        }
+      }
+    }, 100);
+  });
+}
 
 export function openOfficialFormModal(formType, targetId, meta = {}) {
   const modal = document.getElementById('payroll-official-form-modal');
@@ -2838,12 +3186,14 @@ export function openOfficialFormModal(formType, targetId, meta = {}) {
   modal.classList.add('open');
   modal.style.display = 'flex';
   setTimeout(() => {
-    if (window.innerWidth <= 720) {
-      fitOfficialFormToScreen();
-    } else {
-      resetOfficialFormZoom();
+    if (payrollState.activeOfficialForm?.viewMode === 'sheet') {
+      if (window.innerWidth <= 840) {
+        fitOfficialFormToScreen();
+      } else {
+        resetOfficialFormZoom();
+      }
     }
-  }, 40);
+  }, 60);
 }
 window.openOfficialFormModal = openOfficialFormModal;
 
@@ -2896,7 +3246,7 @@ export function renderActiveOfficialForm() {
         { code: 'ALL', label: 'Full Multi-Copy Packet' }
       ];
       copyPillsEl.innerHTML = `
-        <span style="font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Copy:</span>
+        <span class="irs-copy-label">Copy:</span>
         ${pills.map(p => `
           <button type="button" class="btn-outline btn-sm irs-copy-pill ${currentCopy === p.code ? 'active' : ''}" data-copy="${p.code}" onclick="window.switchOfficialFormCopy('${p.code}')">${p.label}</button>
         `).join('')}
@@ -2906,6 +3256,7 @@ export function renderActiveOfficialForm() {
     const worker = rawAgg.annualW2.find(w => w.employeeId === effectiveWorkerId) || {
       fullName: meta.fullName || 'Employee',
       employeeId: effectiveWorkerId,
+      ssn: meta.ssn || '',
       ssnLast4: meta.ssnLast4 || '0000',
       address: meta.address
     };
@@ -2943,7 +3294,7 @@ export function renderActiveOfficialForm() {
         { code: 'ALL', label: 'Full Multi-Copy Packet' }
       ];
       copyPillsEl.innerHTML = `
-        <span style="font-size: 11px; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Copy:</span>
+        <span class="irs-copy-label">Copy:</span>
         ${pills.map(p => `
           <button type="button" class="btn-outline btn-sm irs-copy-pill ${currentCopy === p.code ? 'active' : ''}" data-copy="${p.code}" onclick="window.switchOfficialFormCopy('${p.code}')">${p.label}</button>
         `).join('')}
@@ -2953,6 +3304,7 @@ export function renderActiveOfficialForm() {
     const contractor = rawAgg.annual1099.find(c => c.employeeId === effectiveContractorId) || {
       fullName: meta.fullName || 'Independent Contractor',
       employeeId: effectiveContractorId,
+      ssn: meta.ssn || '',
       ssnLast4: meta.ssnLast4 || '0000',
       address: meta.address
     };
@@ -3050,6 +3402,13 @@ export function renderActiveOfficialForm() {
 export function toggleOfficialFormFullTin(checked) {
   if (!payrollState.activeOfficialForm) return;
   payrollState.activeOfficialForm.showFullTin = Boolean(checked);
+  if (checked) {
+    logPayrollAuditEvent('unmask_official_form_tin', {
+      formType: payrollState.activeOfficialForm.formType,
+      year: payrollState.activeOfficialForm.year,
+      copy: payrollState.activeOfficialForm.currentCopy
+    });
+  }
   renderActiveOfficialForm();
 }
 window.toggleOfficialFormFullTin = toggleOfficialFormFullTin;
@@ -3096,12 +3455,12 @@ export function switchOfficialFormView(viewMode) {
     if (sumBtn) sumBtn.classList.remove('active');
     if (sheetBtn) sheetBtn.classList.add('active');
     setTimeout(() => {
-      if (typeof window !== 'undefined' && window.innerWidth <= 720) {
+      if (typeof window !== 'undefined' && window.innerWidth <= 840) {
         fitOfficialFormToScreen();
       } else {
         resetOfficialFormZoom();
       }
-    }, 40);
+    }, 50);
   }
 }
 window.switchOfficialFormView = switchOfficialFormView;
@@ -3218,7 +3577,7 @@ export function renderOfficialFormSummaryHtml(data) {
         </div>
 
         <div class="irs-summary-section-title">Part 2: Monthly Deposit Schedule</div>
-        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px;">
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; margin-top: 6px;">
           <div style="background: var(--hover-bg); border: 1px solid var(--border-admin); border-radius: 2px; padding: 10px; text-align: center;">
             <div style="font-size: 10.5px; color: var(--text-muted); text-transform: uppercase;">Month 1</div>
             <strong style="font-family: monospace; font-size: 13px; color: var(--text-main);">${formatMoney(f.month1LiabilityCents ?? 0)}</strong>
@@ -3245,7 +3604,7 @@ export function renderOfficialFormSummaryHtml(data) {
             <h3 class="irs-summary-title">Form W-2 Summary: ${escapeHtml(w.fullName || 'Employee')}</h3>
             <div class="irs-summary-meta-row">
               <span class="irs-summary-tag accent">Tax Year ${year}</span>
-              <span class="irs-summary-tag">SSN: ${showFullTin ? (w.ssn || w.ssnLast4) : ('***-**-' + (w.ssnLast4 || '0000'))}</span>
+              <span class="irs-summary-tag">SSN: ${showFullTin && w.ssn ? escapeHtml(w.ssn) : escapeHtml(maskSsn(w.ssnLast4 || w.ssn))}</span>
               <span class="irs-summary-tag green">Copy ${currentCopy || 'B'}</span>
             </div>
           </div>
@@ -3440,7 +3799,7 @@ export function renderOfficialFormSummaryHtml(data) {
             <h3 class="irs-summary-title">Form 1099-NEC Summary: ${escapeHtml(c.fullName || 'Contractor')}</h3>
             <div class="irs-summary-meta-row">
               <span class="irs-summary-tag accent">Tax Year ${year}</span>
-              <span class="irs-summary-tag">TIN: ${showFullTin ? (c.ssn || c.ssnLast4) : ('***-**-' + (c.ssnLast4 || '0000'))}</span>
+              <span class="irs-summary-tag">TIN: ${showFullTin && (c.ssn || c.tin) ? escapeHtml(c.ssn || c.tin) : escapeHtml(maskSsn(c.ssnLast4 || c.ssn || c.tin))}</span>
               <span class="irs-summary-tag green">Nonemployee Comp</span>
             </div>
           </div>
@@ -3476,6 +3835,64 @@ export function renderOfficialFormSummaryHtml(data) {
     `;
   }
 
+  if (formType === 'form940') {
+    const f = rawAgg.form940 || {};
+    const rules = getComplianceRules(year);
+    const credRate = f.caCreditReductionRate ?? employer?.caFutaCreditReductionRate ?? rules.caFutaCreditReductionRate;
+    const baseFuta = f.totalFutaTaxCents ?? Math.round((f.totalFutaTaxableWagesCents || 0) * 0.006);
+    const credRed = f.caCreditReductionCents ?? Math.round((f.totalFutaTaxableWagesCents || 0) * credRate);
+    const totalAfter = f.totalFutaAfterAdjustmentsCents ?? (baseFuta + credRed);
+    return `
+      <div class="irs-summary-card">
+        <div class="irs-summary-card-header">
+          <div>
+            <h3 class="irs-summary-title">IRS Form 940 Annual FUTA Summary</h3>
+            <div class="irs-summary-meta-row">
+              <span class="irs-summary-tag accent">Tax Year ${year}</span>
+              <span class="irs-summary-tag">CA Effective Rate: ${((0.006 + credRate) * 100).toFixed(1)}%</span>
+              <span class="irs-summary-tag green">Schedule A Included</span>
+            </div>
+          </div>
+          <button type="button" class="btn-primary btn-sm" onclick="window.printOfficialForm()">Print / Save PDF</button>
+        </div>
+
+        <div class="irs-summary-section-title">Federal Unemployment (FUTA) &amp; California Credit Reduction</div>
+
+        <div class="irs-summary-line">
+          <div class="irs-line-label-wrap">
+            <span class="irs-line-badge">Line 7</span>
+            <div class="irs-line-desc">Total taxable FUTA wages (first $7,000 per worker)</div>
+          </div>
+          <div class="irs-line-value">${formatMoney(f.totalFutaTaxableWagesCents || 0)}</div>
+        </div>
+
+        <div class="irs-summary-line">
+          <div class="irs-line-label-wrap">
+            <span class="irs-line-badge">Line 8</span>
+            <div class="irs-line-desc">Base FUTA tax before adjustments (0.6%)</div>
+          </div>
+          <div class="irs-line-value">${formatMoney(baseFuta)}</div>
+        </div>
+
+        <div class="irs-summary-line">
+          <div class="irs-line-label-wrap">
+            <span class="irs-line-badge">Line 11</span>
+            <div class="irs-line-desc">California FUTA credit reduction (${(credRate * 100).toFixed(1)}% Schedule A)</div>
+          </div>
+          <div class="irs-line-value">${formatMoney(credRed)}</div>
+        </div>
+
+        <div class="irs-summary-line highlight">
+          <div class="irs-line-label-wrap">
+            <span class="irs-line-badge">Line 12</span>
+            <div class="irs-line-desc">Total FUTA tax after adjustments (${((0.006 + credRate) * 100).toFixed(1)}%)</div>
+          </div>
+          <div class="irs-line-value">${formatMoney(totalAfter)}</div>
+        </div>
+      </div>
+    `;
+  }
+
   return '<div class="irs-summary-card"><p style="color: var(--text-muted); margin: 0;">Official form ready for filing.</p></div>';
 }
 window.renderOfficialFormSummaryHtml = renderOfficialFormSummaryHtml;
@@ -3490,6 +3907,7 @@ export function switchOfficialFormWorker(workerId) {
       ...payrollState.activeOfficialForm.meta,
       employeeId: match.id,
       fullName: match.fullName,
+      ssn: match.ssn || '',
       ssnLast4: match.ssnLast4,
       address: match.address || match.streetAddress
     };
@@ -3518,6 +3936,9 @@ window.switchOfficialFormQuarter = switchOfficialFormQuarter;
 export function switchOfficialFormCopy(copyCode) {
   if (!payrollState.activeOfficialForm) return;
   payrollState.activeOfficialForm.currentCopy = copyCode;
+  // IRS rules prohibit SSN truncation on Copy A (SSA/IRS agency filing), while
+  // employee/recipient copies (B, C, 2, D, ALL) default to masked TTIN (***-**-XXXX).
+  payrollState.activeOfficialForm.showFullTin = String(copyCode).toUpperCase() === 'A';
   renderActiveOfficialForm();
 }
 window.switchOfficialFormCopy = switchOfficialFormCopy;
@@ -3691,16 +4112,34 @@ export function renderSettingsTab() {
   setVal('ps-city-zip', cfg.cityStateZip || EMPLOYER_DEFAULTS.cityStateZip);
   setVal('ps-ein-masked', cfg.einMasked || EMPLOYER_DEFAULTS.einMasked);
   setVal('ps-ca-edd', cfg.caEddAccount || '');
+  setVal('ps-tax-year', String(cfg.taxYear || payrollState.taxYear || 2026));
+  setVal('ps-jurisdiction', cfg.jurisdiction || 'la_city');
   setVal('ps-pay-frequency', cfg.payFrequency || 'biweekly');
   setVal('ps-sui-rate', ((Number(cfg.caSuiRate ?? 0.034)) * 100).toFixed(2));
   setVal('ps-ett-rate', ((Number(cfg.caEttRate ?? 0.001)) * 100).toFixed(2));
   setVal('ps-sdi-rate', ((Number(cfg.caSdiRate ?? 0.013)) * 100).toFixed(2));
+  setVal('ps-futa-credit-red', ((Number(cfg.caFutaCreditReductionRate ?? 0.015)) * 100).toFixed(2));
+  setVal('ps-calsavers-status', cfg.calSaversStatus || 'pending');
+  setVal('ps-wc-carrier', cfg.workersCompCarrier || '');
+  setVal('ps-wc-policy', cfg.workersCompPolicyNumber || '');
+  setVal('ps-wc-phone', cfg.workersCompPhone || '');
   setVal('ps-filing-mode', cfg.filingMode || 'guided_free_portals');
   setChk('ps-auto-expenses', cfg.autoSyncExpenses !== false);
 
   const runFreq = document.getElementById('payroll-pay-frequency');
   if (runFreq && cfg.payFrequency) runFreq.value = cfg.payFrequency;
 }
+
+export function handleSettingsTaxYearChange(yearVal) {
+  const yr = Number(yearVal || 2026);
+  const rules = getComplianceRules(yr);
+  const sdiEl = document.getElementById('ps-sdi-rate');
+  const futaCredEl = document.getElementById('ps-futa-credit-red');
+  if (sdiEl) sdiEl.value = (rules.caSdiRate * 100).toFixed(2);
+  if (futaCredEl) futaCredEl.value = (rules.caFutaCreditReductionRate * 100).toFixed(2);
+  showToast(`Loaded ${yr} defaults: CA SDI ${(rules.caSdiRate * 100).toFixed(1)}%, CA FUTA Credit Reduction ${(rules.caFutaCreditReductionRate * 100).toFixed(1)}%.`);
+}
+window.handleSettingsTaxYearChange = handleSettingsTaxYearChange;
 
 async function savePayrollSettings(e) {
   e.preventDefault();
@@ -3709,6 +4148,8 @@ async function savePayrollSettings(e) {
     const raw = parseFloat(document.getElementById(id)?.value);
     return Number.isFinite(raw) ? Math.max(0, raw / 100) : def;
   };
+  const taxYear = Number(str('ps-tax-year') || 2026);
+  const rules = getComplianceRules(taxYear);
 
   const nextCfg = {
     legalName: str('ps-legal-name') || EMPLOYER_DEFAULTS.legalName,
@@ -3718,10 +4159,17 @@ async function savePayrollSettings(e) {
     cityStateZip: str('ps-city-zip') || EMPLOYER_DEFAULTS.cityStateZip,
     einMasked: str('ps-ein-masked') || EMPLOYER_DEFAULTS.einMasked,
     caEddAccount: str('ps-ca-edd'),
+    taxYear,
+    jurisdiction: str('ps-jurisdiction') || 'la_city',
     payFrequency: str('ps-pay-frequency') || 'biweekly',
     caSuiRate: pctToRate('ps-sui-rate', 0.034),
     caEttRate: pctToRate('ps-ett-rate', 0.001),
-    caSdiRate: pctToRate('ps-sdi-rate', 0.013),
+    caSdiRate: pctToRate('ps-sdi-rate', rules.caSdiRate),
+    caFutaCreditReductionRate: pctToRate('ps-futa-credit-red', rules.caFutaCreditReductionRate),
+    calSaversStatus: str('ps-calsavers-status') || 'pending',
+    workersCompCarrier: str('ps-wc-carrier'),
+    workersCompPolicyNumber: str('ps-wc-policy'),
+    workersCompPhone: str('ps-wc-phone'),
     filingMode: str('ps-filing-mode') || 'guided_free_portals',
     autoSyncExpenses: Boolean(document.getElementById('ps-auto-expenses')?.checked),
     updatedAt: serverTimestamp()
@@ -3730,7 +4178,9 @@ async function savePayrollSettings(e) {
   try {
     await setDoc(doc(db, 'settings', 'payrollConfig'), nextCfg, { merge: true });
     payrollState.config = { ...EMPLOYER_DEFAULTS, ...nextCfg };
-    showToast('Payroll employer configuration saved.');
+    payrollState.taxYear = taxYear;
+    renderTeamTab();
+    showToast(`Payroll employer configuration (${taxYear}) saved.`);
   } catch (err) {
     console.error('Save payroll settings error:', err);
     showToast(err.message || 'Failed to save payroll settings.', true);
@@ -3881,7 +4331,8 @@ function renderTimesheetLedger() {
   const shiftsForSplit = list.map(tc => ({
     date: tc.date,
     hours: tc.netPaidHours || 0,
-    mealPenaltyCount: tc.compliance?.mealPenaltyHours || 0
+    mealPenaltyCount: tc.compliance?.mealPenaltyHours || 0,
+    restBreakPenaltyCount: tc.compliance?.restBreakPenaltyHours || 0
   }));
 
   const splitSummary = splitCaliforniaShiftHours(shiftsForSplit);
@@ -3896,7 +4347,8 @@ function renderTimesheetLedger() {
   if (statReg) statReg.textContent = splitSummary.regularHours.toFixed(2);
   if (statOt) statOt.textContent = splitSummary.overtimeHours.toFixed(2);
   if (statDt) statDt.textContent = splitSummary.doubleTimeHours.toFixed(2);
-  if (statPenalties) statPenalties.textContent = `${splitSummary.mealPenaltyHours.toFixed(2)} hrs`;
+  const totalPenaltyHrs = splitSummary.mealPenaltyHours + splitSummary.restBreakPenaltyHours;
+  if (statPenalties) statPenalties.textContent = `${totalPenaltyHrs.toFixed(2)} hrs`;
 
   // Render Table Rows
   const tbody = document.getElementById('payroll-timecards-tbody');
@@ -3965,7 +4417,7 @@ function renderTimesheetLedger() {
         <td style="padding: 10px 12px; color: var(--text-muted); font-size: 11.5px;">${mealEndStr}</td>
         <td style="padding: 10px 12px; text-align: center; color: var(--text-main); font-weight: 600;">${unpaidMins > 0 ? `${unpaidMins}m` : '-'}</td>
         <td style="padding: 10px 12px; color: var(--text-muted); font-size: 11.5px;">${outStr}</td>
-        <td style="padding: 10px 12px; text-align: right; font-weight: 800; color: var(--text-main); font-family: 'Outfit', sans-serif;">${(tc.netPaidHours || 0).toFixed(2)}</td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; color: var(--text-main); font-family: 'Plus Jakarta Sans', sans-serif;">${(tc.netPaidHours || 0).toFixed(2)}</td>
         <td style="padding: 10px 12px; text-align: center; font-size: 11px; color: var(--text-muted);">${splitLabel}</td>
         <td style="padding: 10px 12px;">${compBadge}</td>
         <td style="padding: 10px 12px; text-align: right; white-space: nowrap;">
@@ -4346,7 +4798,6 @@ window.setEmployeeModalMode = setEmployeeModalMode;
 function syncFieldsToQA() {
   const name = document.getElementById('pe-full-name')?.value || '';
   const phone = document.getElementById('pe-phone')?.value || '';
-  const ssn = document.getElementById('pe-ssn-last4')?.value || '';
   const addr = document.getElementById('pe-city-state-zip')?.value || '';
   let pin = document.getElementById('pe-clock-pin')?.value || '';
   if (!pin) {
@@ -4357,36 +4808,33 @@ function syncFieldsToQA() {
 
   const qaName = document.getElementById('pe-qa-name');
   const qaPhone = document.getElementById('pe-qa-phone');
-  const qaSsn = document.getElementById('pe-qa-ssn');
   const qaAddr = document.getElementById('pe-qa-address');
   const qaPin = document.getElementById('pe-qa-pin-display');
 
   if (qaName) qaName.value = name;
   if (qaPhone) qaPhone.value = phone;
-  if (qaSsn) qaSsn.value = ssn;
   if (qaAddr) qaAddr.value = addr;
   if (qaPin) qaPin.textContent = pin;
 
+  syncSsnFieldUI();
   updateQAWelcomeText(pin);
 }
 
 export function syncQAToFields() {
   const name = document.getElementById('pe-qa-name')?.value || '';
   const phone = document.getElementById('pe-qa-phone')?.value || '';
-  const ssn = document.getElementById('pe-qa-ssn')?.value || '';
   const addr = document.getElementById('pe-qa-address')?.value || '';
   const pin = document.getElementById('pe-clock-pin')?.value || '';
 
   const elName = document.getElementById('pe-full-name');
   const elPhone = document.getElementById('pe-phone');
-  const elSsn = document.getElementById('pe-ssn-last4');
   const elAddr = document.getElementById('pe-city-state-zip');
 
   if (elName) elName.value = name;
   if (elPhone) elPhone.value = phone;
-  if (elSsn) elSsn.value = ssn.replace(/\D/g, '').slice(-4);
   if (elAddr) elAddr.value = addr;
 
+  syncSsnFieldUI();
   updateQAWelcomeText(pin);
 }
 window.syncQAToFields = syncQAToFields;
@@ -4402,6 +4850,8 @@ export function selectQARole(roleName, btn) {
   currentQARole = roleName;
   const roleInput = document.getElementById('pe-role');
   if (roleInput) roleInput.value = roleName;
+  const ttocSelect = document.getElementById('pe-ttoc');
+  if (ttocSelect) ttocSelect.value = inferDefaultTtoc(roleName);
 
   document.querySelectorAll('.pe-role-chip').forEach(c => c.classList.remove('active'));
   if (btn) btn.classList.add('active');
@@ -4511,15 +4961,15 @@ window.copyQAWelcomeSlip = copyQAWelcomeSlip;
 export function submitQAWizard() {
   syncQAToFields();
   const name = document.getElementById('pe-full-name')?.value?.trim();
-  const ssn = document.getElementById('pe-ssn-last4')?.value?.trim();
 
   if (!name) {
     showToast('Please enter the worker legal full name.', true);
     document.getElementById('pe-qa-name')?.focus();
     return;
   }
-  if (!ssn || ssn.length !== 4) {
-    showToast('Please enter the last 4 digits of the worker SSN / TIN.', true);
+  const ssnCheck = validateModalSsn();
+  if (!ssnCheck.ok) {
+    showToast(ssnCheck.error, true);
     document.getElementById('pe-qa-ssn')?.focus();
     return;
   }
@@ -4749,13 +5199,21 @@ export function renderMobileTeamCards() {
     const is1099 = emp.workerType === '1099';
     const rateText = is1099 ? '$' + Number(emp.hourlyRate || 0).toFixed(2) + '/hr (1099)' : '$' + Number(emp.hourlyRate || 20).toFixed(2) + '/hr';
     const pin = emp.clockPin || '----';
+    const hasFullSsn = normalizeSsn(emp.ssn).isFull;
+    const maskedSsn = maskSsn(emp.ssnLast4 || emp.ssn);
+    const compCheck = validateEmployeeWageCompliance(emp, {
+      year: payrollState.config?.taxYear || payrollState.taxYear || 2026,
+      jurisdiction: payrollState.config?.jurisdiction || 'la_city'
+    });
+    const criticalAlert = compCheck.errors[0]?.label || '';
+    const pendingCount = compCheck.warnings.length;
 
     return `
       <div class="pr-team-card">
         <div class="pr-team-card-top">
           <div>
             <div class="pr-team-card-name">${escapeHtml(emp.fullName || 'Team Member')}</div>
-            <div class="pr-team-card-role">${escapeHtml(emp.role || 'Kitchen Staff')} &middot; ${is1099 ? '1099' : 'W-2'}</div>
+            <div class="pr-team-card-role">${escapeHtml(emp.role || 'Kitchen Staff')} &middot; ${is1099 ? '1099' : 'W-2'}${!is1099 && emp.ttoc ? ` &middot; TTOC ${escapeHtml(emp.ttoc)}` : ''}</div>
           </div>
           <span class="emp-status-pill" style="font-size: 10px; ${emp.status === 'inactive' ? 'color: #ef4444;' : ''}">
             ${emp.status === 'inactive' ? 'Inactive' : 'Active'}
@@ -4768,6 +5226,11 @@ export function renderMobileTeamCards() {
             <span class="pr-team-card-pin">${pin}</span>
           </div>
         </div>
+        <div style="font-size: 11px; font-family: monospace; color: ${hasFullSsn ? 'var(--text-muted)' : '#d97706'}; margin-bottom: ${criticalAlert || pendingCount ? '4px' : '8px'};">
+          SSN: ${escapeHtml(maskedSsn)}${hasFullSsn ? '' : ' (Needs full 9-digit SSN)'}
+        </div>
+        ${criticalAlert ? `<div style="font-size: 10.5px; color: #ef4444; font-weight: 700; margin-bottom: 6px;">${escapeHtml(criticalAlert)}</div>` : ''}
+        ${pendingCount > 0 ? `<div style="font-size: 10.5px; color: #d97706; margin-bottom: 8px;">${pendingCount} compliance item${pendingCount > 1 ? 's' : ''} pending</div>` : ''}
         <div class="pr-team-card-actions">
           <button type="button" class="btn-outline btn-sm" onclick="window.openEmployeeModal('${emp.id}')" style="flex: 1;">Edit Worker</button>
           <button type="button" class="btn-outline btn-sm" onclick="window.copyWorkerPinSnippet('${emp.id}')" style="flex: 1;">Copy Slip</button>

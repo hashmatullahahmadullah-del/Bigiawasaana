@@ -47,6 +47,27 @@ function normalizePhone(phone) {
   return digits;
 }
 
+function getPhoneVariations(phoneStr, phoneDigits) {
+  const set = new Set();
+  if (phoneStr && typeof phoneStr === 'string' && phoneStr.trim()) set.add(phoneStr.trim());
+  if (phoneDigits) {
+    const d = String(phoneDigits).replace(/\D/g, '');
+    const d10 = d.length === 11 && d.startsWith('1') ? d.slice(1) : (d.length === 10 ? d : '');
+    if (d10) {
+      set.add(d10);
+      set.add(`1${d10}`);
+      set.add(`+1${d10}`);
+      set.add(`(${d10.slice(0, 3)}) ${d10.slice(3, 6)}-${d10.slice(6)}`);
+      set.add(`+1 (${d10.slice(0, 3)}) ${d10.slice(3, 6)}-${d10.slice(6)}`);
+      set.add(`${d10.slice(0, 3)}-${d10.slice(3, 6)}-${d10.slice(6)}`);
+      set.add(`1-${d10.slice(0, 3)}-${d10.slice(3, 6)}-${d10.slice(6)}`);
+    } else {
+      set.add(d);
+    }
+  }
+  return Array.from(set).slice(0, 10);
+}
+
 /**
  * Calculates customer loyalty tier:
  * - bronze: 0 - 499 points
@@ -445,69 +466,76 @@ exports.getOrderHistory = functions.https.onCall(async (data, context) => {
   }
 
   // Raw phone variations for querying orders safely
-  const phoneCandidates = Array.from(new Set([
-    phone,
-    customer.phone,
-    phoneDigits,
-  ].filter(p => typeof p === 'string' && p.trim().length > 0)));
+  const phoneCandidates = getPhoneVariations(phone || customer?.phone, phoneDigits);
 
   const customerEmail = (customer.email || context.auth?.token?.email || '').toLowerCase().trim();
 
-  // Query food orders
-  let orderDocs = [];
-  try {
+  // High-performance parallel queries with limits for sub-second order history load
+  const fetchFoodOrders = async () => {
     const docMap = new Map();
+    const tasks = [];
     if (phoneCandidates.length > 0) {
-      let q = db.collection('orders');
-      if (phoneCandidates.length === 1) {
-        q = q.where('customerPhone', '==', phoneCandidates[0]);
-      } else {
-        q = q.where('customerPhone', 'in', phoneCandidates.slice(0, 10));
-      }
-      const snap = await q.get();
-      snap.docs.forEach(d => docMap.set(d.id, d));
+      const q = phoneCandidates.length === 1
+        ? db.collection('orders').where('customerPhone', '==', phoneCandidates[0]).limit(25)
+        : db.collection('orders').where('customerPhone', 'in', phoneCandidates.slice(0, 10)).limit(25);
+      tasks.push(q.get().then(snap => snap.docs.forEach(d => docMap.set(d.id, d))));
     }
     if (customerEmail) {
-      const emailSnap = await db.collection('orders').where('customerEmail', '==', customerEmail).get();
-      emailSnap.docs.forEach(d => docMap.set(d.id, d));
+      tasks.push(db.collection('orders').where('customerEmail', '==', customerEmail).limit(25).get().then(snap => snap.docs.forEach(d => docMap.set(d.id, d))));
     }
-    orderDocs = Array.from(docMap.values()).sort((a, b) => {
+    await Promise.all(tasks);
+    return Array.from(docMap.values()).sort((a, b) => {
       const aTime = a.data().createdAt?.toMillis?.() || (a.data().createdAt?.toDate ? a.data().createdAt.toDate().getTime() : 0);
       const bTime = b.data().createdAt?.toMillis?.() || (b.data().createdAt?.toDate ? b.data().createdAt.toDate().getTime() : 0);
       return bTime - aTime;
     }).slice(0, 20);
-  } catch (err) {
-    console.warn('getOrderHistory: Query orders failed:', err.message);
-    orderDocs = [];
-  }
+  };
 
-  // Query retail orders
-  let retailDocs = [];
-  try {
+  const fetchRetailOrders = async () => {
     const docMap = new Map();
+    const tasks = [];
     if (phoneCandidates.length > 0) {
-      let q = db.collection('retail_orders');
-      if (phoneCandidates.length === 1) {
-        q = q.where('customerPhone', '==', phoneCandidates[0]);
-      } else {
-        q = q.where('customerPhone', 'in', phoneCandidates.slice(0, 10));
-      }
-      const snap = await q.get();
-      snap.docs.forEach(d => docMap.set(d.id, d));
+      const q = phoneCandidates.length === 1
+        ? db.collection('retail_orders').where('customerPhone', '==', phoneCandidates[0]).limit(15)
+        : db.collection('retail_orders').where('customerPhone', 'in', phoneCandidates.slice(0, 10)).limit(15);
+      tasks.push(q.get().then(snap => snap.docs.forEach(d => docMap.set(d.id, d))));
     }
     if (customerEmail) {
-      const emailSnap = await db.collection('retail_orders').where('customerEmail', '==', customerEmail).get();
-      emailSnap.docs.forEach(d => docMap.set(d.id, d));
+      tasks.push(db.collection('retail_orders').where('customerEmail', '==', customerEmail).limit(15).get().then(snap => snap.docs.forEach(d => docMap.set(d.id, d))));
     }
-    retailDocs = Array.from(docMap.values()).sort((a, b) => {
+    await Promise.all(tasks);
+    return Array.from(docMap.values()).sort((a, b) => {
       const aTime = a.data().createdAt?.toMillis?.() || (a.data().createdAt?.toDate ? a.data().createdAt.toDate().getTime() : 0);
       const bTime = b.data().createdAt?.toMillis?.() || (b.data().createdAt?.toDate ? b.data().createdAt.toDate().getTime() : 0);
       return bTime - aTime;
     }).slice(0, 10);
-  } catch (err) {
-    console.warn('getOrderHistory: Query retail orders failed:', err.message);
-    retailDocs = [];
-  }
+  };
+
+  const fetchCateringAgreements = async () => {
+    const docMap = new Map();
+    const tasks = [];
+    if (phoneCandidates.length > 0) {
+      const q = phoneCandidates.length === 1
+        ? db.collection('catering_agreements').where('client.phone', '==', phoneCandidates[0]).limit(15)
+        : db.collection('catering_agreements').where('client.phone', 'in', phoneCandidates.slice(0, 10)).limit(15);
+      tasks.push(q.get().then(snap => snap.docs.forEach(d => docMap.set(d.id, d))));
+    }
+    if (customerEmail) {
+      tasks.push(db.collection('catering_agreements').where('client.email', '==', customerEmail).limit(15).get().then(snap => snap.docs.forEach(d => docMap.set(d.id, d))));
+    }
+    await Promise.all(tasks);
+    return Array.from(docMap.values()).sort((a, b) => {
+      const aTime = a.data().createdAt?.toMillis?.() || (a.data().createdAt?.toDate ? a.data().createdAt.toDate().getTime() : 0);
+      const bTime = b.data().createdAt?.toMillis?.() || (b.data().createdAt?.toDate ? b.data().createdAt.toDate().getTime() : 0);
+      return bTime - aTime;
+    }).slice(0, 15);
+  };
+
+  const [orderDocs, retailDocs, cateringDocs] = await Promise.all([
+    fetchFoodOrders().catch(e => { console.warn('Food orders query notice:', e.message); return []; }),
+    fetchRetailOrders().catch(e => { console.warn('Retail orders query notice:', e.message); return []; }),
+    fetchCateringAgreements().catch(e => { console.warn('Catering query notice:', e.message); return []; })
+  ]);
 
   const orders = orderDocs.map((doc) => {
     const d = doc.data() || {};
@@ -528,7 +556,13 @@ exports.getOrderHistory = functions.https.onCall(async (data, context) => {
       cardLast4: typeof d.cardLast4 === 'string' ? d.cardLast4 : '',
       createdAt: toIsoString(d.createdAt),
       pickup: {
-        type: d.pickup && d.pickup.type ? d.pickup.type : 'pickup',
+        type: d.pickup?.type || d.pickup?.pickupType || (d.status === 'scheduled' ? 'scheduled' : 'asap'),
+        pickupType: d.pickup?.pickupType || d.pickup?.type || (d.status === 'scheduled' ? 'scheduled' : 'asap'),
+        formattedTime: d.pickup?.formattedTime || '',
+        pickupTime: d.pickup?.pickupTime || d.pickup?.time || null,
+        requestedTime: d.pickup?.requestedTime ? toIsoString(d.pickup.requestedTime) : null,
+        estimatedWaitMinutes: d.estimatedWaitMinutes || null,
+        waitRangeText: d.waitRangeText || null,
       },
     };
   });
@@ -556,9 +590,44 @@ exports.getOrderHistory = functions.https.onCall(async (data, context) => {
     };
   });
 
+    const cateringOrders = cateringDocs.map((doc) => {
+    const d = doc.data() || {};
+    return {
+      id: doc.id,
+      agreementNumber: d.agreementNumber || '',
+      token: d.security?.directAccessToken || '',
+      status: d.status || 'sent',
+      event: {
+        date: d.event?.date || '',
+        time: d.event?.time || '',
+        guestCount: d.event?.guestCount || 0,
+        fulfillment: d.event?.fulfillment || 'pickup',
+        deliveryAddress: d.event?.deliveryAddress || '',
+        menuSummary: d.event?.menuSummary || '',
+      },
+      pricing: {
+        estimatedTotal: d.pricing?.estimatedTotal || 0,
+        depositPaid: d.pricing?.depositPaid || 0,
+        balanceDue: d.pricing?.balanceDue || 0,
+        depositPercentage: d.pricing?.depositPercentage || 30
+      },
+      client: {
+        name: d.client?.name || '',
+        phone: d.client?.phone || '',
+        email: d.client?.email || '',
+        allergies: d.client?.allergies || '',
+        itemRequests: d.client?.itemRequests || '',
+        notes: d.client?.notes || '',
+      },
+      waiverUrl: `/waiver.html?id=${doc.id}&token=${d.security?.directAccessToken || ''}`,
+      createdAt: toIsoString(d.createdAt),
+    };
+  });
+
   return {
     orders,
     retailOrders,
+    cateringOrders,
     customer: {
       name: customer.name || (context.auth?.token?.name || ''),
       email: customer.email || (context.auth?.token?.email ? context.auth.token.email.toLowerCase() : ''),
@@ -651,6 +720,18 @@ exports.setCustomerPin = functions.https.onCall(async (data, context) => {
       throw new functions.https.HttpsError(
         'permission-denied',
         'Current PIN is incorrect.'
+      );
+    }
+  } else if ((Array.isArray(customer.savedCards) && customer.savedCards.length > 0) || customer.uid) {
+    // Defense: If customer has saved payment cards or already linked an auth account, require an authenticated session
+    const isOwner = context.auth?.uid && (
+      customer.uid === context.auth.uid ||
+      (context.auth.token?.email && customer.email === context.auth.token.email.toLowerCase())
+    );
+    if (!isOwner && !context.auth?.token?.phone_number) {
+      throw new functions.https.HttpsError(
+        'permission-denied',
+        'To protect your saved payment methods, please sign in with your linked account before changing your PIN.'
       );
     }
   }
@@ -961,6 +1042,13 @@ exports.redeemLoyaltyReward = functions.https.onCall(async (data, context) => {
     if (!snap.empty) {
       customerRef = snap.docs[0].ref;
       phoneDigits = snap.docs[0].id;
+    } else if (context.auth.token?.email) {
+      const emailSnap = await db.collection('customers').where('email', '==', context.auth.token.email.toLowerCase()).limit(1).get();
+      if (!emailSnap.empty) {
+        customerRef = emailSnap.docs[0].ref;
+        phoneDigits = emailSnap.docs[0].id;
+        await customerRef.update({ uid: context.auth.uid, updatedAt: admin.firestore.FieldValue.serverTimestamp() }).catch(() => {});
+      }
     }
   }
 
@@ -971,7 +1059,7 @@ exports.redeemLoyaltyReward = functions.https.onCall(async (data, context) => {
       if (snap.exists) {
         const custData = snap.data();
         if (custData.pinHash) {
-          if (!pin || !verifyPin(pin, custData.pinHash)) {
+          if (!pin || !verifyPin(pin, custData.pinHash, phoneDigits)) {
             throw new functions.https.HttpsError('permission-denied', 'Invalid PIN.');
           }
         }
@@ -1066,6 +1154,7 @@ module.exports = {
   updateCustomerOnOrder,
   revertCustomerOnRefund,
   normalizePhone,
+  getPhoneVariations,
   calculateTier,
   verifyPin,
   hashPin

@@ -205,6 +205,29 @@ function escapeHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+function formatPickupDetails(order) {
+  const pickupType = order?.pickup?.type || 'asap';
+  const isScheduled = pickupType === 'scheduled';
+  let timeFormatted = 'ASAP Pickup (~15–20 min)';
+  if (isScheduled) {
+    const rawTime = order?.pickup?.time || order?.pickup?.pickupTime;
+    if (rawTime) {
+      try {
+        const d = new Date(rawTime);
+        timeFormatted = 'Scheduled: ' + d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' at ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+      } catch (e) {
+        timeFormatted = `Scheduled: ${rawTime}`;
+      }
+    } else {
+      timeFormatted = 'Scheduled Pickup';
+    }
+  }
+  return {
+    isScheduled,
+    timeFormatted
+  };
+}
+
 /**
  * Generates an HTML email receipt for customer orders
  * @param {Object} order - The order document
@@ -221,22 +244,9 @@ exports.generateOrderReceiptEmail = (order) => {
   const tip = order.tip || order.tipCents ? formatMoney(order.tip ?? (order.tipCents / 100)) : null;
   const total = formatMoney(order.total ?? (order.totalCents ? order.totalCents / 100 : 0));
 
-  const pickupType = order.pickup?.type || 'asap';
-  const isScheduled = pickupType === 'scheduled';
-  let pickupDesc = 'ASAP Pickup (~15–20 min)';
-  if (isScheduled) {
-    const rawTime = order.pickup?.time || order.pickup?.pickupTime;
-    if (rawTime) {
-      try {
-        const d = new Date(rawTime);
-        pickupDesc = 'Scheduled: ' + d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) + ' at ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-      } catch (e) {
-        pickupDesc = `Scheduled: ${rawTime}`;
-      }
-    } else {
-      pickupDesc = 'Scheduled Pickup';
-    }
-  }
+  const pickupInfo = formatPickupDetails(order);
+  const isScheduled = pickupInfo.isScheduled;
+  const pickupDesc = pickupInfo.timeFormatted;
 
   const statusUrl = `https://www.bigiawasaana.com/order-status.html?orderId=${orderId}&token=${order.accessToken || ''}`;
   const cardInfo = order.cardLast4 ? `${order.cardBrand || 'Card'} ending in ${order.cardLast4}` : 'Credit / Debit Card';
@@ -248,7 +258,9 @@ exports.generateOrderReceiptEmail = (order) => {
     const addOns = Array.isArray(item.selectedAddOns) && item.selectedAddOns.length > 0
       ? `<div style="font-size: 12px; color: #aaaaaa;">Add-ons: ${item.selectedAddOns.map(a => escapeHtml(a.name || a)).join(', ')}</div>`
       : '';
-    const meal = item.isMeal ? `<div style="font-size: 12px; color: #f9a825;">+ Upgraded to Combo Meal</div>` : '';
+    const meal = item.isMeal ? `<div style="font-size: 12px; color: #f9a825; font-weight: bold;">+ Upgraded to Combo Meal (Fries & Drink)</div>` : '';
+    const spice = item.spiceLevel ? `<div style="font-size: 12px; color: #ef4444; font-weight: bold;">Spice Level: ${escapeHtml(item.spiceLevel)}</div>` : '';
+    const notes = item.specialInstructions ? `<div style="font-size: 12px; color: #fde047; font-style: italic;">Special Note: ${escapeHtml(item.specialInstructions)}</div>` : '';
 
     return `
       <tr>
@@ -257,6 +269,8 @@ exports.generateOrderReceiptEmail = (order) => {
           ${variant}
           ${addOns}
           ${meal}
+          ${spice}
+          ${notes}
         </td>
         <td style="padding: 12px 0; border-bottom: 1px solid #2a2a2a; vertical-align: top; text-align: right; font-weight: 600; color: #ffffff; font-size: 15px;">
           ${price}
@@ -317,8 +331,12 @@ exports.generateOrderReceiptEmail = (order) => {
               <td style="color: #ffffff; font-weight: 700; text-align: right; padding: 4px 0;">#${shortId}</td>
             </tr>
             <tr>
+              <td style="color: #888888; padding: 4px 0;">Order Type:</td>
+              <td style="color: #ffffff; font-weight: 700; text-align: right; padding: 4px 0;">${isScheduled ? '<span style="color: #38bdf8;">[SCHEDULED ORDER]</span>' : 'ASAP Pickup'}</td>
+            </tr>
+            <tr>
               <td style="color: #888888; padding: 4px 0;">Pickup Time:</td>
-              <td style="color: #4ade80; font-weight: 700; text-align: right; padding: 4px 0;">${pickupDesc}</td>
+              <td style="color: ${isScheduled ? '#38bdf8' : '#4ade80'}; font-weight: 800; text-align: right; padding: 4px 0;">${escapeHtml(pickupDesc)}</td>
             </tr>
             <tr>
               <td style="color: #888888; padding: 4px 0;">Location:</td>
@@ -499,20 +517,18 @@ exports.generateRestaurantOrderAlertEmail = (order) => {
   const items = Array.isArray(order.items) ? order.items : [];
   const total = formatMoney(order.total ?? (order.totalCents ? order.totalCents / 100 : 0));
   
-  const pickupType = order.pickup?.type || 'asap';
-  const isScheduled = pickupType === 'scheduled';
-  let pickupDesc = 'ASAP Pickup (~15–20 min)';
-  if (isScheduled) {
-    const rawTime = order.pickup?.time || order.pickup?.pickupTime;
-    pickupDesc = `SCHEDULED: ${rawTime || 'Later'}`;
-  }
+  const pickupInfo = formatPickupDetails(order);
+  const isScheduled = pickupInfo.isScheduled;
+  const pickupDesc = pickupInfo.timeFormatted;
 
   const itemsList = items.map(i => {
     const qty = i.quantity || i.qty || 1;
     const variant = i.selectedVariant ? ` (${escapeHtml(i.selectedVariant)})` : '';
     const addOns = Array.isArray(i.selectedAddOns) && i.selectedAddOns.length > 0 ? ` + ${i.selectedAddOns.map(a => escapeHtml(a.name || a)).join(', ')}` : '';
-    const meal = i.isMeal ? ' [COMBO MEAL]' : '';
-    return `<li style="margin-bottom: 8px;"><strong>${qty}x ${escapeHtml(i.name)}</strong>${variant}${addOns}${meal}</li>`;
+    const meal = i.isMeal ? ' <span style="background: #e65100; color: #fff; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: bold;">[MEAL UPGRADE: Fries & Drink]</span>' : '';
+    const spice = i.spiceLevel ? ` <span style="background: #b91c1c; color: #fff; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: bold;">[Spice: ${escapeHtml(i.spiceLevel)}]</span>` : '';
+    const notes = i.specialInstructions ? `<div style="font-size: 12px; color: #fde047; margin-top: 2px; font-style: italic;">Note: ${escapeHtml(i.specialInstructions)}</div>` : '';
+    return `<li style="margin-bottom: 10px;"><strong>${qty}x ${escapeHtml(i.name)}</strong>${variant}${addOns}${meal}${spice}${notes}</li>`;
   }).join('');
 
   return `
@@ -525,9 +541,19 @@ exports.generateRestaurantOrderAlertEmail = (order) => {
 <body style="background: #111; color: #fff; font-family: sans-serif; padding: 24px;">
   <div style="max-width: 550px; margin: 0 auto; background: #1c1c1c; border-radius: 8px; padding: 24px; border: 1px solid #333;">
     <h2 style="color: #ff4500; margin-top: 0;">NEW ORDER #${shortId} (${total})</h2>
-    <div style="background: ${isScheduled ? '#1e3a8a' : '#14532d'}; padding: 12px; border-radius: 6px; font-weight: bold; margin-bottom: 16px; font-size: 16px;">
-      ${pickupDesc}
+    ${isScheduled ? `
+    <div style="background: #1e3a8a; border: 2px solid #3b82f6; padding: 14px 16px; border-radius: 8px; margin-bottom: 18px; color: #ffffff;">
+      <div style="font-size: 16px; font-weight: 800; color: #93c5fd; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 4px;">CALENDAR ALERT: FUTURE SCHEDULED ORDER</div>
+      <div style="font-size: 18px; font-weight: 800; color: #ffffff; margin-bottom: 4px;">Pickup Time: ${escapeHtml(pickupInfo.timeFormatted)}</div>
+      <div style="font-size: 13px; color: #dbeafe; font-weight: normal; line-height: 1.4;">
+        HOLD PREPARATION until scheduled kitchen release time. This order will automatically release to active prep when ready.
+      </div>
     </div>
+    ` : `
+    <div style="background: #14532d; border: 1px solid #16a34a; padding: 12px 14px; border-radius: 6px; font-weight: bold; margin-bottom: 16px; font-size: 16px; color: #ffffff;">
+      ASAP PICKUP (${escapeHtml(order.waitRangeText || 'Estimated ~15–20 min')})
+    </div>
+    `}
     <p><strong>Customer:</strong> ${customerName}</p>
     <p><strong>Phone:</strong> <a href="tel:${customerPhone}" style="color: #f9a825;">${customerPhone}</a></p>
     <p><strong>Items:</strong></p>
@@ -543,3 +569,5 @@ exports.generateRestaurantOrderAlertEmail = (order) => {
 </html>
   `;
 };
+
+exports.formatPickupDetails = formatPickupDetails;

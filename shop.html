@@ -37,11 +37,31 @@
   "image": "https://www.bigiawasaana.com/hero-food-spread.jpg",
   "address": {
     "@type": "PostalAddress",
-    "streetAddress": "18351 Sherman Way",
+    "streetAddress": "18411 Victory Blvd",
     "addressLocality": "Reseda",
     "addressRegion": "CA",
     "postalCode": "91335",
     "addressCountry": "US"
+  },
+  "telephone": "+13239211646",
+  "geo": {
+    "@type": "GeoCoordinates",
+    "latitude": 34.1866938,
+    "longitude": -118.5331266
+  },
+  "openingHoursSpecification": {
+    "@type": "OpeningHoursSpecification",
+    "dayOfWeek": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"],
+    "opens": "13:00",
+    "closes": "22:30"
+  },
+  "hasMerchantReturnPolicy": {
+    "@type": "MerchantReturnPolicy",
+    "applicableCountry": "US",
+    "returnPolicyCategory": "https://schema.org/MerchantReturnFiniteReturnWindow",
+    "merchantReturnDays": 14,
+    "returnMethod": "https://schema.org/ReturnByMail",
+    "returnFees": "https://schema.org/FreeReturn"
   }
 }
   </script>
@@ -53,7 +73,7 @@
     "@type": "BreadcrumbList",
     "itemListElement": [
       { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://www.bigiawasaana.com/" },
-      { "@type": "ListItem", "position": 2, "name": "Menu", "item": "https://www.bigiawasaana.com/menu" }
+      {"@type": "ListItem", "position": 2, "name": "Shop", "item": "https://www.bigiawasaana.com/shop"}
     ]
   }
   </script>
@@ -65,9 +85,10 @@
   <script src="https://web.squarecdn.com/v1/square.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700;900&family=Lalezar&family=Outfit:wght@300;400;600;700&family=Vazirmatn:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Plus+Jakarta+Sans:wght@400..800&family=Vazirmatn:wght@400..800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/style.css">
   <link rel="stylesheet" href="/src/mobile-nav.css">
+  <link rel="alternate" type="application/rss+xml" title="Bigi Awasaana RSS Feed" href="https://www.bigiawasaana.com/feed.xml">
 </head>
 <body>
 
@@ -84,14 +105,14 @@
         <li><a href="/catering" data-i18n="nav.catering">Catering</a></li>
         <li><a href="/blog">Blog</a></li>
         <li><a href="/shop" class="active" style="color: var(--accent); font-weight: 600;">Shop</a></li>
-        <li><a href="/order-history.html" data-i18n="nav.orders">My Orders</a></li>
+        <li><a href="/order-history" data-i18n="nav.orders">My Orders</a></li>
         <li id="nav-account-li">
           <button type="button" class="nav-account-pill" id="nav-account-btn" aria-label="Sign In or Account">
             <svg class="ui-icon ui-icon-no-margin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             <span class="nav-signin-text">Sign In</span>
           </button>
         </li>
-        <li><button type="button" class="site-lang-toggle" aria-label="Switch language" style="padding: 4px 12px; font-size: 12px; font-family: 'Outfit'; cursor: pointer;">EN | فا</button></li>
+        <li><button type="button" class="site-lang-toggle" aria-label="Switch language" style="padding: 4px 12px; font-size: 12px; font-family: 'Plus Jakarta Sans', sans-serif; cursor: pointer;">EN | فا</button></li>
         <li><a href="tel:+13239211646" class="nav-cta-outline">(323) 921-1646</a></li>
       </ul>
       <div class="nav-actions">
@@ -114,18 +135,18 @@
     </button>
     <a href="/menu" data-i18n="nav.menu">Menu</a>
     <a href="/menu" style="color: var(--accent); font-weight: 700;">Order Now</a>
-    <a href="/order-history.html" data-i18n="nav.orders" style="font-weight: 600;">My Orders & Rewards</a>
+    <a href="/order-history" data-i18n="nav.orders" style="font-weight: 600;">My Orders & Rewards</a>
     <a href="/locations" data-i18n="nav.location">Location & Hours</a>
     <a href="/catering" data-i18n="nav.catering">Catering</a>
     <a href="/blog">Blog</a>
     <a href="/shop" style="color: var(--accent); font-weight: 700;">Shop</a>
-    <button type="button" class="site-lang-toggle" aria-label="Switch language" style="margin: 16px 24px 16px 24px; padding: 8px 16px; font-size: 14px; font-family: 'Outfit', sans-serif; width: fit-content; cursor: pointer; background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; letter-spacing: 1px; font-weight: 500;">EN | فا</button>
+    <button type="button" class="site-lang-toggle" aria-label="Switch language" style="margin: 16px 24px 16px 24px; padding: 8px 16px; font-size: 14px; font-family: 'Plus Jakarta Sans', sans-serif; width: fit-content; cursor: pointer; background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; letter-spacing: 1px; font-weight: 500;">EN | فا</button>
     <a href="tel:+13239211646" class="nav-cta">(323) 921-1646</a>
   </div>
 
   <main id="main-content">
   <!-- Shop Header with Background Image -->
-  <header class="page-header py-xl" style="position: relative; background-image: url('/hero-food-spread.jpg'); background-size: cover; background-position: center; padding: 80px 20px;">
+  <header class="page-header py-xl" style="position: relative; background-image: url('/hero-food-spread.jpg'); background-size: cover; background-position: center; padding: clamp(140px, 15vw, 180px) 20px 60px;">
     <!-- Dark Gradient Overlay -->
     <div style="position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(to bottom, rgba(17,17,17,0.7) 0%, rgba(17,17,17,0.95) 100%); z-index: 1;"></div>
     
@@ -134,7 +155,7 @@
       <p style="color: #e0e0e0; font-size: 18px; max-width: 600px; margin: 0 auto 24px; text-shadow: 0 2px 4px rgba(0,0,0,0.5);">Authentic Afghan spices & specialty products — shipped nationwide directly to your door.</p>
       
       <div style="display: inline-block; background: rgba(230, 81, 0, 0.15); border: 1px solid var(--accent); padding: 8px 16px; border-radius: 4px;">
-        <p style="color: var(--accent); font-size: 14px; font-weight: 700; font-family: 'Barlow Condensed'; letter-spacing: 2px; text-transform: uppercase; margin: 0; display: inline-flex; align-items: center; gap: 6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg> FAST NATIONWIDE SHIPPING</p>
+        <p style="color: var(--accent); font-size: 14px; font-weight: 700; font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: 2px; text-transform: uppercase; margin: 0; display: inline-flex; align-items: center; gap: 6px;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="16.5" y1="9.4" x2="7.5" y2="4.21"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg> FAST NATIONWIDE SHIPPING</p>
       </div>
     </div>
   </header>
@@ -191,7 +212,7 @@
           <a href="/" aria-label="Bigi Awasaana Home">
             <img loading="lazy" src="/logo.webp" alt="Bigi Awasaana Logo" width="104" height="52" style="height: 52px; width: auto; object-fit: contain; margin: 0 auto; display: block;">
           </a>
-          <p style="font-family: 'Barlow Condensed', sans-serif; font-size: 15px; font-weight: 700; color: var(--accent); letter-spacing: 1px; text-transform: uppercase; margin: 12px auto 4px;">Born From the Silk Road. Grilled in Los Angeles.</p>
+          <p style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 15px; font-weight: 700; color: var(--accent); letter-spacing: 1px; text-transform: uppercase; margin: 12px auto 4px;">Born From the Silk Road. Grilled in Los Angeles.</p>
           <p style="font-size: 13px; color: var(--gray); max-width: 300px; margin: 0 auto 12px; line-height: 1.5;">Authentic, 100% hand-slaughtered Zabiha Halal Afghan charcoal grill &amp; street food in Reseda, Los Angeles.</p>
           <div style="display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 69, 0, 0.08); border: 1px solid rgba(255, 69, 0, 0.25); border-radius: 99px; padding: 4px 12px; font-size: 11px; font-weight: 700; color: var(--accent); letter-spacing: 0.5px; text-transform: uppercase;">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -219,7 +240,7 @@
           <p style="font-size: 13px; color: var(--white); font-weight: 600; margin-bottom: 2px;">18411 Victory Blvd</p>
           <p style="font-size: 13px; color: var(--gray); margin-bottom: 8px;">Reseda, CA 91335<br><span style="font-size: 12px; color: var(--gray-light);">(Corner of Victory &amp; Reseda Blvd, across from Reseda Park)</span></p>
           <div style="margin-top: 10px;">
-            <div style="font-family: 'Barlow Condensed', sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 1px; color: var(--accent); text-transform: uppercase; margin-bottom: 4px;">Hours of Operation</div>
+            <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 1px; color: var(--accent); text-transform: uppercase; margin-bottom: 4px;">Hours of Operation</div>
             <p style="font-size: 13px; color: var(--gray); margin: 0; line-height: 1.5;">
               <span class="footer-hours-display">Monday &ndash; Saturday: 01:00 PM &ndash; 10:30 PM<br><strong style="color: #ef4444;">Sunday: Closed</strong></span>
             </p>
@@ -254,13 +275,24 @@
         </div>
       </div>
     </div>
-    <div class="footer-bottom">
-      <div class="container" style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;">
-        <p style="margin: 0;">&copy; 2026 Bigi Awasaana. All rights reserved.</p>
-        <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+                    <div class="footer-bottom">
+      <div class="container footer-bottom-inner">
+        <div class="footer-legal-line">
+          <span>&copy; 2026 Bigi Awasaana. All rights reserved.</span>
+          <span class="footer-sep">&middot;</span>
+          <span>100% Zabiha Halal</span>
+        </div>
+        <div class="footer-links-group">
+          <a href="/careers" class="footer-link">Careers</a>
+          <a href="/locations" class="footer-link">Location &amp; Hours</a>
           <a href="/privacy" class="footer-link">Privacy Policy</a>
           <a href="/terms" class="footer-link">Terms of Service</a>
-          <a href="/locations" class="footer-link">Reseda Location</a>
+          <a href="/refund-policy" class="footer-link">Refund Policy</a>
+          <a href="/cookie-policy" class="footer-link">Cookie Policy</a>
+          <a href="/employee" class="footer-portal-link" title="Bigi Awasaana Team Portal">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <span>Team Portal</span>
+          </a>
         </div>
       </div>
     </div>
@@ -268,14 +300,14 @@
 
   <!-- Cart FAB (always visible) -->
   <button type="button" class="btn-primary cart-fab" onclick="toggleCart(true)" id="cart-fab" aria-label="Open cart">
-    <span style="font-size: 16px;">BAG</span>
+    <span style="font-size: 14px; font-weight: 700; letter-spacing: 0.5px;">BAG</span>
     <span id="cart-count-badge" class="cart-badge">0</span>
   </button>
 
   <!-- Cart Drawer -->
   <div id="cart-drawer" style="position: fixed; top: 0; bottom: 0; right: -100%; width: 100%; max-width: 460px; height: 100%; z-index: 2000; transition: right 0.4s var(--ease); display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--border); box-shadow: none; visibility: hidden; pointer-events: none;">
     <div style="padding: var(--space-m); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center;">
-      <h2 style="font-size: 32px; font-family: 'Barlow Condensed'; font-weight: 700; letter-spacing: 2px; margin: 0;">YOUR BAG</h2>
+      <h2 style="font-size: 32px; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; letter-spacing: 2px; margin: 0;">YOUR BAG</h2>
       <button type="button" onclick="toggleCart(false)" aria-label="Close cart" style="background: none; border: none; color: var(--gray); font-size: 24px; cursor: pointer; padding: 10px;">&times;</button>
     </div>
     
@@ -293,17 +325,18 @@
           <span id="cart-subtotal">$0.00</span>
         </div>
         <div style="display: flex; justify-content: space-between; font-size: 14px; color: var(--gray);">
-          <span>Shipping (USPS / UPS)</span>
-          <span id="cart-shipping">$5.00</span>
+          <span>Shipping</span>
+          <span id="cart-shipping" style="color: var(--gray); font-size: 13px;">Calculated at checkout</span>
         </div>
-        <div style="border-top: 1px dashed var(--border); padding-top: 8px; display: flex; justify-content: space-between; font-size: 20px; font-weight: 700; font-family: 'Barlow Condensed'; letter-spacing: 1px;">
-          <span>TOTAL</span>
+        <div style="border-top: 1px dashed var(--border); padding-top: 8px; display: flex; justify-content: space-between; font-size: 20px; font-weight: 700; font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: 1px;">
+          <span>ESTIMATED TOTAL</span>
           <span id="cart-total">$0.00</span>
         </div>
+        <div style="font-size: 11px; color: var(--gray); text-align: right; margin-top: -4px;">Taxes &amp; shipping calculated at checkout</div>
       </div>
 
       <button type="button" class="btn-primary" style="width: 100%;" onclick="showCheckoutModal()" id="checkout-btn">Checkout</button>
-      <p style="text-align: center; font-size: 12px; color: var(--gray); margin-top: 8px;">&#128230; Nationwide shipping via USPS &amp; UPS</p>
+      <p style="text-align: center; font-size: 12px; color: var(--gray); margin-top: 8px;">Nationwide shipping via USPS &amp; UPS</p>
       <p style="text-align: center; font-size: 11px; color: var(--gray); margin-top: 4px;">Secure checkout powered by Square</p>
     </div>
   </div>
@@ -312,49 +345,49 @@
   <div id="checkout-modal" class="payment-modal-overlay" style="display: none;">
     <div class="payment-modal">
       <div class="payment-modal-header">
-        <h2 style="font-size: 32px; letter-spacing: 2px; font-family: 'Barlow Condensed'; font-weight: 700; margin: 0;">SHIPPING CHECKOUT</h2>
+        <h2 style="font-size: 32px; letter-spacing: 2px; font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; margin: 0;">SHIPPING CHECKOUT</h2>
         <button type="button" onclick="closeCheckoutModal()" aria-label="Close checkout modal" style="background: none; border: none; color: var(--gray); font-size: 28px; cursor: pointer; padding: 4px 8px; line-height: 1;">&times;</button>
       </div>
 
       <div style="margin-bottom: var(--space-s);">
-        <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Full Name</label>
-        <input type="text" id="ship-name" placeholder="John Doe" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px;" required>
+        <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Full Name</label>
+        <input type="text" id="ship-name" placeholder="John Doe" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 4px;" required>
       </div>
       
       <div style="display: flex; gap: 12px; margin-bottom: var(--space-s);">
         <div style="flex: 1;">
-          <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Email</label>
-          <input type="email" id="ship-email" placeholder="john@example.com" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px;" required>
+          <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Email</label>
+          <input type="email" id="ship-email" placeholder="john@example.com" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 4px;" required>
         </div>
         <div style="flex: 1;">
-          <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Phone</label>
-          <input type="tel" id="ship-phone" placeholder="(123) 456-7890" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px;" required>
+          <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Phone</label>
+          <input type="tel" id="ship-phone" placeholder="(123) 456-7890" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 4px;" required>
         </div>
       </div>
 
       <div style="margin-bottom: var(--space-s);">
-        <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Street Address</label>
-        <input type="text" id="ship-address" placeholder="123 Main St" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px;" required>
+        <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Street Address</label>
+        <input type="text" id="ship-address" placeholder="123 Main St" autocomplete="off" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 4px;" required>
       </div>
 
       <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px;">
         <div style="flex: 2; min-width: 140px;">
-          <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">City</label>
-          <input type="text" id="ship-city" placeholder="Los Angeles" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px;" required>
+          <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">City</label>
+          <input type="text" id="ship-city" placeholder="Los Angeles" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 4px;" required>
         </div>
         <div style="flex: 1; min-width: 70px;">
-          <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">State</label>
-          <input type="text" id="ship-state" placeholder="CA" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px;" required>
+          <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">State</label>
+          <input type="text" id="ship-state" placeholder="CA" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 4px;" required>
         </div>
         <div style="flex: 1; min-width: 90px;">
-          <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">ZIP</label>
-          <input type="text" id="ship-zip" placeholder="90001" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px;" required>
+          <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">ZIP</label>
+          <input type="text" id="ship-zip" placeholder="90001" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 4px;" required>
         </div>
       </div>
 
       <div style="margin-bottom: var(--space-m);">
-        <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Country</label>
-        <select id="ship-country" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px;">
+        <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Country</label>
+        <select id="ship-country" style="width: 100%; background: var(--surface); border: 1px solid var(--border); padding: 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 4px;">
           <option value="US" selected>United States</option>
           <option value="CA">Canada</option>
           <option value="GB">United Kingdom</option>
@@ -368,9 +401,24 @@
 
       
       <div id="shipping-options-container" style="margin-bottom: var(--space-m); padding: 16px; background: rgba(255,255,255,0.02); border-radius: 4px; border: 1px solid var(--border);">
-        <label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 12px;">Shipping Method</label>
+        <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 12px;">Shipping Method</label>
         <div id="shipping-rates-list" style="font-size: 14px; color: var(--gray); display: flex; flex-direction: column; gap: 8px;">
           Enter your destination ZIP code to calculate live rates...
+        </div>
+      </div>
+
+      <div id="checkout-order-summary" style="margin-bottom: var(--space-m); padding: 14px 16px; background: rgba(255,255,255,0.02); border-radius: 4px; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px;">
+        <div style="display: flex; justify-content: space-between; font-size: 13px; color: var(--gray);">
+          <span>Items Subtotal</span>
+          <span id="checkout-subtotal" style="color: var(--white); font-weight: 600;">$0.00</span>
+        </div>
+        <div style="display: flex; justify-content: space-between; font-size: 13px; color: var(--gray);">
+          <span>Shipping</span>
+          <span id="checkout-shipping" style="color: var(--accent); font-weight: 600;">Enter ZIP to calculate</span>
+        </div>
+        <div style="border-top: 1px dashed var(--border); padding-top: 8px; display: flex; justify-content: space-between; font-size: 18px; font-weight: 700; font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: 1px; color: var(--white);">
+          <span>FINAL TOTAL</span>
+          <span id="checkout-total" style="color: var(--accent);">$0.00</span>
         </div>
       </div>
 
@@ -385,14 +433,19 @@
           </span>
         </button>
         <div id="google-pay-button" style="margin-bottom: 12px; display: none; width: 100%; min-height: 44px;"></div>
-<label style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 10px;">Payment Details</label>
+<label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1.5px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 10px;">Payment Details</label>
         <div id="card-container" style="min-height: 90px;"></div>
         <div id="card-errors" style="color: #ff4444; font-size: 13px; margin-top: 8px; min-height: 18px;"></div>
       </div>
 
-      <button type="submit" id="card-button" class="btn-primary" style="width: 100%; padding: 16px; border-radius: 8px; font-size: 18px; letter-spacing: 1px; box-shadow: 0 4px 12px rgba(230, 81, 0, 0.3);">
+      <button type="submit" id="card-button" class="btn-primary" style="width: 100%; padding: 16px; border-radius: 8px; font-size: 18px; letter-spacing: 1px;">
         Submit Order
       </button>
+
+      <!-- Legal Consent & TCPA Notice -->
+      <p style="font-size: 11px; color: var(--gray); line-height: 1.5; margin-top: 12px; text-align: center;">
+        By placing your order, you agree to Bigi Awasaana's <a href="/terms" target="_blank" rel="noopener noreferrer" style="color: var(--white); text-decoration: underline;">Terms of Service</a>, <a href="/privacy" target="_blank" rel="noopener noreferrer" style="color: var(--white); text-decoration: underline;">Privacy Policy</a>, and <a href="/refund-policy" target="_blank" rel="noopener noreferrer" style="color: var(--white); text-decoration: underline;">Refund Policy</a>. You consent to receive transactional tracking updates via email and SMS.
+      </p>
     </div>
   </div>
 

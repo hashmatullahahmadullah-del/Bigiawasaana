@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Track Your Order — Bigi Awasaana | Halal Afghan Food Reseda</title>
-  <link rel="canonical" href="https://bigiawasaana.com/order-status">
+  <link rel="canonical" href="https://www.bigiawasaana.com/order-status">
   <meta name="description" content="Track the real-time status of your Bigi Awasaana order. Get live updates on your halal Afghan food order from pickup to ready.">
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/jpeg" href="/favicon.jpg">
@@ -13,20 +13,25 @@
   <meta property="og:title" content="Track Your Order — Bigi Awasaana">
   <meta property="og:description" content="Track the real-time status of your Bigi Awasaana halal Afghan food order.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://bigiawasaana.com/order-status">
-  <meta property="og:image" content="https://bigiawasaana.com/hero-food-spread.jpg">
+  <meta property="og:url" content="https://www.bigiawasaana.com/order-status">
+  <meta property="og:image" content="https://www.bigiawasaana.com/hero-food-spread.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Track Your Order — Bigi Awasaana">
-  <meta name="twitter:image" content="https://bigiawasaana.com/hero-food-spread.jpg">
+  <meta name="twitter:image" content="https://www.bigiawasaana.com/hero-food-spread.jpg">
   
-    <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Plus+Jakarta+Sans:wght@400..800&family=Vazirmatn:wght@400..800&display=swap" rel="stylesheet">
   <link rel="preconnect" href="https://bigi-awasaana-7b3ce.firebaseapp.com" crossorigin>
   <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
   <link rel="preconnect" href="https://www.googletagmanager.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Lalezar&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;700&display=swap" rel="stylesheet">
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  
   <link rel="stylesheet" href="/src/style.css">
   <style>
     body {
@@ -47,7 +52,10 @@
     }
 
     .status-logo {
-      font-family: 'Lalezar', cursive;
+      font-family: 'Bricolage Grotesque', sans-serif;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 1px;
       font-size: 28px;
       color: var(--white);
       margin: 0;
@@ -117,7 +125,7 @@
     }
 
     .step-label {
-      font-family: 'Barlow Condensed', sans-serif;
+      font-family: 'Bricolage Grotesque', sans-serif;
       font-size: 14px;
       font-weight: 700;
       text-transform: uppercase;
@@ -161,7 +169,7 @@
     }
 
     .order-number {
-      font-family: 'Barlow Condensed', sans-serif;
+      font-family: 'Bricolage Grotesque', sans-serif;
       font-size: 28px;
       font-weight: 700;
       margin: 0;
@@ -191,7 +199,7 @@
       font-weight: 700;
       color: var(--accent);
       margin-right: 12px;
-      font-family: 'Barlow Condensed', sans-serif;
+      font-family: 'Bricolage Grotesque', sans-serif;
       font-size: 18px;
     }
 
@@ -201,7 +209,7 @@
     }
 
     .hero-status h2 {
-      font-family: 'Barlow Condensed', sans-serif;
+      font-family: 'Bricolage Grotesque', sans-serif;
       font-size: 36px;
       font-weight: 700;
       text-transform: uppercase;
@@ -239,7 +247,7 @@
     .theme-ready .step.completed-step .step-circle { border-color: #27ae60; color: #27ae60; }
     .theme-ready .hero-status h2 { color: #27ae60; }
   </style>
-  <meta name="thumbnail" content="https://bigiawasaana.com/hero-food-spread.jpg">
+  <meta name="thumbnail" content="https://www.bigiawasaana.com/hero-food-spread.jpg">
 </head>
 <body>
 
@@ -297,8 +305,8 @@
   </div>
 
   <div id="error-state" style="display: none;">
-    <div style="font-size: 48px; margin-bottom: 16px;">⚠️</div>
-    <h2 style="font-family: 'Barlow Condensed'; font-size: 28px; font-weight: 700; margin: 0 0 10px 0;">ORDER NOT FOUND</h2>
+    <div style="margin-bottom: 16px;"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg></div>
+    <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 28px; font-weight: 700; margin: 0 0 10px 0;">ORDER NOT FOUND</h2>
     <p style="color: var(--gray); margin-bottom: 24px;" id="error-msg">We couldn't find an order with this link.</p>
     <a href="/menu" class="btn-primary" style="text-decoration: none; display: inline-block;">Back to Menu</a>
   </div>

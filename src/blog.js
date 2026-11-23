@@ -29,6 +29,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     snapshot.forEach(doc => {
       const post = doc.data();
+      if (post.status === 'redirected') return;
       
       const dateStr = post.publishedAt 
         ? new Date(post.publishedAt.toMillis()).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })

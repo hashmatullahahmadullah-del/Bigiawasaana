@@ -66,8 +66,22 @@ async function optimizeImages() {
   // 3. Optimize Blog Images in public/images/blog/
   const blogDir = path.resolve('public/images/blog');
   if (fs.existsSync(blogDir)) {
-    const blogFiles = fs.readdirSync(blogDir).filter(f => /\.(jpg|jpeg|png|webp)$/i.test(f) && !f.includes('-400') && !f.includes('-800'));
-    console.log(`Optimizing ${blogFiles.length} blog images...`);
+    const rawFiles = fs.readdirSync(blogDir).filter(f => /\.(jpg|jpeg|png|webp)$/i.test(f) && !f.includes('-400') && !f.includes('-800'));
+    const grouped = new Map();
+    for (const f of rawFiles) {
+      const name = path.parse(f).name;
+      const ext = path.extname(f).toLowerCase();
+      if (!grouped.has(name)) {
+        grouped.set(name, f);
+      } else {
+        const currentExt = path.extname(grouped.get(name)).toLowerCase();
+        if ((ext === '.jpg' || ext === '.jpeg' || ext === '.png') && currentExt === '.webp') {
+          grouped.set(name, f);
+        }
+      }
+    }
+    const blogFiles = Array.from(grouped.values());
+    console.log(`Optimizing ${blogFiles.length} unique blog source images...`);
 
     for (const f of blogFiles) {
       const srcPath = path.join(blogDir, f);

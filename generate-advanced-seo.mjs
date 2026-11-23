@@ -259,7 +259,7 @@ for (const [id, data] of Object.entries(areas)) {
       }
       .glass-card h2 {
         color: var(--accent);
-        font-family: 'Barlow Condensed';
+        font-family: 'Bricolage Grotesque', sans-serif;
         font-size: 28px;
         margin-bottom: 16px;
         text-transform: uppercase;
@@ -286,7 +286,7 @@ for (const [id, data] of Object.entries(areas)) {
       summary.faq-summary {
         padding: 24px;
         cursor: pointer;
-        font-family: 'Barlow Condensed';
+        font-family: 'Bricolage Grotesque', sans-serif;
         font-size: 20px;
         text-transform: uppercase;
         letter-spacing: 1px;
@@ -336,7 +336,7 @@ for (const [id, data] of Object.entries(areas)) {
     <!-- 1. Hero Section -->
     <section class="area-hero">
       <div class="container text-center-mobile area-hero-content">
-        <div class="reveal-animate" style="font-family: 'Barlow Condensed'; font-size: 16px; letter-spacing: 3px; text-transform: uppercase; color: var(--accent); margin-bottom: 16px; font-weight: 700;">YOUR LOCAL AFGHAN RESTAURANT</div>
+        <div class="reveal-animate" style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 16px; letter-spacing: 3px; text-transform: uppercase; color: var(--accent); margin-bottom: 16px; font-weight: 700;">YOUR LOCAL AFGHAN RESTAURANT</div>
         <h1 class="font-lalezar reveal-animate delay-1" style="font-size: clamp(40px, 6vw, 64px); margin-bottom: 24px; line-height: 1.1; text-shadow: 0 10px 30px rgba(0,0,0,0.5);">${heroText}</h1>
         
         <div class="reveal-animate delay-3" style="display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; margin-top: 48px;">
@@ -350,8 +350,8 @@ for (const [id, data] of Object.entries(areas)) {
     <section class="deals-section py-xl" id="deals-section" style="padding: clamp(48px, 8vw, 72px) 0; background: #0e0e10; border-top: 1px solid rgba(255,255,255,0.06); border-bottom: 1px solid rgba(255,255,255,0.06);">
       <div class="container">
         <div class="text-center-mobile reveal-animate" style="text-align: center; margin-bottom: 36px;">
-          <div style="font-family: 'Barlow Condensed'; font-size: 13px; letter-spacing: 3px; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; font-weight: 700;">EXCLUSIVE ONLINE SPECIALS</div>
-          <h2 style="font-family: 'Barlow Condensed'; font-size: clamp(32px, 5vw, 44px); text-transform: uppercase; color: var(--white); margin: 0 0 10px 0;">Special Offers &amp; Combos for ${data.name}</h2>
+          <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; letter-spacing: 3px; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; font-weight: 700;">EXCLUSIVE ONLINE SPECIALS</div>
+          <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: clamp(32px, 5vw, 44px); text-transform: uppercase; color: var(--white); margin: 0 0 10px 0;">Special Offers &amp; Combos for ${data.name}</h2>
           <p style="color: var(--gray); font-size: 16px; max-width: 580px; margin: 0 auto;">Claim our exclusive chef combos online. 100% Zabiha Halal charcoal-grilled kabobs with complimentary drinks and sides.</p>
         </div>
         <div id="deals-grid" class="deals-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 24px; max-width: 900px; margin: 0 auto;"></div>
@@ -363,15 +363,15 @@ for (const [id, data] of Object.entries(areas)) {
       <div class="container">
         <div class="story-grid">
           <div class="reveal-animate delay-1">
-            <h2 style="font-family: 'Barlow Condensed'; font-size: 40px; text-transform: uppercase; color: var(--white); margin-bottom: 24px;">Authentic Flavors, Delivered to ${data.name}</h2>
+            <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 40px; text-transform: uppercase; color: var(--white); margin-bottom: 24px;">Authentic Flavors, Delivered to ${data.name}</h2>
             <p style="font-size: 18px; color: var(--gray); line-height: 1.8; margin-bottom: 24px;">
               ${storyText}
             </p>
             
             <!-- Local Guide Link -->
             <div style="background: rgba(255, 106, 0, 0.08); border: 1px solid var(--accent); border-radius: 8px; padding: 20px; margin-top: 24px;">
-              <div style="font-family: 'Barlow Condensed'; font-size: 14px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--accent); font-weight: 700; margin-bottom: 6px;">LOCAL DINING GUIDE</div>
-              <h3 style="color: var(--white); font-family: 'Barlow Condensed'; font-size: 20px; margin: 0 0 8px 0;"><a href="${data.blog}" style="color: var(--white); text-decoration: none;">${data.blogTitle}</a></h3>
+              <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 14px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--accent); font-weight: 700; margin-bottom: 6px;">LOCAL DINING GUIDE</div>
+              <h3 style="color: var(--white); font-family: 'Bricolage Grotesque', sans-serif; font-size: 20px; margin: 0 0 8px 0;"><a href="${data.blog}" style="color: var(--white); text-decoration: none;">${data.blogTitle}</a></h3>
               <p style="color: var(--gray); font-size: 14px; line-height: 1.5; margin: 0 0 12px 0;">Read our complete guide to charcoal grilling techniques, 100% Zabiha Halal standards, and authentic dishes in the San Fernando Valley.</p>
               <a href="${data.blog}" style="color: var(--accent); font-weight: 600; text-decoration: none; font-size: 13px; text-transform: uppercase; letter-spacing: 1px;">Read Full Guide &rarr;</a>
             </div>
@@ -387,7 +387,7 @@ for (const [id, data] of Object.entries(areas)) {
     <section class="highlights-section">
       <div class="container">
         <div class="text-center-mobile reveal-animate" style="margin-bottom: 64px;">
-          <h2 style="font-family: 'Barlow Condensed'; font-size: 48px; text-transform: uppercase; color: var(--white); margin-bottom: 16px;">Why ${data.name} Loves Us</h2>
+          <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 48px; text-transform: uppercase; color: var(--white); margin-bottom: 16px;">Why ${data.name} Loves Us</h2>
           <p style="color: var(--gray); font-size: 20px; max-width: 600px; margin: 0 auto;">Everything is made from scratch, baked fresh, and grilled to order.</p>
         </div>
         
@@ -419,7 +419,7 @@ for (const [id, data] of Object.entries(areas)) {
     <!-- 5. Local FAQ Section -->
     <section class="faq-section">
       <div class="container" style="max-width: 800px;">
-        <h2 class="reveal-animate" style="color: var(--white); font-family: 'Barlow Condensed'; font-size: 40px; margin-bottom: 40px; text-transform: uppercase; letter-spacing: 1px; text-align: center;">Frequently Asked Questions in ${data.name}</h2>
+        <h2 class="reveal-animate" style="color: var(--white); font-family: 'Bricolage Grotesque', sans-serif; font-size: 40px; margin-bottom: 40px; text-transform: uppercase; letter-spacing: 1px; text-align: center;">Frequently Asked Questions in ${data.name}</h2>
         
         <div class="reveal-animate delay-1">
           <details class="faq-item">
@@ -456,7 +456,7 @@ for (const [id, data] of Object.entries(areas)) {
     <!-- 6. CTA Section -->
     <section class="cta-section">
       <div class="container text-center-mobile reveal-animate">
-        <h2 style="font-family: 'Barlow Condensed'; font-size: 48px; text-transform: uppercase; color: var(--white); margin-bottom: 16px;">Hungry yet?</h2>
+        <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 48px; text-transform: uppercase; color: var(--white); margin-bottom: 16px;">Hungry yet?</h2>
         <p style="color: var(--gray); font-size: 20px; max-width: 600px; margin: 0 auto 40px auto;">Experience the best Halal food in the valley today. Pick up in Reseda or get it delivered to ${data.name}.</p>
         <a href="/menu" class="btn-primary" style="text-decoration: none; padding: 18px 48px; font-size: 18px; border-radius: 100px; box-shadow: 0 10px 20px rgba(255,69,0,0.2);">View Full Menu</a>
       </div>

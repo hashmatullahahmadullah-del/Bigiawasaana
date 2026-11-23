@@ -121,8 +121,8 @@ const ITEMS = [
     spiceLevel: "Mild and Cheesy",
     comesWith: "Molten cheese wrap over charcoal skewer, served with house dipping sauce",
     relatedSlugs: ["bigi-s-kobideh-kabob-skewer", "bigi-s-smash-burger", "bigi-s-silk-road-wrap-aka-afghan-burger"],
-    blogSlug: "art-of-afghan-charcoal-kabobs-reseda",
-    blogTitle: "The Art of Afghan Charcoal Kabobs in Reseda",
+    blogSlug: "what-is-a-cheese-kabob",
+    blogTitle: "What Is a Cheese Kabob? Authentic Melted Cheese Skewer Guide",
     faqs: [
       {
         q: "What type of meat is used in the Cheese Kabob Stick?",

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <link rel="canonical" href="https://bigiawasaana.com/catering">
+  <link rel="canonical" href="https://www.bigiawasaana.com/catering">
   <title>Halal Catering Los Angeles | Afghan Food & Kabobs | Bigi Awasaana</title>
   <meta name="description" content="Book Bigi Awasaana for your next event. Premium Zabiha Halal catering in Los Angeles — coal-fired kabobs, shawarma, and Afghan cuisine for any occasion.">
   <meta name="keywords" content="Afghan food catering, halal catering Los Angeles, kabob catering, event catering Reseda, Zabiha Halal catering, wedding catering LA, corporate lunch halal">
@@ -16,15 +16,15 @@
   <meta property="og:title" content="Halal Catering Los Angeles | Afghan Kabobs &amp; Food | Bigi Awasaana">
   <meta property="og:description" content="Premium 100% Zabiha Halal Afghan catering for your next event in Los Angeles & The Valley.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://bigiawasaana.com/catering">
-  <meta property="og:image" content="https://bigiawasaana.com/hero-food-spread.jpg">
+  <meta property="og:url" content="https://www.bigiawasaana.com/catering">
+  <meta property="og:image" content="https://www.bigiawasaana.com/hero-food-spread.jpg">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Halal Catering Los Angeles | Bigi Awasaana">
   <meta name="twitter:description" content="Premium Zabiha Halal Afghan catering for weddings, corporate events, and parties in LA.">
-  <meta name="twitter:image" content="https://bigiawasaana.com/hero-food-spread.jpg">
+  <meta name="twitter:image" content="https://www.bigiawasaana.com/hero-food-spread.jpg">
 
-  <!-- Service Schema -->
-  <script type="application/ld+json">
+  <!-- Service Schema with OfferCatalog for Curated Packages -->
+  <script id="catering-service-schema" type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "Service",
@@ -33,7 +33,10 @@
     "provider": {
       "@type": "FoodEstablishment",
       "name": "Bigi Awasaana",
-      "image": "https://bigiawasaana.com/logo.webp",
+      "image": "https://www.bigiawasaana.com/logo.webp",
+      "telephone": "+13239211646",
+      "priceRange": "$",
+      "servesCuisine": ["Afghan", "Middle Eastern", "Halal"],
       "address": {
         "@type": "PostalAddress",
         "streetAddress": "18411 Victory Blvd",
@@ -41,7 +44,15 @@
         "addressRegion": "CA",
         "postalCode": "91335",
         "addressCountry": "US"
-      }
+      },
+      "openingHoursSpecification": [
+        {
+          "@type": "OpeningHoursSpecification",
+          "dayOfWeek": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+          "opens": "13:00",
+          "closes": "22:30"
+        }
+      ]
     },
     "areaServed": [
       {"@type": "City", "name": "Los Angeles"},
@@ -52,7 +63,93 @@
       {"@type": "City", "name": "Tarzana"},
       {"@type": "City", "name": "Calabasas"}
     ],
-    "description": "Premium 100% Zabiha Halal Afghan food catering for weddings, corporate events, film sets, and private gatherings in Los Angeles."
+    "description": "Premium 100% Zabiha Halal Afghan food catering for weddings, corporate events, film sets, and private gatherings in Los Angeles.",
+    "hasOfferCatalog": {
+      "@type": "OfferCatalog",
+      "name": "Popular Curated Catering Packages",
+      "itemListElement": [
+        {
+          "@type": "Offer",
+          "name": "The Kabul Feast",
+          "description": "Our most requested celebration menu. Generous portions perfect for weddings and family gatherings. Includes Chapli Kabobs, Chicken Tikka Skewers, Qabuli Pulao, Salata, Chutney, and Naan.",
+          "price": "22.00",
+          "priceCurrency": "USD",
+          "priceSpecification": {
+            "@type": "UnitPriceSpecification",
+            "price": "22.00",
+            "priceCurrency": "USD",
+            "unitText": "guest"
+          }
+        },
+        {
+          "@type": "Offer",
+          "name": "Charcoal Kabob Grill Party",
+          "description": "High-protein charcoal kabob spread designed for backyard celebrations, sports watch parties, and corporate lunches. Includes Charred Beef Kobideh, Spiced Ground Shami Kabobs, Saffron Rice, Grilled Jalapeños, Mast-o-Khiar, and Naan.",
+          "price": "19.00",
+          "priceCurrency": "USD",
+          "priceSpecification": {
+            "@type": "UnitPriceSpecification",
+            "price": "19.00",
+            "priceCurrency": "USD",
+            "unitText": "guest"
+          }
+        },
+        {
+          "@type": "Offer",
+          "name": "Silk Road Grand Buffet",
+          "description": "The ultimate VIP banquet spread featuring premium lamb chops, traditional appetizers, and dessert. Includes Lamb Chops, Chicken Tikka & Chapli assortment, Bolani Platters, Mantu Dumplings, and Cardamom Firni.",
+          "price": "27.00",
+          "priceCurrency": "USD",
+          "priceSpecification": {
+            "@type": "UnitPriceSpecification",
+            "price": "27.00",
+            "priceCurrency": "USD",
+            "unitText": "guest"
+          }
+        }
+      ]
+    }
+  }
+  </script>
+  <!-- Catering FAQ Schema for Google AI Overviews -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "How much does Afghan halal catering cost per person at Bigi Awasaana?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Bigi Awasaana catering packages range from $19 to $27 per guest. The Charcoal Kabob Grill Party is $19/guest, The Kabul Feast is $22/guest, and the VIP Silk Road Grand Buffet is $27/guest. Custom party trays and à la carte options are also available."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Bigi Awasaana catering 100% Zabiha Halal?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes, absolutely. All beef, lamb, and chicken served by Bigi Awasaana is strictly 100% hand-slaughtered Zabiha Halal meat with zero machine cuts or fillers, flame-grilled over natural charcoal."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What areas in Los Angeles does Bigi Awasaana cater to?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "We cater and deliver across the entire San Fernando Valley and Greater Los Angeles area, including Reseda, Encino, Sherman Oaks, Woodland Hills, Tarzana, Calabasas, Warner Center, Northridge, and surrounding neighborhoods."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is the minimum guest count for catering orders?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Our curated packages are designed for groups of 15 to 100+ guests. For smaller gatherings or custom corporate setups, individual party trays can be ordered with a 24 to 48-hour advance notice."
+        }
+      }
+    ]
   }
   </script>
   <script type="application/ld+json">
@@ -60,17 +157,20 @@
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
     "itemListElement": [
-      { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://bigiawasaana.com/" },
-      { "@type": "ListItem", "position": 2, "name": "Catering", "item": "https://bigiawasaana.com/catering" }
+      { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://www.bigiawasaana.com/" },
+      { "@type": "ListItem", "position": 2, "name": "Catering", "item": "https://www.bigiawasaana.com/catering" }
     ]
   }
   </script>
 
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Plus+Jakarta+Sans:wght@400..800&family=Vazirmatn:wght@400..800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swiper@11/swiper-bundle.min.css">
   <link rel="stylesheet" href="/src/style.css">
   <link rel="stylesheet" href="/src/mobile-nav.css">
   <link rel="stylesheet" href="/src/catering-builder.css">
-  <meta name="thumbnail" content="https://bigiawasaana.com/hero-food-spread.jpg">
+  <meta name="thumbnail" content="https://www.bigiawasaana.com/hero-food-spread.jpg">
 </head>
 <body>
 
@@ -87,14 +187,14 @@
         <li><a href="/catering" data-i18n="nav.catering" class="active">Catering</a></li>
         <li><a href="/blog">Blog</a></li>
         <li><a href="/shop" style="color: var(--accent); font-weight: 600;">Shop</a></li>
-        <li><a href="/order-history.html" data-i18n="nav.orders">My Orders</a></li>
+        <li><a href="/order-history" data-i18n="nav.orders">My Orders</a></li>
         <li id="nav-account-li">
           <button type="button" class="nav-account-pill" id="nav-account-btn" aria-label="Sign In or Account">
             <svg class="ui-icon ui-icon-no-margin" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
             <span class="nav-signin-text">Sign In</span>
           </button>
         </li>
-        <li><button type="button" class="site-lang-toggle" aria-label="Switch language" style="padding: 4px 12px; font-size: 12px; font-family: 'Outfit'; cursor: pointer;">EN | فا</button></li>
+        <li><button type="button" class="site-lang-toggle" aria-label="Switch language" style="padding: 4px 12px; font-size: 12px; font-family: 'Plus Jakarta Sans', sans-serif; cursor: pointer;">EN | فا</button></li>
         <li><a href="tel:+13239211646" class="nav-cta-outline">(323) 921-1646</a></li>
       </ul>
       <div class="nav-actions">
@@ -117,19 +217,19 @@
     </button>
     <a href="/menu" data-i18n="nav.menu">Menu</a>
     <a href="/menu" style="color: var(--accent); font-weight: 700;">Order Now</a>
-    <a href="/order-history.html" data-i18n="nav.orders" style="font-weight: 600;">My Orders & Rewards</a>
+    <a href="/order-history" data-i18n="nav.orders" style="font-weight: 600;">My Orders & Rewards</a>
     <a href="/locations" data-i18n="nav.location">Location & Hours</a>
     <a href="/catering" data-i18n="nav.catering">Catering</a>
     <a href="/blog">Blog</a>
     <a href="/shop" style="color: var(--accent); font-weight: 700;">Shop</a>
-    <button type="button" class="site-lang-toggle" aria-label="Switch language" style="margin: 16px 24px 16px 24px; padding: 8px 16px; font-size: 14px; font-family: 'Outfit', sans-serif; width: fit-content; cursor: pointer; background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; letter-spacing: 1px; font-weight: 500;">EN | فا</button>
+    <button type="button" class="site-lang-toggle" aria-label="Switch language" style="margin: 16px 24px 16px 24px; padding: 8px 16px; font-size: 14px; font-family: 'Plus Jakarta Sans', sans-serif; width: fit-content; cursor: pointer; background: rgba(255,255,255,0.08); color: #fff; border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; letter-spacing: 1px; font-weight: 500;">EN | فا</button>
     <a href="tel:+13239211646" class="nav-cta">(323) 921-1646</a>
   </div>
 
   <!-- Header -->
   <header style="padding-top: 120px; padding-bottom: 60px; text-align: center; border-bottom: 1px solid var(--border);">
     <div class="container">
-      <div style="font-family: 'Barlow Condensed'; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; font-weight: 600;">Catering & Events</div>
+      <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; font-weight: 600;">Catering & Events</div>
       <h1 class="font-lalezar" style="font-size: clamp(32px, 6vw, 64px); line-height: 1; margin-bottom: 16px;">Catering by Bigi Awasaana</h1>
       <p style="color: var(--gray); font-size: 16px; max-width: 600px; margin: 0 auto;">Bring the authentic flavors of the Silk Road to your next event in Los Angeles & The Valley. 100% Zabiha Halal Afghan cuisine.</p>
     </div>
@@ -137,113 +237,395 @@
 
   <main>
 
-    <!-- Hero CTA: Build Your Catering Package -->
-    <section class="container" style="padding: 24px 20px 0;">
-      <div class="catering-builder-hero-cta">
-        <span style="font-size: 13px; font-weight: 600; letter-spacing: 1px; color: var(--accent-light); display: inline-block; margin-bottom: 8px;">
-          Plan your catering
-        </span>
-        <h2 style="font-size: clamp(26px, 4.5vw, 40px); font-weight: 700; color: #fff; line-height: 1.2; margin: 0 0 12px; letter-spacing: -0.01em;">
-          Build your custom catering package
+    <!-- Urgent Top Availability & Hero CTA -->
+    <section class="container" style="padding: 32px 20px 0;">
+      <div class="catering-builder-hero-cta" style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: clamp(24px, 4vw, 40px); text-align: center;">
+        <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(255, 69, 0, 0.1); border: 1px solid rgba(255, 69, 0, 0.3); padding: 6px 14px; border-radius: 99px; margin-bottom: 16px;">
+          <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #22c55e;"></span>
+          <span style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 1px; color: var(--accent); text-transform: uppercase;">Now Booking Across Greater Los Angeles &amp; The Valley &bull; Min. 15 Guests</span>
+        </div>
+        
+        <h2 style="font-size: clamp(26px, 5vw, 42px); font-weight: 700; color: #fff; line-height: 1.2; margin: 0 0 14px; letter-spacing: -0.01em;">
+          Authentic 100% Zabiha Halal Afghan Catering
         </h2>
-        <p style="color: var(--gray); font-size: 15px; max-width: 600px; margin: 0 auto 24px; line-height: 1.6;">
-          Choose your favorite dishes, tell us how many guests you are serving, and see an estimated total for your event.
+        <p style="color: var(--gray); font-size: 16px; max-width: 680px; margin: 0 auto 24px; line-height: 1.6;">
+          Elevate your event with coal-grilled Chapli Kabobs, saffron Qabuli Pulao, crispy Bolani, and authentic Afghan party trays. Hand-slaughtered meats, zero fillers, delivered hot and fresh.
         </p>
-        <div style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap;">
-          <button type="button" class="btn-primary" id="btn-start-builder" onclick="window.openPackageBuilder()">
-            Start your package
+
+        <!-- Dual Funnel Actions -->
+        <div style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; margin-bottom: 32px;">
+          <button type="button" class="btn-primary" id="btn-start-builder" onclick="window.openPackageBuilder()" style="padding: 14px 28px; font-size: 15px;">
+            Build Custom Package (Choose Trays &amp; Live Estimate)
           </button>
-          <a href="#catering-form" class="btn-outline">
-            Speak with our catering team
+          <a href="#catering-form-section" class="btn-outline" style="padding: 14px 28px; font-size: 15px; text-decoration: none;">
+            Quick 60-Second Quote Form
           </a>
         </div>
-      </div>
-    </section>
 
-    <!-- SEO Section: Services -->
-    <section style="padding: 60px 20px; background: var(--bg);">
-      <div class="container" style="text-align: center; max-width: 800px;">
-        <h2 class="font-lalezar" style="font-size: 32px; color: var(--accent); margin-bottom: 24px;">Our Catering Services</h2>
-        <p style="color: var(--gray); font-size: 16px; margin-bottom: 32px; line-height: 1.6;">Whether you are hosting a wedding, corporate lunch, film set catering, or a private backyard party, Bigi Awasaana delivers fresh, flavorful, and 100% Zabiha Halal meals that will leave your guests amazed. We handle events of all sizes across Los Angeles.</p>
-        
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px; text-align: left;">
-          <div style="background: var(--surface); padding: 24px; border: 1px solid var(--border); border-radius: 4px;">
-            <h3 class="font-lalezar" style="font-size: 20px; margin-bottom: 12px;">Weddings & Parties</h3>
-            <p style="color: var(--gray); font-size: 14px;">Impress your guests with large platters of Kabuli Pulao, assorted coal-fired kabobs, and traditional Afghan sides.</p>
+        <!-- 4 High-Trust Guarantees -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; text-align: left; border-top: 1px solid var(--border); padding-top: 24px;">
+          <div style="display: flex; align-items: flex-start; gap: 10px;">
+            <svg class="ui-icon" style="color: var(--accent); margin-top: 2px;" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <div>
+              <div style="font-size: 13px; font-weight: 700; color: #fff;">100% Zabiha Halal</div>
+              <div style="font-size: 12px; color: var(--gray);">Hand-slaughtered beef, lamb &amp; chicken</div>
+            </div>
           </div>
-          <div style="background: var(--surface); padding: 24px; border: 1px solid var(--border); border-radius: 4px;">
-            <h3 class="font-lalezar" style="font-size: 20px; margin-bottom: 12px;">Corporate Events</h3>
-            <p style="color: var(--gray); font-size: 14px;">Generous family-style platters and boxed meals prepared fresh for meetings, conferences, and office gatherings.</p>
+          <div style="display: flex; align-items: flex-start; gap: 10px;">
+            <svg class="ui-icon" style="color: var(--accent); margin-top: 2px;" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+            <div>
+              <div style="font-size: 13px; font-weight: 700; color: #fff;">No Hidden Fees</div>
+              <div style="font-size: 12px; color: var(--gray);">Transparent menu &amp; tray pricing</div>
+            </div>
           </div>
-          <div style="background: var(--surface); padding: 24px; border: 1px solid var(--border); border-radius: 4px;">
-            <h3 class="font-lalezar" style="font-size: 20px; margin-bottom: 12px;">Film Sets</h3>
-            <p style="color: var(--gray); font-size: 14px;">Reliable, hearty, and delicious meals delivered straight to your production location.</p>
+          <div style="display: flex; align-items: flex-start; gap: 10px;">
+            <svg class="ui-icon" style="color: var(--accent); margin-top: 2px;" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+            <div>
+              <div style="font-size: 13px; font-weight: 700; color: #fff;">Delivered Hot</div>
+              <div style="font-size: 12px; color: var(--gray);">Commercial insulated thermal carriers</div>
+            </div>
+          </div>
+          <div style="display: flex; align-items: flex-start; gap: 10px;">
+            <svg class="ui-icon" style="color: var(--accent); margin-top: 2px;" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+            <div>
+              <div style="font-size: 13px; font-weight: 700; color: #fff;">(323) 921-1646</div>
+              <div style="font-size: 12px; color: var(--gray);">Direct catering manager line</div>
+            </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- SEO Section: Highlights -->
-    <section style="padding: 60px 20px; background: var(--surface); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);">
-      <div class="container" style="text-align: center; max-width: 800px;">
-        <h2 class="font-lalezar" style="font-size: 32px; color: var(--accent); margin-bottom: 24px;">Menu Highlights</h2>
-        <p style="color: var(--gray); font-size: 16px; margin-bottom: 0; line-height: 1.6;">Our catering menu features our most beloved dishes, prepared fresh for your event. Enjoy our signature <strong>Chapli Kabob</strong>, perfectly grilled <strong>Tikka Kabobs</strong>, savory <strong>Bolani</strong> (stuffed flatbreads), and comforting <strong>Mantu</strong> (Afghan dumplings). We can customize the menu to fit your specific dietary needs.</p>
+    <!-- Popular Catering Packages (Visual Anchors & 1-Click Prefills) -->
+    <section style="padding: 60px 20px 40px; background: var(--bg);">
+      <div class="container">
+        <div style="text-align: center; max-width: 720px; margin: 0 auto 36px;">
+          <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 2px; color: var(--accent); text-transform: uppercase; margin-bottom: 8px;">Curated Menu Spreads</div>
+          <h2 class="font-lalezar" style="font-size: 36px; color: #fff; margin: 0 0 12px;">Popular Catering Packages</h2>
+          <p style="color: var(--gray); font-size: 15px; margin: 0; line-height: 1.6;">Select a proven crowd-pleaser below to prefill your quote, or use our interactive builder to assemble custom party trays.</p>
+        </div>
+
+        <div id="popular-packages-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 20px;">
+          
+          <!-- Package 1 -->
+          <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 24px; display: flex; flex-direction: column; justify-content: space-between;">
+            <div>
+              <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;">
+                <h3 style="font-size: 20px; font-weight: 700; color: #fff; margin: 0;">The Kabul Feast</h3>
+                <span style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 20px; font-weight: 700; color: var(--accent);">$22 <small style="font-size: 12px; color: var(--gray); font-weight: normal;">/ guest</small></span>
+              </div>
+              <p style="font-size: 13px; color: var(--gray); margin-bottom: 16px;">Our most requested celebration menu. Generous portions perfect for weddings and family gatherings.</p>
+              <ul style="font-size: 13px; color: #ccc; padding-left: 18px; margin-bottom: 24px; line-height: 1.8;">
+                <li>Hand-Crafted Chapli Kabobs</li>
+                <li>Charcoal-Grilled Chicken Tikka Skewers</li>
+                <li>Fragrant Qabuli Pulao with sweet carrots &amp; raisins</li>
+                <li>Crispy Afghan Salata &amp; Fresh Herb Chutney</li>
+                <li>Freshly Baked Tandoori Naan</li>
+              </ul>
+            </div>
+            <button type="button" class="btn-primary" onclick="window.selectCateringPreset('The Kabul Feast', 30, 22)" style="width: 100%; justify-content: center; padding: 12px; font-size: 14px;">
+              Select The Kabul Feast
+            </button>
+          </div>
+
+          <!-- Package 2 (Featured) -->
+          <div style="background: var(--surface); border: 2px solid var(--accent); border-radius: 8px; padding: 24px; display: flex; flex-direction: column; justify-content: space-between; position: relative;">
+            <div style="position: absolute; top: -12px; left: 50%; transform: translateX(-50%); background: var(--accent); color: #fff; font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; padding: 3px 12px; border-radius: 99px;">
+              Most Popular
+            </div>
+            <div>
+              <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; margin-top: 4px;">
+                <h3 style="font-size: 20px; font-weight: 700; color: #fff; margin: 0;">Charcoal Kabob Grill Party</h3>
+                <span style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 20px; font-weight: 700; color: var(--accent);">$19 <small style="font-size: 12px; color: var(--gray); font-weight: normal;">/ guest</small></span>
+              </div>
+              <p style="font-size: 13px; color: var(--gray); margin-bottom: 16px;">High-protein charcoal kabob spread designed for backyard celebrations, sports watch parties, and corporate lunches.</p>
+              <ul style="font-size: 13px; color: #ccc; padding-left: 18px; margin-bottom: 24px; line-height: 1.8;">
+                <li>Charred Beef Kobideh Kabob Skewers</li>
+                <li>Spiced Ground Shami Kabobs</li>
+                <li>Aromatic Golden Basmati Saffron Rice</li>
+                <li>Blistered Tomatoes &amp; Grilled Jalape&ntilde;os</li>
+                <li>Mast-o-Khiar (Mint Garlic Yogurt) &amp; Naan</li>
+              </ul>
+            </div>
+            <button type="button" class="btn-primary" onclick="window.selectCateringPreset('Charcoal Kabob Grill Party', 25, 19)" style="width: 100%; justify-content: center; padding: 12px; font-size: 14px;">
+              Select Kabob Grill Party
+            </button>
+          </div>
+
+          <!-- Package 3 -->
+          <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 24px; display: flex; flex-direction: column; justify-content: space-between;">
+            <div>
+              <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;">
+                <h3 style="font-size: 20px; font-weight: 700; color: #fff; margin: 0;">Silk Road Grand Buffet</h3>
+                <span style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 20px; font-weight: 700; color: var(--accent);">$27 <small style="font-size: 12px; color: var(--gray); font-weight: normal;">/ guest</small></span>
+              </div>
+              <p style="font-size: 13px; color: var(--gray); margin-bottom: 16px;">The ultimate VIP banquet spread featuring premium lamb chops, traditional appetizers, and dessert.</p>
+              <ul style="font-size: 13px; color: #ccc; padding-left: 18px; margin-bottom: 24px; line-height: 1.8;">
+                <li>Charcoal-Grilled Marinated Lamb Chops</li>
+                <li>Chicken Tikka &amp; Chapli Kabob Assortment</li>
+                <li>Crispy Leek &amp; Potato Bolani Platters</li>
+                <li>Mantu (Steamed Beef Dumplings with split peas)</li>
+                <li>Traditional Cardamom Rosewater Firni Dessert</li>
+              </ul>
+            </div>
+            <button type="button" class="btn-primary" onclick="window.selectCateringPreset('Silk Road Grand Buffet', 50, 27)" style="width: 100%; justify-content: center; padding: 12px; font-size: 14px;">
+              Select Silk Road Buffet
+            </button>
+          </div>
+
+        </div>
       </div>
     </section>
 
-    <!-- Catering Form Section -->
-    <section class="py-l halal-bg">
+    <!-- Catering Form Section (Preserves All Existing Form Inputs & IDs) -->
+    <section class="py-l halal-bg" id="catering-form-section">
       <div class="container" style="padding: 0 16px; box-sizing: border-box;">
-        <h2 class="font-lalezar" style="font-size: 32px; color: var(--white); margin-bottom: 24px; text-align: center;">Request a Traditional Quote</h2>
-        <div style="background: var(--surface); border: 1px solid var(--border); padding: 24px 20px; border-radius: 8px; max-width: 600px; width: 100%; box-sizing: border-box; margin: 0 auto;">
+        <div style="text-align: center; max-width: 640px; margin: 0 auto 24px;">
+          <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 2px; color: var(--accent); text-transform: uppercase; margin-bottom: 6px;">Instant Proposal</div>
+          <h2 class="font-lalezar" style="font-size: 36px; color: var(--white); margin: 0 0 10px;">Get Your Fast Catering Quote</h2>
+          <p style="color: var(--gray); font-size: 15px; margin: 0; line-height: 1.5;">Tell us about your event below. Our catering manager will review your date and contact you within 2 hours with an exact proposal.</p>
+        </div>
+
+        <div style="background: var(--surface); border: 1px solid var(--border); padding: clamp(20px, 4vw, 32px); border-radius: 8px; max-width: 640px; width: 100%; box-sizing: border-box; margin: 0 auto;">
           
+          <!-- Event Type Quick Pills -->
+          <div style="margin-bottom: 18px;">
+            <label style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Event Type</label>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;" id="cat-event-pills">
+              <button type="button" class="btn-outline" style="padding: 6px 14px; font-size: 12px;" onclick="window.selectEventTypePill(this, 'Wedding')">Wedding</button>
+              <button type="button" class="btn-outline" style="padding: 6px 14px; font-size: 12px;" onclick="window.selectEventTypePill(this, 'Corporate Lunch')">Corporate</button>
+              <button type="button" class="btn-outline" style="padding: 6px 14px; font-size: 12px;" onclick="window.selectEventTypePill(this, 'Family & Birthday Celebration')">Family / Birthday</button>
+              <button type="button" class="btn-outline" style="padding: 6px 14px; font-size: 12px;" onclick="window.selectEventTypePill(this, 'Film Set / Production')">Film Set</button>
+              <button type="button" class="btn-outline" style="padding: 6px 14px; font-size: 12px;" onclick="window.selectEventTypePill(this, 'Other Celebration')">Other</button>
+            </div>
+          </div>
+
           <form id="catering-form" style="display: flex; flex-direction: column; gap: 16px; width: 100%; box-sizing: border-box;">
             
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; width: 100%; box-sizing: border-box;">
               <div style="width: 100%; box-sizing: border-box;">
-                <label for="cat-name" style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Name</label>
-                <input type="text" id="cat-name" placeholder="John Doe" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 6px;" required>
+                <label for="cat-name" style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Your Full Name *</label>
+                <input type="text" id="cat-name" placeholder="e.g. Farhad Karimi" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 6px;" required>
               </div>
               <div style="width: 100%; box-sizing: border-box;">
-                <label for="cat-email" style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Email</label>
-                <input type="email" id="cat-email" placeholder="john@example.com" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 6px;" required>
+                <label for="cat-email" style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Email Address *</label>
+                <input type="email" id="cat-email" placeholder="farhad@example.com" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 6px;" required>
               </div>
             </div>
   
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; width: 100%; box-sizing: border-box;">
               <div style="width: 100%; box-sizing: border-box;">
-                <label for="cat-phone" style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Phone Number</label>
-                <input type="tel" id="cat-phone" placeholder="(123) 456-7890" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 6px;" required>
+                <label for="cat-phone" style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Phone Number *</label>
+                <input type="tel" id="cat-phone" placeholder="(818) 555-0199" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 6px;" required>
               </div>
               <div style="width: 100%; box-sizing: border-box;">
-                <label for="cat-date" style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Event Date</label>
-                <input type="date" id="cat-date" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 6px;" required>
+                <label for="cat-date" style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Event Date *</label>
+                <input type="date" id="cat-date" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 6px;" required>
               </div>
             </div>
-  
+
+            <!-- Guest Count Pills + Numeric Input -->
             <div style="width: 100%; box-sizing: border-box;">
-              <label for="cat-guests" style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Guest Count (Approx.)</label>
-              <input type="number" id="cat-guests" placeholder="e.g. 50" min="1" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 6px;" required>
+              <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;">
+                <label for="cat-guests" style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase;">Number of Guests *</label>
+                <span style="font-size: 12px; color: var(--gray);">Min. 15 guests</span>
+              </div>
+              
+              <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;" id="cat-guest-pills">
+                <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 12px;" onclick="window.selectFormGuestPill(this, 15)">15</button>
+                <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 12px;" onclick="window.selectFormGuestPill(this, 30)">30</button>
+                <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 12px;" onclick="window.selectFormGuestPill(this, 50)">50</button>
+                <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 12px;" onclick="window.selectFormGuestPill(this, 75)">75</button>
+                <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 12px;" onclick="window.selectFormGuestPill(this, 100)">100</button>
+                <button type="button" class="btn-outline" style="padding: 6px 12px; font-size: 12px;" onclick="window.selectFormGuestPill(this, 150)">150+</button>
+              </div>
+
+              <input type="number" id="cat-guests" placeholder="Or enter exact guest count (e.g. 45)" min="15" max="1000" style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 6px;" required>
             </div>
   
             <div style="width: 100%; box-sizing: border-box;">
-              <label for="cat-details" style="font-family: 'Barlow Condensed'; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Event Details / Special Requests</label>
-              <textarea id="cat-details" rows="4" placeholder="Tell us about your event..." style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 6px; resize: vertical;" required></textarea>
+              <label for="cat-details" style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 1px; color: var(--gray); text-transform: uppercase; display: block; margin-bottom: 8px;">Event Details, Location &amp; Special Requests</label>
+              <textarea id="cat-details" rows="4" placeholder="Tell us about your event: delivery address/city, preferred serving time, severe allergies, or specific dish preferences..." style="width: 100%; max-width: 100%; box-sizing: border-box; background: var(--bg); border: 1px solid var(--border); padding: 13px 14px; color: var(--white); font-family: 'Plus Jakarta Sans', sans-serif; font-size: 14px; border-radius: 6px; resize: vertical;" required></textarea>
             </div>
   
-            <div id="cat-quote-display" style="display: none; padding: 16px; background: rgba(255, 153, 0, 0.1); border: 1px solid var(--accent); color: var(--accent); border-radius: 6px; text-align: center; margin-top: 8px; width: 100%; box-sizing: border-box;">
-              <div style="font-family: 'Barlow Condensed'; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Estimated Quote</div>
-              <div id="cat-quote-amount" style="font-size: 28px; font-weight: 700; margin: 4px 0;">$0</div>
-              <div style="font-size: 12px; color: var(--gray);">Approximate base rate (~$18/guest). For itemized dishes and custom party trays, use our <a href="javascript:void(0)" onclick="window.openPackageBuilder(document.getElementById('cat-guests').value)" style="color: var(--accent); text-decoration: underline; font-weight: bold;">Custom Package Builder</a>.</div>
+            <!-- Real-Time Live Estimate Display -->
+            <div id="cat-quote-display" style="display: none; padding: 18px; background: rgba(255, 69, 0, 0.08); border: 1px solid var(--accent); color: #fff; border-radius: 6px; text-align: center; margin-top: 4px; width: 100%; box-sizing: border-box;">
+              <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent); font-weight: 700;">Estimated Range For Your Event</div>
+              <div id="cat-quote-amount" style="font-size: 30px; font-weight: 700; margin: 4px 0; color: #fff;">$0</div>
+              <div style="font-size: 12px; color: var(--gray); line-height: 1.5;">Typical range is ~$18 to $24 per person depending on dish choices. For exact itemized party trays and chafing setups, use our <a href="javascript:void(0)" onclick="window.openPackageBuilder(document.getElementById('cat-guests').value)" style="color: var(--accent); text-decoration: underline; font-weight: bold;">Interactive Custom Builder</a>.</div>
             </div>
 
-            <button type="submit" id="cat-submit-btn" class="btn-primary" style="margin-top: 8px; width: 100%; justify-content: center;">Send catering inquiry</button>
-            
-            <div id="cat-status" style="display: none; padding: 16px; background: rgba(37, 211, 102, 0.1); border: 1px solid #25D366; color: #25D366; border-radius: 6px; text-align: center; margin-top: 8px; font-weight: bold; width: 100%; box-sizing: border-box;">
-              Inquiry sent successfully! We will contact you soon.
+            <!-- Mandatory Consent Checkbox (20-Point Checklist Compliance) -->
+            <div style="margin-top: 6px; display: flex; align-items: flex-start; gap: 10px;">
+              <input type="checkbox" id="cat-consent" required style="margin-top: 3px; cursor: pointer; accent-color: var(--accent);">
+              <label for="cat-consent" style="font-size: 12px; color: var(--gray); line-height: 1.5; cursor: pointer;">
+                I agree to the <a href="/terms" target="_blank" style="color: var(--accent); text-decoration: underline;">Terms of Service</a> &amp; <a href="/privacy" target="_blank" style="color: var(--accent); text-decoration: underline;">Privacy Policy</a>, and consent to Bigi Awasaana contacting me via phone/email regarding this catering request.
+              </label>
             </div>
+
+            <button type="submit" id="cat-submit-btn" class="btn-primary" style="margin-top: 8px; width: 100%; justify-content: center; padding: 15px; font-size: 15px; letter-spacing: 0.5px;">
+              Get My Free Catering Quote (Instant Reply)
+            </button>
+            
+            <!-- High-Trust Post-Submission Card -->
+            <div id="cat-status" style="display: none; padding: 20px; background: rgba(34, 197, 94, 0.1); border: 1px solid #22c55e; border-radius: 6px; width: 100%; box-sizing: border-box; text-align: left;">
+              <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 8px;">
+                <span style="display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #22c55e;"></span>
+                <strong style="color: #4ade80; font-size: 15px; text-transform: uppercase; font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: 1px;">Inquiry Received Successfully</strong>
+              </div>
+              <p style="font-size: 13px; color: #fff; margin: 0 0 12px; line-height: 1.5;">
+                Thank you! Our catering team has logged your inquiry. We will review your menu selections and date, then text or call you within <strong>2 hours</strong> with a formal quote.
+              </p>
+              <div style="font-size: 12px; color: var(--gray); border-top: 1px solid rgba(255,255,255,0.1); padding-top: 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;">
+                <span>Need immediate assistance?</span>
+                <a href="tel:+13239211646" class="btn-outline" style="padding: 6px 14px; font-size: 12px; text-decoration: none; border-color: #22c55e; color: #4ade80;">Call Lead Chef: (323) 921-1646</a>
+              </div>
+            </div>
+
           </form>
   
+        </div>
+      </div>
+    </section>
+
+    <!-- Services Overview (3D Curved Arc Carousel) -->
+    <section class="catering-services-section">
+      <div class="container services-container">
+        
+        <div class="services-header">
+          <div class="services-kicker">
+            <span class="kicker-dot"></span>
+            <span>Catering Experiences</span>
+          </div>
+          <h2 class="services-title font-lalezar">Our Catering <span>Services</span></h2>
+          <p class="services-subtitle">From intimate celebrations to studio film productions and grand banquets, Bigi Awasaana delivers authentic, 100% hand-slaughtered Zabiha Halal Afghan feasts across Greater Los Angeles.</p>
+        </div>
+        
+        <div class="swiper catering-swiper">
+          <div class="swiper-wrapper">
+            
+            <!-- Slide 1: Weddings -->
+            <div class="swiper-slide">
+              <a href="#catering-form-section" class="arc-service-card" style="--card-bg: url('/images/blog/best-halal-catering-los-angeles-weddings-events.webp');">
+                <div class="arc-card-overlay"></div>
+                <div class="arc-card-content">
+                  <div class="arc-card-top">
+                    <span class="arc-badge-glass">01 &middot; Celebrations</span>
+                  </div>
+                  <div class="arc-card-bottom">
+                    <h3 class="arc-card-title">Weddings &amp; Galas</h3>
+                    <p class="arc-card-subtitle">Royal Kabuli Pulao, assorted coal-fired kabobs, and traditional Afghan sides for grand celebrations.</p>
+                    <div class="arc-card-pill-btn">
+                      <span>View Packages</span>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                    </div>
+                  </div>
+                </div>
+              </a>
+            </div>
+
+            <!-- Slide 2: Corporate -->
+            <div class="swiper-slide">
+              <a href="#catering-form-section" class="arc-service-card" style="--card-bg: url('/images/blog/afghan-party-trays-family-catering-los-angeles.webp');">
+                <div class="arc-card-overlay"></div>
+                <div class="arc-card-content">
+                  <div class="arc-card-top">
+                    <span class="arc-badge-glass">02 &middot; Corporate</span>
+                  </div>
+                  <div class="arc-card-bottom">
+                    <h3 class="arc-card-title">Corporate Feasts</h3>
+                    <p class="arc-card-subtitle">Family-style party platters and individual boxed lunches delivered on time with itemized invoicing.</p>
+                    <div class="arc-card-pill-btn">
+                      <span>View Packages</span>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                    </div>
+                  </div>
+                </div>
+              </a>
+            </div>
+
+            <!-- Slide 3: Film Sets -->
+            <div class="swiper-slide">
+              <a href="#catering-form-section" class="arc-service-card" style="--card-bg: url('/images/blog/art-of-afghan-charcoal-kabobs-reseda.webp');">
+                <div class="arc-card-overlay"></div>
+                <div class="arc-card-content">
+                  <div class="arc-card-top">
+                    <span class="arc-badge-glass">03 &middot; Productions</span>
+                  </div>
+                  <div class="arc-card-bottom">
+                    <h3 class="arc-card-title">Film &amp; Set Catering</h3>
+                    <p class="arc-card-subtitle">Hearty, high-protein hot meals delivered directly to your production location with early call times.</p>
+                    <div class="arc-card-pill-btn">
+                      <span>View Packages</span>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                    </div>
+                  </div>
+                </div>
+              </a>
+            </div>
+
+            <!-- Slide 4: Backyard Parties -->
+            <div class="swiper-slide">
+              <a href="#catering-form-section" class="arc-service-card" style="--card-bg: url('/images/blog/afghan_food_spread_guide.webp');">
+                <div class="arc-card-overlay"></div>
+                <div class="arc-card-content">
+                  <div class="arc-card-top">
+                    <span class="arc-badge-glass">04 &middot; Private Events</span>
+                  </div>
+                  <div class="arc-card-bottom">
+                    <h3 class="arc-card-title">Backyard Parties</h3>
+                    <p class="arc-card-subtitle">Intimate celebrations with fresh skewers straight off the charcoal grill and warm tandoori flatbread.</p>
+                    <div class="arc-card-pill-btn">
+                      <span>View Packages</span>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                    </div>
+                  </div>
+                </div>
+              </a>
+            </div>
+
+            <!-- Slide 5: Community & Eid -->
+            <div class="swiper-slide">
+              <a href="#catering-form-section" class="arc-service-card" style="--card-bg: url('/images/blog/authentic-qabuli-palao-los-angeles.webp');">
+                <div class="arc-card-overlay"></div>
+                <div class="arc-card-content">
+                  <div class="arc-card-top">
+                    <span class="arc-badge-glass">05 &middot; Banquets</span>
+                  </div>
+                  <div class="arc-card-bottom">
+                    <h3 class="arc-card-title">Eid &amp; Banquets</h3>
+                    <p class="arc-card-subtitle">Bountiful 100% Zabiha Halal spreads crafted to feed large congregations and community banquets.</p>
+                    <div class="arc-card-pill-btn">
+                      <span>View Packages</span>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                    </div>
+                  </div>
+                </div>
+              </a>
+            </div>
+
+          </div>
+
+          <!-- Modern Glass Control Dock & Section CTA -->
+          <div class="catering-swiper-footer">
+            <div class="catering-controls-dock">
+              <button class="dock-nav-btn swiper-btn-prev" aria-label="Previous service">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"></polyline></svg>
+              </button>
+              
+              <div class="catering-pagination-dots"></div>
+              
+              <button class="dock-nav-btn swiper-btn-next" aria-label="Next service">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+              </button>
+            </div>
+            
+            <a href="#catering-form-section" class="catering-dock-cta">
+              <span>Request a Custom Catering Quote</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
+            </a>
+          </div>
+
         </div>
       </div>
     </section>
@@ -254,10 +636,10 @@
         <h2 class="font-lalezar" style="font-size: 32px; color: var(--white); margin-bottom: 16px;">Find Us On</h2>
         <p style="color: var(--gray); font-size: 16px; margin-bottom: 32px;">We are proud to be featured on top catering and food truck platforms.</p>
         <div style="display: flex; justify-content: center; gap: 24px; flex-wrap: wrap;">
-          <a href="https://roaminghunger.com/bigi-awasaana/" target="_blank" rel="noopener noreferrer" style="display: block; background: var(--surface); border: 1px solid var(--border); padding: 16px 32px; border-radius: 4px; color: var(--accent); font-family: 'Lalezar'; font-size: 20px; text-decoration: none; transition: border-color 0.2s;">
+          <a href="https://roaminghunger.com/bigi-awasaana/" target="_blank" rel="noopener noreferrer" style="display: block; background: var(--surface); border: 1px solid var(--border); padding: 16px 32px; border-radius: 4px; color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; font-size: 20px; text-decoration: none; transition: border-color 0.2s;">
             Roaming Hunger
           </a>
-          <a href="https://www.bestfoodtrucks.com/truck/bigi-awasaana-halal-burgers-and-kabobs/menu" target="_blank" rel="noopener noreferrer" style="display: block; background: var(--surface); border: 1px solid var(--border); padding: 16px 32px; border-radius: 4px; color: var(--accent); font-family: 'Lalezar'; font-size: 20px; text-decoration: none; transition: border-color 0.2s;">
+          <a href="https://www.bestfoodtrucks.com/truck/bigi-awasaana-halal-burgers-and-kabobs/menu" target="_blank" rel="noopener noreferrer" style="display: block; background: var(--surface); border: 1px solid var(--border); padding: 16px 32px; border-radius: 4px; color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; font-size: 20px; text-decoration: none; transition: border-color 0.2s;">
             Best Food Trucks
           </a>
         </div>
@@ -321,7 +703,7 @@
           <label class="builder-label">Select Event Type *</label>
           <div class="event-type-grid" id="builder-event-type-grid"></div>
 
-          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; margin-bottom: 24px;">
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 18px; margin-bottom: 24px;">
             <div>
               <label class="builder-label">Event Date *</label>
               <input type="date" id="builder-event-date" class="builder-input" required onchange="builderState.eventDetails.date = this.value">
@@ -355,7 +737,7 @@
           <!-- Fulfillment: Pickup vs Delivery -->
           <div style="margin-bottom: 20px;">
             <label class="builder-label">Fulfillment Method *</label>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 14px;">
               <div class="service-toggle-card active" id="fulfillment-card-delivery" onclick="window.selectFulfillment('delivery')" style="margin: 0; padding: 18px;">
                 <div>
                   <div style="font-weight: 700; color: #fff; font-size: 15px;">White-Glove Delivery</div>
@@ -471,7 +853,7 @@
           <form id="builder-contact-form" onsubmit="window.submitCateringPackage(event)" style="background: #141414; border: 1px solid #242424; border-radius: 8px; padding: 20px; margin-top: 24px;">
             <h4 style="font-size: 16px; font-weight: 700; color: #FF4500; margin: 0 0 16px;">Contact Information</h4>
             
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 16px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; margin-bottom: 16px;">
               <div>
                 <label class="builder-label">Full Name *</label>
                 <input type="text" id="builder-client-name" class="builder-input" required placeholder="e.g. Farhad Karimi">
@@ -488,7 +870,7 @@
               </div>
             </div>
 
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 20px;">
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; margin-bottom: 20px;">
               <div>
                 <label class="builder-label">Preferred Contact Method</label>
                 <select id="builder-client-contact-method" class="builder-select">
@@ -611,7 +993,7 @@
           <a href="/" aria-label="Bigi Awasaana Home">
             <img loading="lazy" src="/logo.webp" alt="Bigi Awasaana Logo" width="104" height="52" style="height: 52px; width: auto; object-fit: contain; margin: 0 auto; display: block;">
           </a>
-          <p style="font-family: 'Barlow Condensed', sans-serif; font-size: 15px; font-weight: 700; color: var(--accent); letter-spacing: 1px; text-transform: uppercase; margin: 12px auto 4px;">Born From the Silk Road. Grilled in Los Angeles.</p>
+          <p style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 15px; font-weight: 700; color: var(--accent); letter-spacing: 1px; text-transform: uppercase; margin: 12px auto 4px;">Born From the Silk Road. Grilled in Los Angeles.</p>
           <p style="font-size: 13px; color: var(--gray); max-width: 300px; margin: 0 auto 12px; line-height: 1.5;">Authentic, 100% hand-slaughtered Zabiha Halal Afghan charcoal grill &amp; street food in Reseda, Los Angeles.</p>
           <div style="display: inline-flex; align-items: center; gap: 6px; background: rgba(255, 69, 0, 0.08); border: 1px solid rgba(255, 69, 0, 0.25); border-radius: 99px; padding: 4px 12px; font-size: 11px; font-weight: 700; color: var(--accent); letter-spacing: 0.5px; text-transform: uppercase;">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
@@ -639,7 +1021,7 @@
           <p style="font-size: 13px; color: var(--white); font-weight: 600; margin-bottom: 2px;">18411 Victory Blvd</p>
           <p style="font-size: 13px; color: var(--gray); margin-bottom: 8px;">Reseda, CA 91335<br><span style="font-size: 12px; color: var(--gray-light);">(Corner of Victory &amp; Reseda Blvd, across from Reseda Park)</span></p>
           <div style="margin-top: 10px;">
-            <div style="font-family: 'Barlow Condensed', sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 1px; color: var(--accent); text-transform: uppercase; margin-bottom: 4px;">Hours of Operation</div>
+            <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 12px; font-weight: 700; letter-spacing: 1px; color: var(--accent); text-transform: uppercase; margin-bottom: 4px;">Hours of Operation</div>
             <p style="font-size: 13px; color: var(--gray); margin: 0; line-height: 1.5;">
               <span class="footer-hours-display">Monday &ndash; Saturday: 01:00 PM &ndash; 10:30 PM<br><strong style="color: #ef4444;">Sunday: Closed</strong></span>
             </p>
@@ -674,13 +1056,24 @@
         </div>
       </div>
     </div>
-    <div class="footer-bottom">
-      <div class="container" style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px;">
-        <p style="margin: 0;">&copy; 2026 Bigi Awasaana. All rights reserved.</p>
-        <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+                    <div class="footer-bottom">
+      <div class="container footer-bottom-inner">
+        <div class="footer-legal-line">
+          <span>&copy; 2026 Bigi Awasaana. All rights reserved.</span>
+          <span class="footer-sep">&middot;</span>
+          <span>100% Zabiha Halal</span>
+        </div>
+        <div class="footer-links-group">
+          <a href="/careers" class="footer-link">Careers</a>
+          <a href="/locations" class="footer-link">Location &amp; Hours</a>
           <a href="/privacy" class="footer-link">Privacy Policy</a>
           <a href="/terms" class="footer-link">Terms of Service</a>
-          <a href="/locations" class="footer-link">Reseda Location</a>
+          <a href="/refund-policy" class="footer-link">Refund Policy</a>
+          <a href="/cookie-policy" class="footer-link">Cookie Policy</a>
+          <a href="/employee" class="footer-portal-link" title="Bigi Awasaana Team Portal">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
+            <span>Team Portal</span>
+          </a>
         </div>
       </div>
     </div>

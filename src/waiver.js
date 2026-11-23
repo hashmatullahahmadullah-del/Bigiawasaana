@@ -227,8 +227,9 @@ async function loadAgreementData(agreementNumber, token = '', phone = '') {
 
     if (loadingEl) loadingEl.style.display = 'none';
 
-    // If agreement already signed & paid or cash pending
-    if (['signed_cash_pending', 'deposit_paid', 'paid_in_full'].includes(activeAgreement.status)) {
+    // If agreement is already signed, display confirmed receipt
+    const isSigned = !!(activeAgreement.legalProof && activeAgreement.legalProof.signatureDataUrl);
+    if (isSigned) {
       renderConfirmedReceipt(activeAgreement);
       return;
     }
@@ -263,17 +264,73 @@ function renderWaiverForm(ag) {
     statusEl.textContent = (ag.status || 'Awaiting Signature').replace(/_/g, ' ');
   }
 
-  // Pricing
+  // Pricing & Pre-paid Verification
   const total = ag.pricing?.estimatedTotal || 0;
-  const deposit = ag.pricing?.depositRequired || (total * 0.3);
-  const balance = ag.pricing?.balanceDue || (total - deposit);
+  const depositPct = ag.pricing?.depositPercentage || (total > 0 ? Math.round(((ag.pricing?.depositRequired || (total * 0.3)) / total) * 100) : 30);
+  const deposit = ag.pricing?.depositRequired || (total * (depositPct / 100));
+  const isPrepaid = (Number(ag.pricing?.depositPaid) > 0) || ag.payment?.paymentStatus === 'paid' || ag.payment?.paymentStatus === 'deposit_paid' || (ag.status === 'deposit_paid' && !ag.legalProof);
+  const prepaidAmt = Number(ag.pricing?.depositPaid) || deposit;
+  const balance = ag.pricing?.balanceDue !== undefined ? ag.pricing.balanceDue : Math.max(0, total - (isPrepaid ? prepaidAmt : deposit));
   const delFee = ag.pricing?.deliveryFee !== undefined ? ag.pricing.deliveryFee : ag.event?.deliveryFee;
 
   document.getElementById('view-estimated-total').textContent = formatCurrency(total);
-  document.getElementById('view-deposit-required').textContent = formatCurrency(deposit);
   document.getElementById('view-balance-due').textContent = formatCurrency(balance);
   document.getElementById('btn-card-amt').textContent = formatCurrency(deposit);
   document.getElementById('cash-amt-display').textContent = formatCurrency(deposit);
+
+  const prepaidContainer = document.getElementById('path-prepaid-container');
+  const unpaidSelector = document.getElementById('path-unpaid-selector');
+
+  if (isPrepaid) {
+    if (prepaidContainer) prepaidContainer.style.display = 'block';
+    if (unpaidSelector) unpaidSelector.style.display = 'none';
+
+    const prepaidAmtEl = document.getElementById('prepaid-amount-display');
+    if (prepaidAmtEl) prepaidAmtEl.textContent = formatCurrency(prepaidAmt);
+
+    const prepaidMethodEl = document.getElementById('prepaid-method-display');
+    if (prepaidMethodEl) {
+      const meth = ag.payment?.method || 'In Person';
+      prepaidMethodEl.textContent = meth.charAt(0).toUpperCase() + meth.slice(1);
+    }
+
+    const viewDepLabel = document.getElementById('view-deposit-label');
+    if (viewDepLabel) viewDepLabel.textContent = `Deposit Paid (${depositPct}%)`;
+
+    const viewDepReq = document.getElementById('view-deposit-required');
+    if (viewDepReq) {
+      viewDepReq.textContent = `${formatCurrency(prepaidAmt)} (PAID)`;
+      viewDepReq.style.color = '#4ade80';
+    }
+
+    const viewDepSub = document.getElementById('view-deposit-sub');
+    if (viewDepSub) viewDepSub.textContent = 'Received in advance';
+  } else {
+    if (prepaidContainer) prepaidContainer.style.display = 'none';
+    if (unpaidSelector) unpaidSelector.style.display = 'block';
+
+    const viewDepLabel = document.getElementById('view-deposit-label');
+    if (viewDepLabel) viewDepLabel.textContent = `Required ${depositPct}% Downpayment`;
+
+    const viewDepReq = document.getElementById('view-deposit-required');
+    if (viewDepReq) {
+      viewDepReq.textContent = `${formatCurrency(deposit)} (${depositPct}%)`;
+      viewDepReq.style.color = '';
+    }
+
+    const viewDepSub = document.getElementById('view-deposit-sub');
+    if (viewDepSub) viewDepSub.textContent = 'Due to lock date';
+
+    // Dynamic deposit labels in payment section
+    const headingEl = document.getElementById('payment-card-title');
+    if (headingEl) headingEl.textContent = `How Would You Like to Pay the ${depositPct}% Downpayment?`;
+    const descCard = document.getElementById('tab-desc-card');
+    if (descCard) descCard.textContent = `Pay ${depositPct}% deposit online now via Square Web Payments.`;
+    const descCash = document.getElementById('tab-desc-cash');
+    if (descCash) descCash.textContent = `Bring ${depositPct}% cash downpayment in person to 18411 Victory Blvd.`;
+    const btnCardLabel = document.getElementById('btn-card-pay-label');
+    if (btnCardLabel) btnCardLabel.textContent = `Sign & Pay ${depositPct}% Deposit`;
+  }
 
   const subEl = document.getElementById('view-pricing-subbreakdown');
   if (subEl) {
@@ -321,9 +378,11 @@ function renderWaiverForm(ag) {
     document.getElementById('cust-address').value = ag.client.confirmedAddress || ag.event.deliveryAddress;
   }
 
-  // Init canvas and Square
+  // Init canvas and Square (only if deposit needs to be collected online)
   initSignaturePad();
-  initSquarePayments(deposit);
+  if (!isPrepaid) {
+    initSquarePayments(deposit);
+  }
 }
 
 /**
@@ -455,6 +514,8 @@ function validateWaiverForm() {
   if (customAllergy) allergies.push(customAllergy);
   const allergyString = allergies.length > 0 ? allergies.join(', ') : 'None Declared';
 
+  const itemRequests = document.getElementById('cust-item-requests')?.value.trim() || '';
+
   return {
     valid: true,
     clientInfo: {
@@ -463,6 +524,7 @@ function validateWaiverForm() {
       email,
       confirmedAddress: address || 'Trailer Pickup',
       allergies: allergyString,
+      itemRequests,
       specialInstructions: document.getElementById('cust-setup-notes')?.value.trim() || ''
     }
   };
@@ -488,9 +550,9 @@ async function handleWaiverSubmission(methodOverride = null) {
     return;
   }
 
-  const submitBtn = method === 'cash' 
-    ? document.getElementById('btn-submit-cash-agreement')
-    : document.getElementById('btn-submit-card-pay');
+  const submitBtn = method === 'prepaid'
+    ? document.getElementById('btn-submit-prepaid-agreement')
+    : (method === 'cash' ? document.getElementById('btn-submit-cash-agreement') : document.getElementById('btn-submit-card-pay'));
   
   if (submitBtn) {
     window.setButtonLoading(submitBtn, true, 'Processing Signature & Booking...');
@@ -503,7 +565,7 @@ async function handleWaiverSubmission(methodOverride = null) {
     let sourceId = null;
     let verificationToken = null;
 
-    if (method !== 'cash') {
+    if (method !== 'cash' && method !== 'prepaid') {
       if (method === 'apple_pay') {
         if (!applePayInstance) throw new Error('Apple Pay is not initialized on this device.');
         const tokenResult = await applePayInstance.tokenize();
@@ -535,8 +597,34 @@ async function handleWaiverSubmission(methodOverride = null) {
       token: activeToken,
       clientInfo: validation.clientInfo,
       signatureDataUrl,
-      paymentMethod: method === 'cash' ? 'cash' : 'card'
+      paymentMethod: method === 'prepaid' ? 'prepaid' : (method === 'cash' ? 'cash' : 'card')
     });
+
+    // 2b. If Prepaid, render receipt immediately without additional payment
+    if (method === 'prepaid') {
+      const prepaidAmt = Number(activeAgreement?.pricing?.depositPaid) || Number(activeAgreement?.pricing?.depositRequired) || 0;
+      renderConfirmedReceipt({
+        agreementNumber: activeAgreementNumber,
+        status: 'deposit_paid',
+        client: validation.clientInfo,
+        event: activeAgreement?.event,
+        dishes: activeAgreement?.dishes,
+        pricing: {
+          estimatedTotal: activeAgreement?.pricing?.estimatedTotal || 0,
+          depositPercentage: activeAgreement?.pricing?.depositPercentage || 30,
+          depositRequired: activeAgreement?.pricing?.depositRequired || 0,
+          depositPaid: prepaidAmt,
+          balanceDue: activeAgreement?.pricing?.balanceDue || Math.max(0, (activeAgreement?.pricing?.estimatedTotal || 0) - prepaidAmt)
+        },
+        payment: activeAgreement?.payment || { method: 'prepaid', paymentStatus: 'paid' },
+        legalProof: {
+          signatureDataUrl,
+          signedName: validation.clientInfo.fullName,
+          signedAt: new Date().toISOString()
+        }
+      });
+      return;
+    }
 
     // 3. If Card / Wallet, charge deposit using the verified sourceId
     if (method !== 'cash') {
@@ -552,8 +640,13 @@ async function handleWaiverSubmission(methodOverride = null) {
         agreementNumber: activeAgreementNumber,
         status: 'deposit_paid',
         client: validation.clientInfo,
+        event: activeAgreement?.event,
+        dishes: activeAgreement?.dishes,
         pricing: {
-          depositPaid: payRes.data?.paymentReceipt?.amount || (activeAgreement.pricing?.depositRequired || 0)
+          estimatedTotal: activeAgreement?.pricing?.estimatedTotal || 0,
+          depositPercentage: activeAgreement?.pricing?.depositPercentage || 30,
+          depositRequired: activeAgreement?.pricing?.depositRequired || 0,
+          depositPaid: payRes.data?.paymentReceipt?.amount || (activeAgreement?.pricing?.depositRequired || 0)
         },
         legalProof: {
           signatureDataUrl,
@@ -569,8 +662,12 @@ async function handleWaiverSubmission(methodOverride = null) {
       agreementNumber: activeAgreementNumber,
       status: 'signed_cash_pending',
       client: validation.clientInfo,
+      event: activeAgreement?.event,
+      dishes: activeAgreement?.dishes,
       pricing: {
-        depositRequired: activeAgreement.pricing?.depositRequired || 0
+        estimatedTotal: activeAgreement?.pricing?.estimatedTotal || 0,
+        depositPercentage: activeAgreement?.pricing?.depositPercentage || 30,
+        depositRequired: activeAgreement?.pricing?.depositRequired || 0
       },
       legalProof: {
         signatureDataUrl,
@@ -604,7 +701,7 @@ function renderConfirmedReceipt(data) {
   if (receiptEl) receiptEl.style.display = 'block';
 
   document.getElementById('receipt-num').textContent = data.agreementNumber;
-  document.getElementById('receipt-signer').textContent = data.client?.name || data.legalProof?.signedName || 'Signer';
+  document.getElementById('receipt-signer').textContent = data.client?.name || data.client?.fullName || data.legalProof?.signedName || 'Signer';
   
   const signedDate = data.legalProof?.signedAt ? new Date(data.legalProof.signedAt) : new Date();
   document.getElementById('receipt-timestamp').textContent = signedDate.toLocaleString('en-US', {
@@ -612,25 +709,283 @@ function renderConfirmedReceipt(data) {
     timeStyle: 'medium'
   });
 
+  const eventTimeEl = document.getElementById('receipt-event-time');
+  if (eventTimeEl) {
+    eventTimeEl.textContent = `${data.event?.date || 'N/A'} at ${data.event?.time || '05:00 PM'}`;
+  }
+
+  const fulfillmentEl = document.getElementById('receipt-fulfillment');
+  if (fulfillmentEl) {
+    const isDel = data.event?.fulfillment === 'delivery';
+    const addr = data.client?.confirmedAddress || data.event?.deliveryAddress || '18411 Victory Blvd (Trailer Pickup)';
+    fulfillmentEl.textContent = isDel ? `White-Glove Delivery (${addr})` : `Trailer Pickup (18411 Victory Blvd, Reseda)`;
+  }
+
+  // Financial Breakdown
+  const total = Number(data.pricing?.estimatedTotal) || 0;
+  const depositPct = Number(data.pricing?.depositPercentage) || (total > 0 ? Math.round(((data.pricing?.depositRequired || (total * 0.3)) / total) * 100) : 30);
+  const depositPaid = Number(data.pricing?.depositPaid) || 0;
+  const depositRequired = Number(data.pricing?.depositRequired) || (total * (depositPct / 100));
+
+  const totalEl = document.getElementById('receipt-total');
+  if (totalEl) totalEl.textContent = `$${total.toFixed(2)}`;
+
+  const depLabelEl = document.getElementById('receipt-deposit-label');
+  const depPaidEl = document.getElementById('receipt-deposit-paid');
+  const balEl = document.getElementById('receipt-balance-due');
+  const methodEl = document.getElementById('receipt-payment-method');
   const payStatusEl = document.getElementById('receipt-payment-status');
   const subTitleEl = document.getElementById('receipt-subtitle');
 
   if (data.status === 'signed_cash_pending') {
-    const depAmt = data.pricing?.depositRequired || 0;
-    payStatusEl.textContent = `Cash Downpayment Pending ($${Number(depAmt).toFixed(2)})`;
-    payStatusEl.style.color = '#facc15';
-    subTitleEl.textContent = `Agreement signed! Please bring your 30% cash deposit ($${Number(depAmt).toFixed(2)}) to 18411 Victory Blvd, Reseda, CA to lock in your catering booking.`;
+    if (depLabelEl) depLabelEl.textContent = `Deposit Due (${depositPct}%)`;
+    if (depPaidEl) {
+      depPaidEl.textContent = `$${depositRequired.toFixed(2)} (Cash Pending)`;
+      depPaidEl.style.color = '#facc15';
+    }
+    if (balEl) balEl.textContent = `$${Math.max(0, total - depositRequired).toFixed(2)}`;
+    if (methodEl) methodEl.textContent = 'Cash in Person at Trailer';
+    if (payStatusEl) {
+      payStatusEl.textContent = `Cash Downpayment Pending ($${depositRequired.toFixed(2)})`;
+      payStatusEl.style.color = '#facc15';
+    }
+    if (subTitleEl) {
+      subTitleEl.textContent = `Agreement signed! Please bring your ${depositPct}% cash deposit ($${depositRequired.toFixed(2)}) to 18411 Victory Blvd, Reseda, CA to lock in your catering booking.`;
+    }
   } else {
-    const paidAmt = data.pricing?.depositPaid || data.pricing?.depositRequired || 0;
-    payStatusEl.textContent = `30% Deposit Paid ($${Number(paidAmt).toFixed(2)}) via Card/Square`;
-    payStatusEl.style.color = '#4ade80';
-    subTitleEl.textContent = 'Your catering agreement has been signed and your 30% deposit is secured!';
+    const isPrepaid = (data.payment?.method && data.payment?.method !== 'card' && data.payment?.method !== 'square') || (depositPaid > 0 && data.payment?.method !== 'card');
+    const paidAmt = depositPaid > 0 ? depositPaid : depositRequired;
+    if (depLabelEl) depLabelEl.textContent = `Deposit Paid (${depositPct}%)`;
+    if (depPaidEl) {
+      depPaidEl.textContent = `${paidAmt.toFixed(2)} (PAID)`;
+      depPaidEl.style.color = '#4ade80';
+    }
+    if (balEl) balEl.textContent = `${Math.max(0, total - paidAmt).toFixed(2)}`;
+
+    if (isPrepaid) {
+      const meth = data.payment?.method ? (data.payment.method.charAt(0).toUpperCase() + data.payment.method.slice(1)) : 'In Person';
+      if (methodEl) methodEl.textContent = `In-Person (${meth})`;
+      if (payStatusEl) {
+        payStatusEl.textContent = `${depositPct}% Deposit Paid (${paidAmt.toFixed(2)}) — In-Person (${meth})`;
+        payStatusEl.style.color = '#4ade80';
+      }
+      if (subTitleEl) {
+        subTitleEl.textContent = `Your catering agreement has been signed and your ${depositPct}% deposit was received in advance! A digital copy of this signed agreement has been sent to your email.`;
+      }
+    } else {
+      if (methodEl) methodEl.textContent = 'Square Card / Mobile Wallet';
+      if (payStatusEl) {
+        payStatusEl.textContent = `${depositPct}% Deposit Paid (${paidAmt.toFixed(2)}) via Card/Square`;
+        payStatusEl.style.color = '#4ade80';
+      }
+      if (subTitleEl) {
+        subTitleEl.textContent = `Your catering agreement has been signed and your ${depositPct}% deposit is secured! A digital copy of this signed agreement has been sent to your email.`;
+      }
+    }
   }
 
+  // Declared Allergies
+  const allergiesEl = document.getElementById('receipt-allergies');
+  if (allergiesEl) {
+    allergiesEl.textContent = data.client?.allergies || 'None Declared';
+  }
+
+  // Customer Special Item Requests (Option A)
+  const reqEl = document.getElementById('receipt-item-requests');
+  const reqBlock = document.getElementById('receipt-item-requests-block');
+  const itemReqs = data.client?.itemRequests || '';
+  if (reqEl) reqEl.textContent = itemReqs || 'None requested';
+  if (reqBlock) reqBlock.style.display = itemReqs ? 'block' : 'none';
+
+  // Agreed Dishes
+  const dishesEl = document.getElementById('receipt-dishes');
+  const dishesBlock = document.getElementById('receipt-dishes-block');
+  let dishesText = '';
+  if (Array.isArray(data.dishes) && data.dishes.length > 0) {
+    dishesText = data.dishes.map(d => typeof d === 'string' ? d : `• ${d.quantity || 1}x ${d.name || ''}`).join('\n');
+  } else if (data.event?.menuSummary) {
+    dishesText = data.event.menuSummary;
+  }
+  if (dishesEl) dishesEl.textContent = dishesText || 'Standard catering arrangement';
+  if (dishesBlock) dishesBlock.style.display = dishesText ? 'block' : 'none';
+
+  // Setup Notes
+  const notesEl = document.getElementById('receipt-notes');
+  const notesBlock = document.getElementById('receipt-notes-block');
+  const venueNotes = data.client?.notes || '';
+  if (notesEl) notesEl.textContent = venueNotes || 'None';
+  if (notesBlock) notesBlock.style.display = venueNotes ? 'block' : 'none';
+
+  // Digital Signature Image
   const sigImg = document.getElementById('receipt-sig-img');
   if (sigImg && data.legalProof?.signatureDataUrl) {
     sigImg.src = data.legalProof.signatureDataUrl;
+    sigImg.style.display = 'inline-block';
   }
+
+  // Initialize Customer Self-Management controls
+  setupCustomerManagementHandlers(data);
+}
+
+/**
+ * Customer Catering Self-Management Controls
+ */
+let isCustomerMgmtBound = false;
+function setupCustomerManagementHandlers(data) {
+  const toggleBtn = document.getElementById('btn-toggle-edit-requests');
+  const cancelBtn = document.getElementById('btn-cancel-edit-requests');
+  const saveBtn = document.getElementById('btn-save-cust-requests');
+  const viewMode = document.getElementById('customer-requests-view-mode');
+  const editMode = document.getElementById('customer-requests-edit-mode');
+  const feedbackEl = document.getElementById('cust-requests-feedback');
+
+  if (!toggleBtn || !editMode || !viewMode) return;
+
+  // Pre-fill edit inputs
+  const currentAllergies = (data.client?.allergies || '').toLowerCase();
+  const editCheckboxes = document.querySelectorAll('input[name="edit-allergy"]');
+  const editNoneCb = document.getElementById('edit-allergy-none');
+  const editAllergyNotes = document.getElementById('edit-cust-allergy-notes');
+  const editItemReqs = document.getElementById('edit-cust-item-requests');
+  const editNotes = document.getElementById('edit-cust-notes');
+
+  let hasSelectedAllergy = false;
+  editCheckboxes.forEach(cb => {
+    const isChecked = currentAllergies.includes(cb.value.toLowerCase());
+    cb.checked = isChecked;
+    cb.closest('.allergy-pill')?.classList.toggle('selected', isChecked);
+    if (isChecked) hasSelectedAllergy = true;
+  });
+
+  if (editNoneCb) {
+    const isNone = !hasSelectedAllergy || currentAllergies.includes('none');
+    editNoneCb.checked = isNone;
+    editNoneCb.closest('.allergy-pill')?.classList.toggle('selected', isNone);
+  }
+
+  if (editItemReqs) editItemReqs.value = data.client?.itemRequests || '';
+  if (editNotes) editNotes.value = data.client?.notes || '';
+
+  if (isCustomerMgmtBound) return;
+  isCustomerMgmtBound = true;
+
+  // Toggle edit / view mode
+  toggleBtn.addEventListener('click', () => {
+    const isEditing = editMode.style.display !== 'none';
+    editMode.style.display = isEditing ? 'none' : 'block';
+    viewMode.style.display = isEditing ? 'block' : 'none';
+    toggleBtn.textContent = isEditing ? 'Edit Requests' : 'Close Editor';
+    if (feedbackEl) feedbackEl.style.display = 'none';
+  });
+
+  cancelBtn?.addEventListener('click', () => {
+    editMode.style.display = 'none';
+    viewMode.style.display = 'block';
+    toggleBtn.textContent = 'Edit Requests';
+    if (feedbackEl) feedbackEl.style.display = 'none';
+  });
+
+  // Edit Allergy pills change handling
+  editCheckboxes.forEach(cb => {
+    cb.addEventListener('change', () => {
+      cb.closest('.allergy-pill')?.classList.toggle('selected', cb.checked);
+      if (cb.checked && editNoneCb) {
+        editNoneCb.checked = false;
+        editNoneCb.closest('.allergy-pill')?.classList.remove('selected');
+      }
+    });
+  });
+
+  editNoneCb?.addEventListener('change', () => {
+    editNoneCb.closest('.allergy-pill')?.classList.toggle('selected', editNoneCb.checked);
+    if (editNoneCb.checked) {
+      editCheckboxes.forEach(cb => {
+        cb.checked = false;
+        cb.closest('.allergy-pill')?.classList.remove('selected');
+      });
+      if (editAllergyNotes) editAllergyNotes.value = '';
+    }
+  });
+
+  // Save changes action
+  saveBtn?.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Saving Changes to Kitchen...';
+    if (feedbackEl) feedbackEl.style.display = 'none';
+
+    try {
+      // Collect updated allergies
+      let allergiesStr = '';
+      if (editNoneCb?.checked) {
+        allergiesStr = 'None Declared';
+      } else {
+        const checkedAllergies = [];
+        editCheckboxes.forEach(cb => {
+          if (cb.checked) checkedAllergies.push(cb.value);
+        });
+        const notes = editAllergyNotes ? editAllergyNotes.value.trim() : '';
+        if (notes) checkedAllergies.push(notes);
+        allergiesStr = checkedAllergies.length > 0 ? checkedAllergies.join(', ') : 'None Declared';
+      }
+
+      const itemReqs = editItemReqs ? editItemReqs.value.trim() : '';
+      const venueNotes = editNotes ? editNotes.value.trim() : '';
+
+      const updateCustomerCateringRequests = httpsCallable(functions, 'updateCustomerCateringRequests');
+      const res = await updateCustomerCateringRequests({
+        agreementNumber: activeAgreement.agreementNumber,
+        token: activeToken,
+        allergies: allergiesStr,
+        itemRequests: itemReqs,
+        venueNotes: venueNotes
+      });
+
+      // Update in memory
+      if (!activeAgreement.client) activeAgreement.client = {};
+      activeAgreement.client.allergies = res.data.allergies;
+      activeAgreement.client.itemRequests = res.data.itemRequests;
+      activeAgreement.client.notes = res.data.venueNotes;
+
+      // Update receipt DOM
+      const allergiesEl = document.getElementById('receipt-allergies');
+      if (allergiesEl) allergiesEl.textContent = res.data.allergies || 'None Declared';
+
+      const reqEl = document.getElementById('receipt-item-requests');
+      const reqBlock = document.getElementById('receipt-item-requests-block');
+      if (reqEl) reqEl.textContent = res.data.itemRequests || 'None requested';
+      if (reqBlock) reqBlock.style.display = res.data.itemRequests ? 'block' : 'none';
+
+      const notesEl = document.getElementById('receipt-notes');
+      const notesBlock = document.getElementById('receipt-notes-block');
+      if (notesEl) notesEl.textContent = res.data.venueNotes || 'None';
+      if (notesBlock) notesBlock.style.display = res.data.venueNotes ? 'block' : 'none';
+
+      // Switch back to view mode
+      editMode.style.display = 'none';
+      viewMode.style.display = 'block';
+      toggleBtn.textContent = 'Edit Requests';
+
+      if (feedbackEl) {
+        feedbackEl.style.display = 'block';
+        feedbackEl.style.background = 'rgba(34, 197, 94, 0.12)';
+        feedbackEl.style.border = '1px solid rgba(34, 197, 94, 0.3)';
+        feedbackEl.style.color = '#4ade80';
+        feedbackEl.innerHTML = '<strong>Changes Saved:</strong> Your catering requests &amp; dietary restrictions have been updated and forwarded to our kitchen!';
+      }
+    } catch (err) {
+      console.error('updateCustomerCateringRequests error:', err);
+      if (feedbackEl) {
+        feedbackEl.style.display = 'block';
+        feedbackEl.style.background = 'rgba(239, 68, 68, 0.12)';
+        feedbackEl.style.border = '1px solid rgba(239, 68, 68, 0.3)';
+        feedbackEl.style.color = '#f87171';
+        feedbackEl.textContent = err.message || 'Failed to save changes. Please try again or call us at (323) 921-1646.';
+      }
+    } finally {
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Save Changes to Kitchen';
+    }
+  });
 }
 
 /**
@@ -647,6 +1002,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Submit buttons
   document.getElementById('btn-submit-card-pay')?.addEventListener('click', () => handleWaiverSubmission('card'));
   document.getElementById('btn-submit-cash-agreement')?.addEventListener('click', () => handleWaiverSubmission('cash'));
+  document.getElementById('btn-submit-prepaid-agreement')?.addEventListener('click', () => handleWaiverSubmission('prepaid'));
 
   // Manual lookup button
   document.getElementById('btn-manual-lookup')?.addEventListener('click', () => {

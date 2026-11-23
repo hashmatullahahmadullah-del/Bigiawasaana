@@ -13,6 +13,7 @@ export default {
   'admin.nav.overview': 'نمای کلی',
   'admin.nav.orders': 'سفارشات',
   'admin.nav.liveOrders': 'سفارشات زنده',
+  'admin.nav.pos': 'صندوق فروش (POS)',
   'admin.nav.allOrders': 'همه سفارشات',
   'admin.nav.menu': 'مدیریت منو',
   'admin.nav.crm': 'مشتریان (CRM)',

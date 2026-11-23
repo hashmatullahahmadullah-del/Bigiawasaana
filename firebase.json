@@ -12,6 +12,7 @@
   "hosting": {
     "public": "dist",
     "cleanUrls": true,
+    "trailingSlash": false,
     "ignore": [
       "firebase.json",
       "firestore.rules",
@@ -136,6 +137,42 @@
       },
       {
         "source": "/admin.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/tv1",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/tv1.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/tv2",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache, no-store, must-revalidate"
+          }
+        ]
+      },
+      {
+        "source": "/tv2.html",
         "headers": [
           {
             "key": "Cache-Control",
@@ -306,6 +343,46 @@
         "source": "/admin/live-orders",
         "destination": "/admin?view=live-orders#live-orders-view",
         "type": 302
+      },
+      {
+        "source": "/item/bigi-s-smash-burger-with-fries",
+        "destination": "/item/bigi-s-smash-burger",
+        "type": 301
+      },
+      {
+        "source": "/item/smash-burger-with-fries",
+        "destination": "/item/bigi-s-smash-burger",
+        "type": 301
+      },
+      {
+        "source": "/item/bigi-s-qabuli-palou",
+        "destination": "/item/bigi-s-qabuli-palau-lamb-shank",
+        "type": 301
+      },
+      {
+        "source": "/item/qabuli-palou",
+        "destination": "/item/bigi-s-qabuli-palau-lamb-shank",
+        "type": 301
+      },
+      {
+        "source": "/item/bigi-s-shami-kabob",
+        "destination": "/item/bigi-s-kobideh-kabob-skewer",
+        "type": 301
+      },
+      {
+        "source": "/item/shami-kabob",
+        "destination": "/item/bigi-s-kobideh-kabob-skewer",
+        "type": 301
+      },
+      {
+        "source": "/item/bigi-s-afghan-burger",
+        "destination": "/item/bigi-s-silk-road-wrap-aka-afghan-burger",
+        "type": 301
+      },
+      {
+        "source": "/blog/halal-smash-burger-los-angeles",
+        "destination": "/blog/halal-smash-burger-reseda-tarzana",
+        "type": 301
       },
       {
         "source": "/blog/halal-smash-burger-reseda",

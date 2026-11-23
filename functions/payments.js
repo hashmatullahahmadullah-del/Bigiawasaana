@@ -2,6 +2,7 @@ const { functions, admin, db, TAX_RATE, getSquareClient, getLocationId, isAdminC
 const crypto = require('crypto');
 const { ApiError } = require('square');
 const { evaluateDeals } = require('./deals-evaluator');
+const { normalizePhone, verifyPin, hashPin, verifyCustomerPinWithLockout, updateCustomerOnOrder } = require('./customers');
 
 // ─────────────────────────────────────────────────────────────────
 // processSquarePayment
@@ -12,7 +13,7 @@ const { evaluateDeals } = require('./deals-evaluator');
 // Creates Square Order + Payment, then writes to Firestore
 // ─────────────────────────────────────────────────────────────────
 exports.processSquarePayment = functions.https.onCall(async (data, context) => {
-  const { sourceId, items, customerName, customerPhone, customerEmail, tipCents: rawTipCents, pickupType, pickupTime, saveCard, pin } = data;
+  const { sourceId, items, customerName, customerPhone, customerEmail, tipCents: rawTipCents, pickupType, pickupTime, saveCard, pin, appliedPromoCodes, idempotencyKey: clientIdempotency } = data;
 
   // ── Validate inputs ──
   if (!sourceId || typeof sourceId !== 'string') {
@@ -23,6 +24,65 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
   }
   if (!customerName || typeof customerName !== 'string' || customerName.trim().length === 0) {
     throw new functions.https.HttpsError('invalid-argument', 'Customer name is required.');
+  }
+  const cleanName = customerName.trim().slice(0, 100);
+
+  // ── Validate and sanitize phone & email ──
+  const cleanPhone = (customerPhone && typeof customerPhone === 'string') ? customerPhone.trim() : '';
+  const phoneDigits = normalizePhone(cleanPhone);
+  if (cleanPhone && (phoneDigits.length < 10 || phoneDigits.length > 15)) {
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid phone number format. Please provide a valid 10-digit US phone number.');
+  }
+
+  let cleanEmail = null;
+  if (customerEmail && typeof customerEmail === 'string' && customerEmail.trim().length > 0) {
+    const trimmedEmail = customerEmail.trim().toLowerCase().slice(0, 100);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      throw new functions.https.HttpsError('invalid-argument', 'Invalid email address format.');
+    }
+    cleanEmail = trimmedEmail;
+  }
+
+  // ── Step 0: Distributed Idempotency Protection ──
+  const clientOrderIdempotencyKey = (clientIdempotency && typeof clientIdempotency === 'string')
+    ? clientIdempotency.trim().slice(0, 100)
+    : null;
+
+  if (clientOrderIdempotencyKey) {
+    const lockRef = db.collection('idempotency_locks').doc(clientOrderIdempotencyKey);
+    try {
+      const lockResult = await db.runTransaction(async (transaction) => {
+        const lockDoc = await transaction.get(lockRef);
+        if (lockDoc.exists) {
+          const lockData = lockDoc.data();
+          if (lockData.status === 'COMPLETED' && lockData.response) {
+            return { status: 'COMPLETED', response: lockData.response };
+          }
+          if (lockData.status === 'PROCESSING') {
+            const lockTimeMs = lockData.lockedAt?.toMillis ? lockData.lockedAt.toMillis() : 0;
+            if (Date.now() - lockTimeMs < 45000) {
+              return { status: 'IN_FLIGHT' };
+            }
+          }
+        }
+        transaction.set(lockRef, {
+          status: 'PROCESSING',
+          lockedAt: admin.firestore.FieldValue.serverTimestamp()
+        });
+        return { status: 'PROCEED' };
+      });
+
+      if (lockResult.status === 'COMPLETED') {
+        console.log(`[Idempotency] Returning cached response for key: ${clientOrderIdempotencyKey}`);
+        return { ...lockResult.response, isDuplicateRequest: true };
+      }
+      if (lockResult.status === 'IN_FLIGHT') {
+        throw new functions.https.HttpsError('aborted', 'Payment processing is already underway. Please wait a moment.');
+      }
+    } catch (lockErr) {
+      if (lockErr.code === 'aborted') throw lockErr;
+      console.warn('[Idempotency] Lock transaction warning:', lockErr.message);
+    }
   }
 
   // ── Validate tip ──
@@ -50,6 +110,9 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
     }
 
     const menuData = menuDoc.data();
+    if (menuData.soldOut || menuData.isSoldOut) {
+      throw new functions.https.HttpsError('failed-precondition', `"${menuData.name || 'Item'}" is currently sold out (86).`);
+    }
     const basePrice = typeof menuData.price === 'number' ? menuData.price : parseFloat(menuData.price);
     if (isNaN(basePrice) || basePrice <= 0) {
       throw new functions.https.HttpsError('internal', `Invalid price for item: ${menuData.name}`);
@@ -88,12 +151,15 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
 
     let modsText = '';
     if (cartItem.selectedVariant) modsText += ` (${cartItem.selectedVariant})`;
-    if (cartItem.isMeal) modsText += ` (Meal Upgrade)`;
+    if (cartItem.isMeal) modsText += ` [MEAL UPGRADE]`;
+    if (cartItem.spiceLevel) modsText += ` [Spice: ${cartItem.spiceLevel}]`;
     if (Array.isArray(cartItem.selectedAddOns) && cartItem.selectedAddOns.length > 0) modsText += ` [+${cartItem.selectedAddOns.join(', ')}]`;
+    if (cartItem.specialInstructions) modsText += ` (Note: ${cartItem.specialInstructions})`;
 
     resolvedItems.push({
       itemId: cartItem.id,
       name: menuData.name + modsText,
+      baseName: menuData.name,
       quantity: cartItem.qty,
       price: finalPrice,
       totalCents: itemTotalCents,
@@ -101,6 +167,8 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
       selectedAddOns: Array.isArray(cartItem.selectedAddOns) ? cartItem.selectedAddOns : [],
       isMeal: !!cartItem.isMeal,
       mealUpgradeId: cartItem.mealUpgradeId || null,
+      spiceLevel: cartItem.spiceLevel || '',
+      specialInstructions: cartItem.specialInstructions || cartItem.notes || '',
       cartKey: cartItem.cartKey || ''
     });
   }
@@ -113,7 +181,8 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
   const dealsSnapshot = await db.collection('deals').where('active', '==', true).get();
   const activeDeals = dealsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
   
-  const evalResult = evaluateDeals(items, activeDeals, menuItems);
+  const validPromoCodes = Array.isArray(appliedPromoCodes) ? appliedPromoCodes.filter(c => typeof c === 'string') : [];
+  const evalResult = evaluateDeals(items, activeDeals, menuItems, validPromoCodes);
   const discountCents = evalResult.discountCents;
   
   const discountedSubtotalCents = Math.max(0, subtotalCents - discountCents);
@@ -147,7 +216,8 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
 
   // ── Step 2: Server-side tax calculation ──
   const taxCents = Math.round(discountedSubtotalCents * TAX_RATE);
-  const totalCents = discountedSubtotalCents + taxCents + tipCents;
+  const orderBaseCents = discountedSubtotalCents + taxCents;
+  const totalCents = orderBaseCents + tipCents;
 
   // ── Step 5.5: Validate Pickup & Calculate Dynamic Wait Time ──
   const pickupConfigDoc = await db.collection('settings').doc('pickupConfig').get();
@@ -166,6 +236,10 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
   let requestedTime = null;
   let estimatedReadyTime;
   let releasedToKitchen = true;
+  let formattedScheduledTime = null;
+  let isoScheduledTime = null;
+  let forecastedWaitMinutes = 20;
+  let waitRangeText = '15–20 min';
 
   const now = new Date();
   
@@ -195,30 +269,62 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
     requestedTime = admin.firestore.Timestamp.fromDate(requestedDate);
     estimatedReadyTime = requestedTime;
     releasedToKitchen = false;
+    isoScheduledTime = requestedDate.toISOString();
+
+    try {
+      const dateStr = requestedDate.toLocaleDateString('en-US', {
+        timeZone: 'America/Los_Angeles',
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric'
+      });
+      const timeStr = requestedDate.toLocaleTimeString('en-US', {
+        timeZone: 'America/Los_Angeles',
+        hour: 'numeric',
+        minute: '2-digit'
+      });
+      formattedScheduledTime = `${dateStr} at ${timeStr} (PST)`;
+    } catch (e) {
+      formattedScheduledTime = isoScheduledTime;
+    }
   } else {
     // ASAP
     if (!isStoreOpenAtTime(now, config)) {
       throw new functions.https.HttpsError('failed-precondition', 'The store is currently closed. Please select a Scheduled pickup time instead.');
     }
-    let activeAsapOrderCount = 0;
+
+    // Dynamic wait time forecasting using real Square data & queue velocity
     try {
-      const statsDoc = await db.collection('liveStats').doc('current').get();
-      if (statsDoc.exists) {
-        activeAsapOrderCount = statsDoc.data().activeAsapOrderCount || 0;
-      }
-    } catch (err) {
-      console.error('Failed to get liveStats:', err);
+      const { forecastWaitTime } = require('./waitTimeForecaster');
+      const squareClient = getSquareClient();
+      const locationId = getLocationId();
+      const forecast = await forecastWaitTime({
+        squareClient,
+        locationId,
+        db,
+        currentOrderItems: evalResult.units || items,
+        bypassCache: false
+      });
+      forecastedWaitMinutes = forecast.estimatedWaitMinutes || 20;
+      waitRangeText = forecast.waitRangeText || '15–20 min';
+    } catch (forecastErr) {
+      console.warn('Wait time forecast fallback:', forecastErr.message);
+      forecastedWaitMinutes = config.basePrepTimeMinutes || 20;
     }
-    
-    const rawWait = config.basePrepTimeMinutes + (activeAsapOrderCount * config.perOrderIncrementMinutes) + (config.busyModeOffsetMinutes || 0);
-    const waitTimeMinutes = Math.min(rawWait, config.maxWaitMinutes);
-    estimatedReadyTime = admin.firestore.Timestamp.fromDate(new Date(now.getTime() + waitTimeMinutes * 60000));
+
+    estimatedReadyTime = admin.firestore.Timestamp.fromDate(new Date(now.getTime() + forecastedWaitMinutes * 60000));
     releasedToKitchen = true;
   }
 
   const pickupObj = {
     type: pType,
+    pickupType: pType,
     requestedTime,
+    pickupTime: isoScheduledTime,
+    time: isoScheduledTime,
+    formattedTime: formattedScheduledTime,
+    estimatedWaitMinutes: pType === 'asap' ? forecastedWaitMinutes : null,
+    waitRangeText: pType === 'asap' ? waitRangeText : null,
     estimatedReadyTime,
     releasedToKitchen
   };
@@ -232,19 +338,30 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
     throw new functions.https.HttpsError('failed-precondition', 'Square location ID not configured.');
   }
 
-  const idempotencyKey = `order_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-  const paymentIdempotencyKey = `pay_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  const idempotencyKey = clientOrderIdempotencyKey
+    ? `ord_${clientOrderIdempotencyKey}`
+    : `order_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  const paymentIdempotencyKey = clientOrderIdempotencyKey
+    ? `pay_${clientOrderIdempotencyKey}`
+    : `pay_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
   const squareLineItems = [];
   const unitGroups = {};
   for (const u of evalResult.units) {
-    const key = `${u.itemId}_${u.discountCents}`;
+    const sortedAddOns = (u.selectedAddOns || []).slice().sort().join(',');
+    const key = `${u.itemId}_${u.discountCents}_${u.isMeal ? 'meal' : 'nomeal'}_${u.spiceLevel || ''}_${u.selectedVariant || ''}_${sortedAddOns}_${u.specialInstructions || ''}`;
     if (!unitGroups[key]) {
       unitGroups[key] = {
-        name: u.name,
+        itemId: u.itemId,
+        baseName: u.name,
         priceCents: u.priceCents,
         discountCents: u.discountCents,
-        quantity: 0
+        quantity: 0,
+        isMeal: Boolean(u.isMeal),
+        spiceLevel: u.spiceLevel || '',
+        selectedVariant: u.selectedVariant || '',
+        selectedAddOns: u.selectedAddOns || [],
+        specialInstructions: u.specialInstructions || ''
       };
     }
     unitGroups[key].quantity++;
@@ -252,15 +369,87 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
 
   for (const key in unitGroups) {
     const group = unitGroups[key];
-    const itemName = group.discountCents > 0 ? `${group.name} (Discounted)` : group.name;
-    squareLineItems.push({
-      name: itemName,
+    
+    // 1. Line Item Name in Square (Clear indicator in the title)
+    let lineItemName = group.baseName;
+    if (group.isMeal) {
+      lineItemName += ' [MEAL UPGRADE]';
+    }
+    if (group.discountCents > 0) {
+      lineItemName += ' (Discounted)';
+    }
+
+    // 2. Kitchen Note (Printed prominently on Square POS, KDS, & kitchen tickets)
+    const noteParts = [];
+    if (group.isMeal) {
+      noteParts.push('MEAL UPGRADE: Fries & Drink Included');
+    }
+    if (group.spiceLevel) {
+      noteParts.push(`Spice: ${group.spiceLevel}`);
+    }
+    if (group.selectedVariant) {
+      noteParts.push(`Option: ${group.selectedVariant}`);
+    }
+    if (group.selectedAddOns && group.selectedAddOns.length > 0) {
+      noteParts.push(`Add-ons: ${group.selectedAddOns.join(', ')}`);
+    }
+    if (group.specialInstructions) {
+      noteParts.push(`Note: ${group.specialInstructions}`);
+    }
+    const lineItemNote = noteParts.join(' | ');
+
+    // 3. Modifiers (Native Square modifiers listed as indented bullet items)
+    const lineItemModifiers = [];
+    if (group.isMeal) {
+      lineItemModifiers.push({
+        name: 'MEAL UPGRADE (Fries & Drink Included)',
+        basePriceMoney: { amount: 0n, currency: 'USD' }
+      });
+    }
+    if (group.spiceLevel) {
+      lineItemModifiers.push({
+        name: `Spice: ${group.spiceLevel}`,
+        basePriceMoney: { amount: 0n, currency: 'USD' }
+      });
+    }
+    if (group.selectedVariant) {
+      lineItemModifiers.push({
+        name: `Option: ${group.selectedVariant}`,
+        basePriceMoney: { amount: 0n, currency: 'USD' }
+      });
+    }
+    if (group.selectedAddOns && group.selectedAddOns.length > 0) {
+      group.selectedAddOns.forEach(addon => {
+        lineItemModifiers.push({
+          name: `Add-on: ${addon}`,
+          basePriceMoney: { amount: 0n, currency: 'USD' }
+        });
+      });
+    }
+    if (group.specialInstructions) {
+      lineItemModifiers.push({
+        name: `Special Request: ${group.specialInstructions}`,
+        basePriceMoney: { amount: 0n, currency: 'USD' }
+      });
+    }
+
+    const lineItemObj = {
+      name: lineItemName,
       quantity: String(group.quantity),
       basePriceMoney: {
         amount: BigInt(group.priceCents),
         currency: 'USD',
       },
-    });
+    };
+
+    if (lineItemNote) {
+      lineItemObj.note = lineItemNote;
+    }
+    if (lineItemModifiers.length > 0) {
+      lineItemObj.modifiers = lineItemModifiers;
+    }
+
+    squareLineItems.push(lineItemObj);
   }
 
   let squareOrderId;
@@ -284,6 +473,9 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
           source: 'website',
           customerName: customerName.trim(),
           customerPhone: (customerPhone || '').trim(),
+          pickupType: pType,
+          pickupTime: isoScheduledTime || 'asap',
+          scheduledFor: formattedScheduledTime || 'ASAP',
         },
         fulfillments: [{
           type: 'PICKUP',
@@ -293,7 +485,9 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
               displayName: customerName.trim(),
               phoneNumber: (customerPhone || '').trim(),
             },
-            scheduleType: 'ASAP'
+            scheduleType: pType === 'scheduled' ? 'SCHEDULED' : 'ASAP',
+            pickupAt: pType === 'scheduled' ? isoScheduledTime : undefined,
+            note: pType === 'scheduled' ? `[SCHEDULED ORDER] Pickup: ${formattedScheduledTime}` : 'ASAP Pickup'
           }
         }],
       },
@@ -302,6 +496,9 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
 
     squareOrderId = orderResponse.result.order.id;
   } catch (err) {
+    if (clientOrderIdempotencyKey) {
+      await db.collection('idempotency_locks').doc(clientOrderIdempotencyKey).delete().catch(() => {});
+    }
     console.error('Square Order creation failed:', err);
     if (err instanceof ApiError) {
       throw new functions.https.HttpsError('internal', `Square error: ${err.errors?.[0]?.detail || err.message}`);
@@ -312,8 +509,7 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
   // ── Step 4: Resolve Payment Source & Customer Card Vault ──
   let actualPaymentSourceId = sourceId;
   let squareCustomerId = null;
-  const { normalizePhone, verifyPin, hashPin, verifyCustomerPinWithLockout } = require('./customers');
-  const phoneDigits = normalizePhone(customerPhone);
+// phoneDigits normalized in Step 0
 
   if (sourceId.startsWith('ccof:')) {
     // Paying with an existing saved card (Card on File)
@@ -429,7 +625,7 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
       sourceId: actualPaymentSourceId,
       idempotencyKey: paymentIdempotencyKey,
       amountMoney: {
-        amount: BigInt(totalCents),
+        amount: BigInt(orderBaseCents),
         currency: 'USD',
       },
       orderId: squareOrderId,
@@ -437,6 +633,13 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
       note: `Bigi Awasaana Web Order - ${customerName.trim()}`,
       referenceId: squareOrderId,
     };
+
+    if (tipCents > 0) {
+      paymentPayload.tipMoney = {
+        amount: BigInt(tipCents),
+        currency: 'USD',
+      };
+    }
 
     if (squareCustomerId) {
       paymentPayload.customerId = squareCustomerId;
@@ -446,6 +649,9 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
     squarePaymentId = paymentResponse.result.payment.id;
     var paymentCard = paymentResponse.result.payment.cardDetails?.card || null;
   } catch (err) {
+    if (clientOrderIdempotencyKey) {
+      await db.collection('idempotency_locks').doc(clientOrderIdempotencyKey).delete().catch(() => {});
+    }
     console.error('Square Payment failed:', err);
     if (err instanceof ApiError) {
       const detail = err.errors?.[0]?.detail || err.message;
@@ -459,9 +665,7 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
 
   
   // ── Step 5b: Resolve Customer Email (from input or customer profile) ──
-  let resolvedEmail = customerEmail && typeof customerEmail === 'string' && customerEmail.includes('@')
-    ? customerEmail.trim().toLowerCase()
-    : null;
+  let resolvedEmail = cleanEmail;
 
   if (!resolvedEmail && phoneDigits && phoneDigits.length >= 10) {
     try {
@@ -480,18 +684,22 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
     cardBrand: paymentCard?.cardBrand || null,
     cardLast4: paymentCard?.last4 || null,
     source: 'website',
-    customerName: customerName.trim(),
-    customerPhone: (customerPhone || '').trim(),
+    clientOrderIdempotencyKey: clientOrderIdempotencyKey || null,
+    customerName: cleanName,
+    customerPhone: cleanPhone,
     customerEmail: resolvedEmail,
     items: resolvedItems.map(item => ({
       itemId: item.itemId || null,
       name: item.name,
+      baseName: item.baseName || item.name,
       quantity: item.quantity,
       price: item.price,
       selectedVariant: item.selectedVariant || '',
       selectedAddOns: item.selectedAddOns || [],
       isMeal: !!item.isMeal,
       mealUpgradeId: item.mealUpgradeId || null,
+      spiceLevel: item.spiceLevel || '',
+      specialInstructions: item.specialInstructions || '',
       cartKey: item.cartKey || ''
     })),
     subtotal: subtotalCents / 100,
@@ -506,16 +714,15 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
     taxCents,
     tipCents,
     totalCents,
-    status: pType === 'scheduled' ? 'scheduled' : 'pending', // Use a custom status or stick to pending. Let's use pending but it won't show if releasedToKitchen is false.
+    appliedPromoCodes: validPromoCodes,
+    status: pType === 'scheduled' ? 'scheduled' : 'pending',
     pickup: pickupObj,
     estimatedReadyAt: estimatedReadyTime,
+    estimatedWaitMinutes: pType === 'asap' ? forecastedWaitMinutes : null,
+    waitRangeText: pType === 'asap' ? waitRangeText : null,
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   };
-  
-  if (pType === 'scheduled') {
-     orderDoc.status = 'pending'; 
-  }
 
   await db.collection('orders').doc(squareOrderId).set(orderDoc);
 
@@ -528,16 +735,31 @@ exports.processSquarePayment = functions.https.onCall(async (data, context) => {
     // Non-fatal: don't fail the order if customer profile update fails
   }
 
-  return {
+  const successResponse = {
     success: true,
     orderId: squareOrderId,
     accessToken,
-    subtotal: `$${(subtotalCents / 100).toFixed(2)}`,
-    tax: `$${(taxCents / 100).toFixed(2)}`,
-    tip: `$${(tipCents / 100).toFixed(2)}`,
-    total: `$${(totalCents / 100).toFixed(2)}`,
+    subtotal: `${(subtotalCents / 100).toFixed(2)}`,
+    tax: `${(taxCents / 100).toFixed(2)}`,
+    tip: `${(tipCents / 100).toFixed(2)}`,
+    total: `${(totalCents / 100).toFixed(2)}`,
     message: `Order confirmed! Your order #${squareOrderId.slice(-4).toUpperCase()} is being prepared.`,
   };
+
+  if (clientOrderIdempotencyKey) {
+    try {
+      await db.collection('idempotency_locks').doc(clientOrderIdempotencyKey).set({
+        status: 'COMPLETED',
+        orderId: squareOrderId,
+        response: successResponse,
+        completedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    } catch (idempErr) {
+      console.warn('[Idempotency] Failed to store completion response:', idempErr);
+    }
+  }
+
+  return successResponse;
 });
 
 
@@ -793,7 +1015,7 @@ exports.getShippingRates = functions.https.onCall(async (data, context) => {
 // ─────────────────────────────────────────────────────────────────
 exports.purchaseShippingLabel = functions.https.onCall(async (data, context) => {
   // 1. Verify Admin Authentication
-  if (!context.auth || !context.auth.token || context.auth.token.email !== 'bigiawasaana@gmail.com') {
+  if (!isAdminContext(context)) {
     throw new functions.https.HttpsError('permission-denied', 'Only administrators can purchase shipping labels.');
   }
   
@@ -931,7 +1153,7 @@ exports.purchaseShippingLabel = functions.https.onCall(async (data, context) => 
 // ─────────────────────────────────────────────────────────────────
 exports.registerApplePayDomain = functions.https.onCall(async (data, context) => {
   // Security Check: Only admins can register Apple Pay domains
-  if (!context.auth || !context.auth.token || context.auth.token.email !== 'bigiawasaana@gmail.com') {
+  if (!isAdminContext(context)) {
     throw new functions.https.HttpsError('permission-denied', 'Only administrators can register Apple Pay domains.');
   }
 

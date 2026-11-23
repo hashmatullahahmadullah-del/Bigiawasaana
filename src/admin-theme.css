@@ -1065,7 +1065,9 @@ button.btn-loading {
 .crm-modal-header h2,
 #modal-order-title,
 #modal-catering-title,
-#edit-recipe-title {
+#edit-recipe-title,
+.rev-modal-title,
+#quote-editor-title {
   margin: 0 !important;
   font-size: 18px !important;
   font-weight: 700 !important;
@@ -1073,8 +1075,9 @@ button.btn-loading {
   color: var(--text-main) !important;
   min-width: 0 !important;
   flex: 1 !important;
-  overflow-wrap: anywhere !important;
-  word-break: break-all !important;
+  overflow-wrap: break-word !important;
+  word-break: normal !important;
+  hyphens: manual !important;
 }
 
 .crm-btn-icon {
@@ -1607,15 +1610,23 @@ button.btn-loading {
 
 .admin-menu-item-media {
   flex-shrink: 0;
+  width: 72px;
+  height: 72px;
+  max-width: 72px;
+  max-height: 72px;
+  overflow: hidden;
 }
 
 .admin-menu-item-media img,
 .admin-menu-item-media div {
   width: 72px;
   height: 72px;
+  max-width: 72px;
+  max-height: 72px;
   object-fit: cover;
   border-radius: 4px;
   border: 1px solid var(--border-admin, rgba(255, 255, 255, 0.1));
+  display: block;
 }
 
 .admin-menu-item-info {
@@ -1645,6 +1656,13 @@ button.btn-loading {
   align-items: center;
   gap: 6px;
   text-transform: capitalize;
+  flex-wrap: wrap;
+  word-break: break-word;
+}
+
+.admin-menu-item-category {
+  word-break: break-word;
+  max-width: 100%;
 }
 
 .admin-menu-item-price {
@@ -1951,7 +1969,7 @@ button.btn-loading {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
@@ -2426,20 +2444,31 @@ button.btn-loading {
   }
   .admin-menu-item-media {
     flex-shrink: 0 !important;
+    width: 64px !important;
+    height: 64px !important;
+    max-width: 64px !important;
+    max-height: 64px !important;
+    overflow: hidden !important;
   }
   .admin-menu-item-thumb {
     width: 64px !important;
     height: 64px !important;
+    max-width: 64px !important;
+    max-height: 64px !important;
+    object-fit: cover !important;
     border-radius: 4px !important;
+    display: block !important;
   }
   .admin-menu-item-info {
     flex: 1 !important;
     min-width: 0 !important;
+    overflow: hidden !important;
   }
   .admin-menu-item-title {
     font-size: 16px !important;
     font-weight: 700 !important;
     line-height: 1.25 !important;
+    word-break: break-word !important;
   }
   .admin-menu-item-badges {
     display: flex !important;
@@ -2450,6 +2479,11 @@ button.btn-loading {
   .admin-menu-item-meta {
     font-size: 13px !important;
     margin: 5px 0 !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 4px !important;
+    word-break: break-word !important;
   }
   .admin-menu-item-desc {
     font-size: 12.5px !important;
@@ -2681,6 +2715,143 @@ button.btn-loading {
     height: 44px !important;
     font-size: 15px !important;
     font-weight: 700 !important;
+  }
+
+  /* Universal Flat UI Responsive Grids for Mobile (Pixel 8a <= 768px) */
+  .flat-grid-4 {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .channel-payout-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 10px !important;
+  }
+
+  .flat-action-hub {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 8px !important;
+  }
+  .flat-action-hub .flat-action-tile:last-child:nth-child(odd) {
+    grid-column: span 2 !important;
+  }
+
+  .flat-dept-stats {
+    gap: 8px !important;
+  }
+
+  /* Receipt Review Split in Expense View */
+  .receipt-review-split {
+    grid-template-columns: 1fr !important;
+    gap: 16px !important;
+  }
+
+  /* Quick Waiver & Form Grids */
+  .qwm-row-3,
+  .qwm-pricing-row,
+  .wpm-financial-grid,
+  .quote-event-meta-grid,
+  .summary-grid {
+    grid-template-columns: 1fr !important;
+    gap: 8px !important;
+  }
+  .qwm-row-2 {
+    grid-template-columns: 1fr !important;
+    gap: 8px !important;
+  }
+
+  /* Receipt Zoom Modal Header (Mobile Responsive) */
+  .receipt-zoom-header {
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+    padding: 12px 14px !important;
+  }
+  .receipt-zoom-header > div:first-child {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  .receipt-zoom-close-mobile {
+    display: inline-flex !important;
+    flex-shrink: 0 !important;
+  }
+  .receipt-zoom-close-desktop {
+    display: none !important;
+  }
+  .receipt-zoom-controls {
+    width: 100% !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: space-between !important;
+    gap: 6px !important;
+  }
+  .receipt-zoom-controls .btn-outline {
+    flex: 1 !important;
+    min-height: 36px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 13px !important;
+    padding: 6px 8px !important;
+  }
+
+  /* Today's Real Revenue Breakdown Modal (Mobile-first Flat UI) */
+  .rev-summary-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+    gap: 8px !important;
+  }
+  .rev-summary-grid .rev-card-hero {
+    grid-column: span 2 !important;
+  }
+
+  .rev-order-item-card {
+    padding: 12px !important;
+    background: var(--surface-admin) !important;
+    border: 1px solid var(--border-admin) !important;
+    border-radius: 4px !important;
+    box-shadow: none !important;
+    margin-bottom: 10px !important;
+    transition: border-color 0.15s ease !important;
+  }
+  .rev-order-item-card:hover {
+    border-color: var(--accent-admin, #e11d48) !important;
+  }
+
+  /* 30-Day Revenue Trend Header & Controls (Mobile) */
+  .revenue-trend-header {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 12px !important;
+  }
+  .revenue-trend-header > div:last-child {
+    width: 100% !important;
+    justify-content: space-between !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+  .trend-kpi-strip {
+    width: 100% !important;
+    display: flex !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+  }
+  .trend-kpi-pill {
+    flex: 1 !important;
+    text-align: center !important;
+  }
+
+  @media (max-width: 480px) {
+    .flat-grid-4 {
+      grid-template-columns: 1fr !important;
+      gap: 10px !important;
+    }
+    .channel-payout-grid {
+      grid-template-columns: 1fr !important;
+      gap: 8px !important;
+    }
+    .flat-dept-stats {
+      grid-template-columns: 1fr !important;
+    }
   }
 }
 
@@ -3067,6 +3238,26 @@ button.btn-loading {
     grid-template-columns: 1fr !important;
     gap: 12px !important;
   }
+  #quote-editor-modal .crm-modal-footer {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    padding: 12px 14px !important;
+  }
+  #quote-editor-modal .crm-modal-footer > div:last-child {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 8px !important;
+    width: 100% !important;
+    order: 1 !important;
+  }
+  #quote-editor-modal .crm-modal-footer > div:last-child button:last-child {
+    grid-column: span 2 !important;
+  }
+  #quote-editor-modal .crm-modal-footer > button:first-child {
+    width: 100% !important;
+    order: 2 !important;
+  }
   .crm-subnav {
     padding-bottom: 8px !important;
     margin-bottom: 16px !important;
@@ -3232,14 +3423,14 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 
 @media (max-width: 640px) {
   .flat-grid-4 {
-    grid-template-columns: 1fr 1fr !important;
-    gap: 10px !important;
+    grid-template-columns: 1fr !important;
+    gap: 12px !important;
   }
   .flat-metric-card, .flat-dept-card {
-    padding: 14px 12px !important;
+    padding: 16px 14px !important;
   }
   .flat-metric-val {
-    font-size: 22px !important;
+    font-size: 24px !important;
   }
   .flat-action-hub {
     grid-template-columns: repeat(2, 1fr) !important;
@@ -3509,15 +3700,15 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   display: none !important;
 }
 
-/* Compact Flat Single-Row Dish Card */
+/* Compact Flat Dish Card */
 .tv-drag-item {
   display: flex !important;
   flex-direction: column !important;
   background: var(--surface-admin) !important;
   border: 1px solid var(--border-admin) !important;
   border-radius: 4px !important;
-  padding: 8px 12px !important;
-  margin-bottom: 6px !important;
+  padding: 10px 12px !important;
+  margin-bottom: 8px !important;
   box-sizing: border-box !important;
   user-select: none !important;
   box-shadow: none !important;
@@ -3525,24 +3716,23 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 }
 
 .tv-drag-item:hover {
-  background: var(--bg-admin) !important;
+  background: var(--surface-admin) !important;
   border-color: var(--accent-admin, #e11d48) !important;
 }
 
 .tv-card-main-row {
   display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  gap: 10px !important;
+  flex-direction: column !important;
+  gap: 8px !important;
   width: 100% !important;
 }
 
 .tv-card-left {
   display: flex !important;
   align-items: center !important;
-  gap: 8px !important;
+  gap: 10px !important;
   min-width: 0 !important;
-  flex: 1 !important;
+  width: 100% !important;
 }
 
 .tv-card-rank {
@@ -3553,7 +3743,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   color: var(--text-muted) !important;
   background: var(--bg-admin) !important;
   border: 1px solid var(--border-admin) !important;
-  border-radius: 4px !important;
+  border-radius: 3px !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -3562,9 +3752,9 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 }
 
 .tv-card-thumb-wrap {
-  width: 40px !important;
-  height: 40px !important;
-  border-radius: 4px !important;
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 3px !important;
   overflow: hidden !important;
   background: var(--bg-admin) !important;
   border: 1px solid var(--border-admin) !important;
@@ -3594,21 +3784,24 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 
 .tv-card-title {
   font-size: 13.5px !important;
-  font-weight: 600 !important;
+  font-weight: 700 !important;
   color: var(--text-main) !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
-  line-height: 1.25 !important;
+  line-height: 1.3 !important;
 }
 
 .tv-card-meta {
-  font-size: 11px !important;
+  font-size: 11.5px !important;
   color: var(--text-muted) !important;
   margin-top: 2px !important;
   display: flex !important;
   align-items: center !important;
-  gap: 4px !important;
+  gap: 6px !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
 }
 
 .tv-card-price {
@@ -3619,8 +3812,15 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 .tv-card-actions {
   display: flex !important;
   align-items: center !important;
-  gap: 6px !important;
-  flex-shrink: 0 !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  width: 100% !important;
+  padding-top: 6px !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.05) !important;
+}
+
+:root[data-theme="light"] .tv-card-actions {
+  border-top-color: rgba(0, 0, 0, 0.06) !important;
 }
 
 .tv-order-group {
@@ -3843,7 +4043,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   font-size: 11px !important;
   color: var(--text-muted) !important;
   text-transform: uppercase !important;
-  font-family: 'Barlow Condensed', sans-serif !important;
+  font-family: 'Bricolage Grotesque', sans-serif !important;
   font-weight: 600 !important;
   letter-spacing: 0.5px !important;
 }
@@ -3901,7 +4101,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   display: block !important;
   margin-bottom: 4px !important;
   text-transform: uppercase !important;
-  font-family: 'Barlow Condensed', sans-serif !important;
+  font-family: 'Bricolage Grotesque', sans-serif !important;
   font-size: 11px !important;
   letter-spacing: 0.5px !important;
 }
@@ -4117,6 +4317,71 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 }
 
 /* ============================================================================
+ * EXPENSES V2: RECEIPT PREVIEW, AUDIT SPLIT & FULL-SCREEN ZOOM VIEWER
+ * ========================================================================== */
+
+.receipt-review-split {
+  display: grid;
+  grid-template-columns: minmax(320px, 440px) 1fr;
+  gap: 20px;
+  min-height: 100%;
+}
+
+@media (max-width: 860px) {
+  .receipt-review-split {
+    grid-template-columns: 1fr !important;
+    gap: 16px !important;
+  }
+  .receipt-preview-pane {
+    max-height: 320px !important;
+    min-height: 240px !important;
+  }
+}
+
+.slide-receipt-img-box {
+  border: 1px solid var(--border-admin);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-admin);
+  margin-bottom: 20px;
+  box-shadow: none !important;
+}
+
+.slide-receipt-viewport {
+  width: 100%;
+  min-height: 240px;
+  max-height: 380px;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+  position: relative;
+  cursor: grab;
+}
+
+.slide-receipt-viewport:active {
+  cursor: grabbing;
+}
+
+.slide-receipt-viewport img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transition: transform 0.15s ease;
+  transform-origin: center center;
+}
+
+#receipt-image-modal.open {
+  display: flex !important;
+  visibility: visible !important;
+}
+
+#receipt-modal-img-container:active {
+  cursor: grabbing;
+}
+
+/* ============================================================================
  * PAYROLL V2: GUIDED Q&A ONBOARDING, ANOMALY AUDITOR, COCKPIT & MOBILE CARDS
  * ========================================================================== */
 
@@ -4213,7 +4478,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 
 .pe-qa-title {
   margin: 0;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 17px;
   font-weight: 800;
   text-transform: uppercase;
@@ -4902,16 +5167,67 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 }
 
 @media (max-width: 768px) {
+  .crm-subnav,
+  .payroll-subnav {
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+    padding-bottom: 6px !important;
+    gap: 6px !important;
+  }
+  .crm-subnav::-webkit-scrollbar,
+  .payroll-subnav::-webkit-scrollbar {
+    display: none !important;
+  }
+  .crm-subnav button,
+  .payroll-subnav button,
+  .payroll-subnav .btn-outline {
+    flex-shrink: 0 !important;
+    white-space: nowrap !important;
+    padding: 8px 14px !important;
+    font-size: 12px !important;
+  }
+
   .pr-command-strip {
     flex-direction: column !important;
     align-items: stretch !important;
-    gap: 10px !important;
+    gap: 12px !important;
     padding: 12px !important;
   }
-  .pr-strip-left,
+  .pr-strip-left {
+    width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
   .pr-strip-right {
     width: 100% !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 10px !important;
+    border-top: 1px solid var(--border-admin) !important;
+    padding-top: 10px !important;
+  }
+  .pr-tip-input-wrap {
+    display: flex !important;
+    align-items: center !important;
     justify-content: space-between !important;
+    width: 100% !important;
+  }
+  .pr-tip-actions {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .pr-tip-actions button {
+    width: 100% !important;
+    justify-content: center !important;
+    height: 34px !important;
   }
   .pr-strip-dates {
     font-size: 12.5px !important;
@@ -5000,7 +5316,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
 }
 
 .pr-worker-name {
-  font-family: 'Outfit', -apple-system, sans-serif !important;
+  font-family: 'Plus Jakarta Sans', -apple-system, sans-serif !important;
   font-size: 15px !important;
   font-weight: 700 !important;
   color: var(--text-main, #FAFAFA) !important;
@@ -5503,10 +5819,6 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
     flex-direction: column;
     gap: 10px;
   }
-
-  .crm-table-container {
-    display: none;
-  }
 }
 
 .pr-team-card {
@@ -5604,7 +5916,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   font-size: 18px !important;
   font-weight: 800 !important;
   color: var(--text-main) !important;
-  font-family: 'Outfit', sans-serif !important;
+  font-family: 'Plus Jakarta Sans', sans-serif !important;
   letter-spacing: -0.01em !important;
 }
 
@@ -5677,7 +5989,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   font-weight: 800 !important;
   color: var(--text-main) !important;
   margin-top: 4px !important;
-  font-family: 'Outfit', sans-serif !important;
+  font-family: 'Plus Jakarta Sans', sans-serif !important;
   white-space: nowrap !important;
 }
 
@@ -5927,18 +6239,28 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   }
   .rev-channel-filter-bar {
     width: 100% !important;
+    display: flex !important;
+    flex-wrap: wrap !important;
     gap: 6px !important;
     padding-bottom: 4px !important;
+    overflow-x: visible !important;
   }
   .rev-filter-btn {
-    min-height: 42px !important;
-    padding: 8px 14px !important;
-    font-size: 12px !important;
-    flex: 1 0 auto !important;
+    min-height: 34px !important;
+    padding: 6px 10px !important;
+    font-size: 11.5px !important;
+    font-weight: 700 !important;
+    flex: 1 1 calc(33.333% - 6px) !important;
+    min-width: 60px !important;
+    text-align: center !important;
   }
   .rev-itemized-wrapper {
     max-height: none !important;
     overflow-y: visible !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
   }
   .rev-modal-footer {
     padding: 12px 14px !important;
@@ -5954,6 +6276,9 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   .rev-summary-grid {
     grid-template-columns: 1fr !important;
     gap: 6px !important;
+  }
+  .rev-filter-btn {
+    flex: 1 1 calc(50% - 6px) !important;
   }
 }
 
@@ -6157,7 +6482,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   font-size: 20px !important;
   font-weight: 800 !important;
   color: var(--text-main, #FFFFFF) !important;
-  font-family: 'Outfit', sans-serif !important;
+  font-family: 'Plus Jakarta Sans', sans-serif !important;
   line-height: 1.2 !important;
 }
 
@@ -6325,7 +6650,7 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   font-size: 13px !important;
   font-weight: 800 !important;
   color: var(--text-main, #FFFFFF) !important;
-  font-family: 'Outfit', sans-serif !important;
+  font-family: 'Plus Jakarta Sans', sans-serif !important;
   margin-top: 2px !important;
   display: block !important;
 }
@@ -6418,16 +6743,288 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   border-color: var(--accent-admin, #EA580C) !important;
 }
 
+/* Itemized Order Cards (Selected Date Itemized Orders) */
 .rev-order-item-card {
+  display: flex !important;
+  flex-direction: column !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
   background: var(--surface-admin, #18181B) !important;
   border: 1px solid var(--border-admin, #27272A) !important;
-  border-radius: 3px !important;
-  padding: 10px 14px !important;
-  margin-bottom: 8px !important;
+  border-radius: 4px !important;
+  padding: 12px !important;
+  margin-bottom: 10px !important;
+  gap: 8px !important;
+  user-select: none !important;
+  box-shadow: none !important;
+  overflow: hidden !important;
+  transition: border-color 0.15s ease !important;
+}
+
+.rev-order-item-card:hover {
+  border-color: var(--accent-admin, #EA580C) !important;
+}
+
+:root[data-theme="light"] .rev-order-item-card {
+  background: #FFFFFF !important;
+  border-color: #E4E4E7 !important;
+}
+
+/* Header row: time + channel + fulfillment on left; net on right */
+.rev-order-item-top {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
-  gap: 10px !important;
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+  width: 100% !important;
+}
+
+.rev-order-badges {
+  display: flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+
+.rev-order-time {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: var(--text-muted, #71717A) !important;
+}
+
+.rev-order-channel {
+  font-size: 10.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.5px !important;
+  text-transform: uppercase !important;
+  padding: 2px 6px !important;
+  border-radius: 2px !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: var(--text-main, #FFFFFF) !important;
+  border: 1px solid var(--border-admin, #27272A) !important;
+}
+
+:root[data-theme="light"] .rev-order-channel {
+  background: #F4F4F5 !important;
+  color: #18181B !important;
+  border-color: #E4E4E7 !important;
+}
+
+.rev-order-channel.channel-doordash {
+  color: #FF6A00 !important;
+  border-color: rgba(255, 106, 0, 0.35) !important;
+  background: rgba(255, 106, 0, 0.1) !important;
+}
+
+.rev-order-channel.channel-ubereats {
+  color: #10B981 !important;
+  border-color: rgba(16, 185, 129, 0.35) !important;
+  background: rgba(16, 185, 129, 0.1) !important;
+}
+
+.rev-order-channel.channel-grubhub {
+  color: #F87171 !important;
+  border-color: rgba(248, 113, 113, 0.35) !important;
+  background: rgba(248, 113, 113, 0.1) !important;
+}
+
+.rev-order-channel.channel-cards {
+  color: #60A5FA !important;
+  border-color: rgba(96, 165, 250, 0.35) !important;
+  background: rgba(96, 165, 250, 0.1) !important;
+}
+
+.rev-order-net-box {
+  display: inline-flex !important;
+  align-items: baseline !important;
+  gap: 5px !important;
+  margin-left: auto !important;
+}
+
+.rev-net-small-label {
+  font-size: 10px !important;
+  color: var(--text-muted, #71717A) !important;
+  font-weight: 700 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+}
+
+.rev-order-net {
+  font-size: 15px !important;
+  font-weight: 800 !important;
+  color: #10B981 !important;
+  font-family: 'Bricolage Grotesque', sans-serif !important;
+  line-height: 1 !important;
+}
+
+/* Customer Row */
+.rev-order-customer {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  width: 100% !important;
+  gap: 8px !important;
+}
+
+.rev-order-cust-name {
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  color: var(--text-main, #FFFFFF) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+:root[data-theme="light"] .rev-order-cust-name {
+  color: #18181B !important;
+}
+
+.rev-order-id-badge {
+  font-family: monospace !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: var(--text-muted, #71717A) !important;
+  background: var(--bg-admin, #09090B) !important;
+  border: 1px solid var(--border-admin, #27272A) !important;
+  padding: 1px 6px !important;
+  border-radius: 2px !important;
+  flex-shrink: 0 !important;
+}
+
+:root[data-theme="light"] .rev-order-id-badge {
+  background: #F4F4F5 !important;
+  color: #71717A !important;
+  border-color: #E4E4E7 !important;
+}
+
+/* Items List Box */
+.rev-order-items-list {
+  width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 8px 10px !important;
+  background: rgba(255, 255, 255, 0.02) !important;
+  border: 1px solid var(--border-admin, #27272A) !important;
+  border-radius: 2px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+}
+
+:root[data-theme="light"] .rev-order-items-list {
+  background: #FAFAFA !important;
+  border-color: #F4F4F5 !important;
+}
+
+.rev-order-item-row {
+  display: flex !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+  gap: 8px !important;
+  font-size: 11.5px !important;
+  color: var(--text-muted, #A1A1AA) !important;
+  width: 100% !important;
+}
+
+:root[data-theme="light"] .rev-order-item-row {
+  color: #52525B !important;
+}
+
+.rev-item-name-col {
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  min-width: 0 !important;
+  flex: 1 !important;
+}
+
+.rev-item-price-col {
+  font-weight: 600 !important;
+  font-family: monospace !important;
+  color: var(--text-main, #FFFFFF) !important;
+  flex-shrink: 0 !important;
+}
+
+:root[data-theme="light"] .rev-item-price-col {
+  color: #18181B !important;
+}
+
+.rev-item-refund-tag {
+  display: inline-block !important;
+  font-size: 9px !important;
+  font-weight: 800 !important;
+  color: #EF4444 !important;
+  border: 1px solid rgba(239, 68, 68, 0.4) !important;
+  background: rgba(239, 68, 68, 0.1) !important;
+  padding: 0 4px !important;
+  border-radius: 2px !important;
+  margin-left: 4px !important;
+  text-transform: uppercase !important;
+}
+
+.rev-order-refund-reason {
+  font-size: 11px !important;
+  color: #EF4444 !important;
+  padding: 6px 10px !important;
+  background: rgba(239, 68, 68, 0.08) !important;
+  border-left: 2px solid #EF4444 !important;
+  border-radius: 2px !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+}
+
+/* Financial Deductions Bar */
+.rev-order-deductions {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  flex-wrap: wrap !important;
+  gap: 6px 10px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  padding-top: 6px !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.05) !important;
+}
+
+:root[data-theme="light"] .rev-order-deductions {
+  border-top-color: rgba(0, 0, 0, 0.06) !important;
+}
+
+.rev-fin-chip {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 3px !important;
+  font-size: 11px !important;
+  color: var(--text-muted, #71717A) !important;
+  white-space: nowrap !important;
+  background: rgba(255, 255, 255, 0.03) !important;
+  padding: 2px 6px !important;
+  border-radius: 2px !important;
+  border: 1px solid rgba(255, 255, 255, 0.05) !important;
+}
+
+:root[data-theme="light"] .rev-fin-chip {
+  background: #F4F4F5 !important;
+  border-color: #E4E4E7 !important;
+}
+
+.rev-fin-k {
+  font-weight: 600 !important;
+  color: var(--text-muted, #71717A) !important;
+  font-size: 10px !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+}
+
+.rev-fin-v {
+  font-weight: 700 !important;
+  color: var(--text-main, #FFFFFF) !important;
+  font-family: monospace !important;
+  font-size: 11px !important;
+}
+
+:root[data-theme="light"] .rev-fin-v {
+  color: #18181B !important;
 }
 
 /* Utility Colors */
@@ -6691,6 +7288,30 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   #btn-print-cdtfa-header.rev-visible,
   .rev-header-right #btn-print-cdtfa-header {
     display: none !important;
+  }
+
+  .rev-subnav-strip {
+    padding: 8px 12px !important;
+    gap: 6px !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+    white-space: nowrap !important;
+    flex-wrap: nowrap !important;
+  }
+  .rev-subnav-strip::-webkit-scrollbar {
+    display: none !important;
+  }
+  .rev-nav-tab {
+    flex-shrink: 0 !important;
+    padding: 6px 12px !important;
+    font-size: 11.5px !important;
+    white-space: nowrap !important;
+  }
+  .rev-modal-content {
+    padding: 14px 14px 80px 14px !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
   }
 
   .rev-summary-grid {
@@ -7271,9 +7892,15 @@ button:active, .btn-primary:active, .btn-outline:active, .btn-secondary:active, 
   margin-bottom: 16px;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.cust-stream-nav::-webkit-scrollbar {
+  display: none;
 }
 
 .cust-stream-tab {
+  flex-shrink: 0;
   background: transparent;
   border: 1px solid var(--border-admin, #27272a);
   border-radius: 4px;
@@ -7766,5 +8393,729 @@ table th {
   background: transparent !important;
   border-bottom: 1px solid var(--border-admin) !important;
   box-shadow: none !important;
+}
+
+/* ==========================================================================
+ * OFFICIAL GOVERNMENT TAX FORMS VIEWER & PRINT MODAL (W-2, 1099, 941, DE 9, 940)
+ * ========================================================================== */
+
+#payroll-official-form-modal {
+  align-items: center !important;
+  justify-content: center !important;
+  z-index: 2800 !important;
+}
+
+#payroll-official-form-modal .crm-modal-box,
+.crm-modal-box.irs-official-modal-box {
+  width: 96vw !important;
+  max-width: 1080px !important;
+  height: 94vh !important;
+  max-height: min(94vh, calc(100dvh - 24px)) !important;
+  border-radius: 4px !important;
+  border: 1px solid var(--border-admin) !important;
+  background: var(--surface-admin) !important;
+  box-shadow: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+}
+
+/* Modal Header */
+#payroll-official-form-modal .crm-modal-header {
+  padding: 14px 20px !important;
+  border-bottom: 1px solid var(--border-admin) !important;
+  background: var(--surface-admin) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-shrink: 0 !important;
+}
+
+#payroll-official-form-title {
+  font-size: 16px !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.01em !important;
+  color: var(--text-main) !important;
+  margin: 0 !important;
+  line-height: 1.25 !important;
+}
+
+#payroll-official-form-subtitle {
+  font-size: 12px !important;
+  color: var(--text-muted) !important;
+  margin: 3px 0 0 0 !important;
+}
+
+/* View Mode Switcher (Modern Flat Segmented Control) */
+.irs-view-switcher {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 8px 20px !important;
+  background: var(--surface-admin-subtle, #141414) !important;
+  border-bottom: 1px solid var(--border-admin) !important;
+  flex-shrink: 0 !important;
+}
+
+:root[data-theme="light"] .irs-view-switcher {
+  background: #f8fafc !important;
+}
+
+.irs-view-pill {
+  padding: 7px 16px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  border-radius: 4px !important;
+  border: 1px solid var(--border-admin) !important;
+  background: var(--surface-admin) !important;
+  color: var(--text-muted) !important;
+  cursor: pointer !important;
+  transition: all 0.15s ease !important;
+  box-shadow: none !important;
+  line-height: 1.2 !important;
+  white-space: nowrap !important;
+}
+
+.irs-view-pill:hover {
+  color: var(--text-main) !important;
+  border-color: var(--text-muted) !important;
+  background: var(--hover-bg) !important;
+}
+
+.irs-view-pill.active {
+  background: var(--primary, #FF6A00) !important;
+  color: #ffffff !important;
+  border-color: var(--primary, #FF6A00) !important;
+  font-weight: 800 !important;
+}
+
+/* Controls Toolbar */
+#payroll-official-form-toolbar {
+  background: var(--surface-admin) !important;
+  border-bottom: 1px solid var(--border-admin) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  flex-shrink: 0 !important;
+}
+
+.irs-toolbar-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  gap: 14px !important;
+  flex-wrap: wrap !important;
+  padding: 10px 20px !important;
+  border-bottom: 1px solid var(--border-admin-subtle, #242424) !important;
+}
+
+:root[data-theme="light"] .irs-toolbar-row {
+  border-bottom-color: #e2e8f0 !important;
+}
+
+.irs-toolbar-field {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+.irs-toolbar-label {
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: var(--text-muted) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  white-space: nowrap !important;
+}
+
+.irs-toolbar-checkbox {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  color: var(--text-main) !important;
+  cursor: pointer !important;
+  user-select: none !important;
+  white-space: nowrap !important;
+}
+
+.irs-toolbar-checkbox input[type="checkbox"] {
+  accent-color: var(--primary, #FF6A00) !important;
+  margin: 0 !important;
+  cursor: pointer !important;
+}
+
+/* Toolbar Actions Row (Copy Pills + Zoom + Buttons) */
+.irs-toolbar-actions-row {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  flex-wrap: wrap !important;
+  padding: 10px 20px !important;
+}
+
+.irs-copy-pills-wrap {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  flex-wrap: wrap !important;
+}
+
+.irs-copy-label {
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: var(--text-muted) !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.04em !important;
+  margin-right: 2px !important;
+}
+
+.irs-copy-pill {
+  padding: 5px 10px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  border: 1px solid var(--border-admin) !important;
+  background: var(--surface-admin-subtle, #181818) !important;
+  color: var(--text-muted) !important;
+  border-radius: 4px !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  transition: all 0.15s ease !important;
+  box-shadow: none !important;
+  line-height: 1.2 !important;
+}
+
+:root[data-theme="light"] .irs-copy-pill {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+.irs-copy-pill:hover {
+  color: var(--text-main) !important;
+  border-color: var(--text-muted) !important;
+  background: var(--hover-bg) !important;
+}
+
+.irs-copy-pill.active {
+  background: var(--primary, #FF6A00) !important;
+  color: #ffffff !important;
+  border-color: var(--primary, #FF6A00) !important;
+  font-weight: 700 !important;
+}
+
+.irs-toolbar-btn-group {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex-wrap: wrap !important;
+  margin-left: auto !important;
+}
+
+/* Zoom Controls Segmented Bar */
+.irs-zoom-controls {
+  display: inline-flex !important;
+  align-items: center !important;
+  border: 1px solid var(--border-admin) !important;
+  border-radius: 4px !important;
+  background: var(--surface-admin-subtle, #181818) !important;
+  overflow: hidden !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme="light"] .irs-zoom-controls {
+  background: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+}
+
+.irs-zoom-controls button {
+  background: transparent !important;
+  color: var(--text-main) !important;
+  border: none !important;
+  border-right: 1px solid var(--border-admin) !important;
+  padding: 5px 9px !important;
+  font-size: 11.5px !important;
+  font-weight: 600 !important;
+  cursor: pointer !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  line-height: 1.2 !important;
+  transition: background 0.15s ease !important;
+}
+
+:root[data-theme="light"] .irs-zoom-controls button {
+  border-right-color: #cbd5e1 !important;
+}
+
+.irs-zoom-controls button:hover {
+  background: var(--hover-bg) !important;
+}
+
+.irs-zoom-controls button.irs-zoom-step {
+  padding: 5px 10px !important;
+  font-size: 13px !important;
+  font-weight: 800 !important;
+}
+
+.irs-zoom-controls button:last-child {
+  border-right: none !important;
+}
+
+#payroll-official-zoom-label {
+  padding: 5px 8px !important;
+  font-size: 11px !important;
+  font-family: monospace !important;
+  font-weight: 700 !important;
+  color: var(--text-main) !important;
+  text-align: center !important;
+  min-width: 58px !important;
+  display: inline-block !important;
+  border-right: 1px solid var(--border-admin) !important;
+  user-select: none !important;
+}
+
+:root[data-theme="light"] #payroll-official-zoom-label {
+  border-right-color: #cbd5e1 !important;
+}
+
+.irs-action-btn {
+  padding: 5px 12px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  border-radius: 4px !important;
+}
+
+.irs-action-primary {
+  font-weight: 700 !important;
+}
+
+/* Scroll Pane & Zoom Wrapper */
+.irs-forms-scroll-pane {
+  flex: 1 1 auto !important;
+  overflow-y: auto !important;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  padding: 24px 20px !important;
+  background: #0b0b0b !important;
+  min-height: 0 !important;
+  box-sizing: border-box !important;
+  width: 100% !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+}
+
+:root[data-theme="light"] .irs-forms-scroll-pane {
+  background: #f1f5f9 !important;
+}
+
+.irs-forms-zoom-wrapper {
+  width: 100% !important;
+  display: flex;
+  justify-content: center !important;
+  align-items: flex-start !important;
+  min-height: min-content !important;
+  margin: 0 auto !important;
+}
+
+.irs-forms-zoom-wrapper[style*="display: none"] {
+  display: none !important;
+}
+
+#payroll-official-form-printable {
+  width: 780px !important;
+  max-width: 100% !important;
+  margin: 0 auto !important;
+  box-sizing: border-box !important;
+}
+
+/* Official Government Sheet (Paper Simulation) */
+.irs-government-sheet {
+  background: #ffffff !important;
+  color: #000000 !important;
+  width: 780px !important;
+  min-width: 780px !important;
+  max-width: 780px !important;
+  box-sizing: border-box !important;
+  padding: 20px 24px !important;
+  border: 1px solid #1e293b !important;
+  border-radius: 2px !important;
+  margin: 0 auto 24px auto !important;
+  box-shadow: none !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif !important;
+  text-align: left !important;
+}
+
+.irs-government-sheet:last-child {
+  margin-bottom: 0 !important;
+}
+
+.irs-official-packet {
+  width: 780px !important;
+  max-width: 100% !important;
+  margin: 0 auto !important;
+}
+
+.irs-page-break {
+  page-break-after: always !important;
+  break-after: page !important;
+  height: 20px !important;
+}
+
+/* Mobile-Friendly Summary View */
+.irs-mobile-summary-container {
+  width: 100% !important;
+  max-width: 680px !important;
+  margin: 0 auto !important;
+  display: flex;
+  flex-direction: column !important;
+  gap: 16px !important;
+  box-sizing: border-box !important;
+}
+
+.irs-mobile-summary-container[style*="display: none"] {
+  display: none !important;
+}
+
+.irs-summary-card {
+  background: var(--surface-admin) !important;
+  border: 1px solid var(--border-admin) !important;
+  border-radius: 6px !important;
+  padding: 18px !important;
+  box-sizing: border-box !important;
+  box-shadow: none !important;
+  width: 100% !important;
+}
+
+.irs-summary-card-header {
+  display: flex !important;
+  justify-content: space-between !important;
+  align-items: flex-start !important;
+  gap: 12px !important;
+  margin-bottom: 14px !important;
+  padding-bottom: 12px !important;
+  border-bottom: 1px solid var(--border-admin) !important;
+  flex-wrap: wrap !important;
+}
+
+.irs-summary-title {
+  font-size: 15px !important;
+  font-weight: 800 !important;
+  color: var(--text-main) !important;
+  margin: 0 0 6px 0 !important;
+  line-height: 1.3 !important;
+}
+
+.irs-summary-meta-row {
+  display: flex !important;
+  gap: 6px !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+}
+
+.irs-summary-tag {
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  padding: 3px 8px !important;
+  border-radius: 3px !important;
+  background: var(--surface-admin-subtle, #242424) !important;
+  color: var(--text-muted) !important;
+  border: 1px solid var(--border-admin) !important;
+  box-shadow: none !important;
+}
+
+.irs-summary-tag.accent {
+  background: rgba(255, 106, 0, 0.12) !important;
+  color: var(--primary, #FF6A00) !important;
+  border-color: rgba(255, 106, 0, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+.irs-summary-tag.green {
+  background: rgba(22, 163, 74, 0.12) !important;
+  color: #22c55e !important;
+  border-color: rgba(22, 163, 74, 0.35) !important;
+  font-weight: 700 !important;
+}
+
+.irs-summary-section-title {
+  font-size: 11.5px !important;
+  font-weight: 700 !important;
+  text-transform: uppercase !important;
+  letter-spacing: 0.05em !important;
+  color: var(--primary, #FF6A00) !important;
+  margin: 18px 0 8px 0 !important;
+  padding-bottom: 4px !important;
+  border-bottom: 1px solid var(--border-admin-subtle, #242424) !important;
+}
+
+:root[data-theme="light"] .irs-summary-section-title {
+  border-bottom-color: #e2e8f0 !important;
+}
+
+.irs-summary-line {
+  display: flex !important;
+  justify-content: space-between !important;
+  align-items: center !important;
+  gap: 12px !important;
+  padding: 8px 10px !important;
+  border-radius: 4px !important;
+  border-bottom: 1px solid var(--border-admin-subtle, #1f1f1f) !important;
+  box-sizing: border-box !important;
+}
+
+:root[data-theme="light"] .irs-summary-line {
+  border-bottom-color: #f1f5f9 !important;
+}
+
+.irs-summary-line.highlight {
+  background: var(--surface-admin-subtle, #202020) !important;
+  border: 1px solid var(--border-admin, #333) !important;
+  margin: 4px 0 !important;
+}
+
+:root[data-theme="light"] .irs-summary-line.highlight {
+  background: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+}
+
+.irs-line-label-wrap {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  min-width: 0 !important;
+  flex: 1 !important;
+}
+
+.irs-line-badge {
+  font-size: 10px !important;
+  font-weight: 700 !important;
+  text-transform: uppercase !important;
+  background: var(--hover-bg, #282828) !important;
+  color: var(--text-main) !important;
+  border: 1px solid var(--border-admin) !important;
+  border-radius: 3px !important;
+  padding: 2px 6px !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+.irs-line-desc {
+  font-size: 12.5px !important;
+  color: var(--text-main) !important;
+  line-height: 1.35 !important;
+}
+
+.irs-line-calc {
+  display: block !important;
+  font-size: 11px !important;
+  color: var(--text-muted) !important;
+  margin-top: 2px !important;
+}
+
+.irs-line-value {
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+  font-family: monospace !important;
+  color: var(--text-main) !important;
+  text-align: right !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+/* Modal Footer */
+#payroll-official-form-modal .crm-modal-footer {
+  padding: 10px 20px !important;
+  border-top: 1px solid var(--border-admin) !important;
+  background: var(--surface-admin) !important;
+  display: flex !important;
+  justify-content: flex-end !important;
+  flex-shrink: 0 !important;
+}
+
+/* ==========================================================================
+ * RESPONSIVE BREAKPOINTS (Mobile & Small Screens)
+ * ========================================================================== */
+
+@media (max-width: 768px) {
+  #payroll-official-form-modal {
+    padding: 0 !important;
+  }
+
+  #payroll-official-form-modal .crm-modal-box,
+  .crm-modal-box.irs-official-modal-box {
+    width: 100vw !important;
+    max-width: 100vw !important;
+    height: 100% !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+    border-radius: 0 !important;
+    border: none !important;
+    margin: 0 !important;
+    transform: none !important;
+  }
+
+  #payroll-official-form-modal .crm-modal-header {
+    padding: 12px 14px !important;
+  }
+
+  #payroll-official-form-title {
+    font-size: 14.5px !important;
+  }
+
+  .irs-view-switcher {
+    padding: 6px 12px !important;
+    gap: 6px !important;
+  }
+
+  .irs-view-pill {
+    flex: 1 1 50% !important;
+    text-align: center !important;
+    padding: 7px 8px !important;
+    font-size: 11.5px !important;
+  }
+
+  .irs-toolbar-row {
+    padding: 8px 12px !important;
+    gap: 8px !important;
+  }
+
+  .irs-toolbar-field {
+    flex: 1 1 calc(50% - 6px) !important;
+    min-width: 120px !important;
+  }
+
+  .irs-toolbar-field select {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+
+  .irs-toolbar-checkbox {
+    width: 100% !important;
+    padding-top: 2px !important;
+  }
+
+  .irs-toolbar-actions-row {
+    padding: 8px 12px !important;
+    gap: 8px !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+
+  .irs-copy-pills-wrap {
+    width: 100% !important;
+    overflow-x: auto !important;
+    flex-wrap: nowrap !important;
+    -webkit-overflow-scrolling: touch !important;
+    padding-bottom: 4px !important;
+    scrollbar-width: thin !important;
+  }
+
+  .irs-toolbar-btn-group {
+    width: 100% !important;
+    justify-content: space-between !important;
+    gap: 6px !important;
+    margin-left: 0 !important;
+  }
+
+  .irs-zoom-controls {
+    flex: 1 1 auto !important;
+    justify-content: center !important;
+  }
+
+  .irs-action-btn {
+    flex: 1 1 auto !important;
+    text-align: center !important;
+    padding: 6px 8px !important;
+    font-size: 11.5px !important;
+  }
+
+  .irs-forms-scroll-pane {
+    padding: 14px 10px !important;
+  }
+
+  .irs-summary-card {
+    padding: 14px !important;
+  }
+
+  #payroll-official-form-modal .crm-modal-footer {
+    padding: 8px 12px !important;
+  }
+}
+
+/* Extra Small Screens (max-width: 420px) */
+@media (max-width: 420px) {
+  .irs-toolbar-field {
+    flex: 1 1 100% !important;
+  }
+
+  .irs-toolbar-btn-group {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+
+  .irs-zoom-controls {
+    width: 100% !important;
+    display: flex !important;
+  }
+
+  .irs-zoom-controls button {
+    flex: 1 1 auto !important;
+    text-align: center !important;
+  }
+}
+
+/* Print Rules */
+@media print {
+  #payroll-official-form-modal {
+    position: static !important;
+    display: block !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  #payroll-official-form-modal .crm-modal-box {
+    max-width: 100% !important;
+    width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    transform: none !important;
+  }
+
+  .irs-forms-scroll-pane {
+    padding: 0 !important;
+    background: transparent !important;
+    overflow: visible !important;
+  }
+
+  .irs-forms-zoom-wrapper {
+    display: block !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  #payroll-official-form-printable {
+    transform: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .irs-government-sheet {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+    border: 1px solid #000 !important;
+    padding: 12px !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
 }
 

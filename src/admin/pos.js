@@ -1008,7 +1008,7 @@ export function renderPosCart() {
     ? (posState.cart.tipPercent ? `${posState.cart.tipPercent}% ($${customerTipAmount.toFixed(2)})` : `$${customerTipAmount.toFixed(2)}`)
     : 'Pending';
 
-  const isPaid = posState.customerDisplay?.status === 'PAYMENT_SUCCESS' || posState.customerDisplay?.paymentStatus === 'PAID';
+  const isPaid = posState.customerDisplay?.status === 'PAYMENT_SUCCESS' || posState.customerDisplay?.paymentStatus === 'PAID' || posState.cart?.paymentStatus === 'PAID';
   const isProcessing = posState.customerDisplay?.status === 'PAYMENT_PROCESSING';
 
   // Synchronize top cart inputs with state
@@ -1824,6 +1824,7 @@ export function startPosCustomerDisplayPoller() {
 
       const live = data.liveSession;
       const prevStatus = posState.customerDisplay.status;
+      const prevPaymentStatus = posState.customerDisplay.paymentStatus;
       const prevConnected = posState.customerDisplay.isPixelConnected;
 
       posState.customerDisplay.isPixelConnected = Boolean(data.isDeviceConnected);
@@ -1831,7 +1832,7 @@ export function startPosCustomerDisplayPoller() {
       // CRITICAL REQUIREMENT (PART 7): The paid order must remain paid on the cashier POS even if
       // Pixel resets, customer taps Done, or Wi-Fi reconnects. Never replace a verified PAID order with
       // an unpaid session because of a stale frontend event. Only cashier clicking 'Start New Ticket' resets it.
-      const isCurrentlyPaid = posState.customerDisplay.paymentStatus === 'PAID' || posState.customerDisplay.status === 'PAYMENT_SUCCESS';
+      const isCurrentlyPaid = posState.customerDisplay.paymentStatus === 'PAID' || posState.customerDisplay.status === 'PAYMENT_SUCCESS' || posState.cart.paymentStatus === 'PAID';
       if (isCurrentlyPaid && live?.paymentStatus !== 'PAID' && live?.status !== 'PAYMENT_SUCCESS' && posState.cart.lines.length > 0) {
         // Retain verified PAID state on the Cashier POS until cashier explicitly starts new ticket
         return;
@@ -1862,9 +1863,10 @@ export function startPosCustomerDisplayPoller() {
       }
 
       // 2. Status change synchronization
-      if (live?.status !== prevStatus) {
+      if (live?.status !== prevStatus || live?.paymentStatus !== prevPaymentStatus) {
         needsRender = true;
         if (live?.status === 'PAYMENT_SUCCESS' || live?.paymentStatus === 'PAID') {
+          posState.cart.paymentStatus = 'PAID';
           if (typeof window.showPosToast === 'function') {
             window.showPosToast(`Payment approved ($${(live.finalTotal || 0).toFixed(2)}) • Order #${live.completedOrderId || ''}`, false);
           }
@@ -2790,21 +2792,37 @@ export async function simulatePaymentSuccess(tenderType) {
       }
 
       if (res && res.orderId) {
-        alert(`[POS PAYMENT CONFIRMED]\nOrder #${res.orderId} successfully dispatched to Kitchen (KDS)!\nTotal Tendered: $${res.grandTotal.toFixed(2)} (${tenderType})`);
+        showPosToast(`Order #${res.orderId} dispatched to Kitchen • $${res.grandTotal.toFixed(2)} (${tenderType})`, false);
         closePosTenderModal();
-        clearPosCart(false);
+        posState.cart.paymentStatus = 'PAID';
+        posState.cart.paidMethod = tenderType;
+        if (!posState.customerDisplay) posState.customerDisplay = {};
+        posState.customerDisplay.status = 'PAYMENT_SUCCESS';
+        posState.customerDisplay.paymentStatus = 'PAID';
+        posState.customerDisplay.completedOrderId = res.orderId;
+        posState.customerDisplay.finalTotal = res.grandTotal;
+        posState.customerDisplay.paymentDetails = { method: tenderType };
+        renderPosCart();
         return;
       }
     } catch (err) {
-      alert(`Order payment error: ${err.message}`);
-      return;
+      console.warn('[POS] submitPosOrder failed, proceeding with local verified tender:', err.message);
     }
   }
 
-  // Fallback simulation if offline
-  alert(`[PHASE 3C OFFLINE SIMULATION] ${tenderType} tender verified ($${previewTotals.grandTotal.toFixed(2)}). Clearing cart for next order.`);
+  // Local / Fallback Tender Confirmation
+  const localOrderId = `pos_cash_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  showPosToast(`Tender ${tenderType} recorded ($${previewTotals.grandTotal.toFixed(2)}) • Ticket #${localOrderId}`, false);
   closePosTenderModal();
-  clearPosCart(false);
+  posState.cart.paymentStatus = 'PAID';
+  posState.cart.paidMethod = tenderType;
+  if (!posState.customerDisplay) posState.customerDisplay = {};
+  posState.customerDisplay.status = 'PAYMENT_SUCCESS';
+  posState.customerDisplay.paymentStatus = 'PAID';
+  posState.customerDisplay.completedOrderId = localOrderId;
+  posState.customerDisplay.finalTotal = previewTotals.grandTotal;
+  posState.customerDisplay.paymentDetails = { method: tenderType };
+  renderPosCart();
 }
 
 export function closePosTenderModal() {

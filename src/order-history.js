@@ -53,6 +53,7 @@ let currentPin = '';
 let customerData = null;
 let foodOrders = [];
 let shopOrders = [];
+let cateringOrders = [];
 let activeTab = 'food';
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -117,6 +118,27 @@ document.addEventListener('DOMContentLoaded', () => {
   const shopOrdersList = document.getElementById('shop-orders-list');
   const foodOrdersEmpty = document.getElementById('food-orders-empty');
   const shopOrdersEmpty = document.getElementById('shop-orders-empty');
+  const tabBtnCatering = document.getElementById('tab-btn-catering');
+  const tabPaneCatering = document.getElementById('tab-pane-catering');
+  const badgeCateringCount = document.getElementById('badge-catering-count');
+  const cateringOrdersList = document.getElementById('catering-orders-list');
+  const cateringOrdersEmpty = document.getElementById('catering-orders-empty');
+
+  // Stage items into sessionStorage on Reorder click
+  if (foodOrdersList) {
+    foodOrdersList.addEventListener('click', (e) => {
+      const reorderLink = e.target.closest('.btn-reorder');
+      if (reorderLink) {
+        const orderId = reorderLink.getAttribute('data-order-id');
+        const matched = foodOrders.find(o => String(o.id) === String(orderId));
+        if (matched && Array.isArray(matched.items)) {
+          try {
+            sessionStorage.setItem('bigi_reorder_cart', JSON.stringify(matched.items));
+          } catch (err) {}
+        }
+      }
+    });
+  }
 
   // ─── Format Phone Input As User Types ───
   inputPhone.addEventListener('input', (e) => {
@@ -217,10 +239,11 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   // ─── Display History Helper ───
-  function displayCustomerHistory(cData, fOrders = [], sOrders = []) {
+  function displayCustomerHistory(cData, fOrders = [], sOrders = [], cOrders = []) {
     customerData = cData || {};
     foodOrders = fOrders || [];
     shopOrders = sOrders || [];
+    cateringOrders = cOrders || [];
 
     // Switch to history view
     document.documentElement.classList.add('has-auth-session');
@@ -237,7 +260,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderSavedCards(customerData.savedCards || []);
     renderFoodOrders(foodOrders);
     renderShopOrders(shopOrders);
-
+    renderCateringOrders(cateringOrders);
     // Update phone link banner
     updatePhoneLinkBanner(customerData);
 
@@ -250,6 +273,7 @@ document.addEventListener('DOMContentLoaded', () => {
     customerData = null;
     foodOrders = [];
     shopOrders = [];
+    cateringOrders = [];
     currentPin = '';
     currentPhone = '';
 
@@ -283,7 +307,7 @@ document.addEventListener('DOMContentLoaded', () => {
     renderSavedCards([]);
     renderFoodOrders([]);
     renderShopOrders([]);
-
+    renderCateringOrders([]);
     const socialAuthBox = document.getElementById('page-social-auth');
     if (socialAuthBox) socialAuthBox.style.display = 'block';
 
@@ -335,10 +359,11 @@ document.addEventListener('DOMContentLoaded', () => {
       const rawOrders = data.orders || [];
       const rawFood = data.foodOrders || rawOrders.filter(o => !o.isRetail && o.type !== 'retail');
       const rawShop = data.shopOrders || data.retailOrders || rawOrders.filter(o => o.isRetail || o.type === 'retail');
+      const rawCatering = data.cateringOrders || [];
 
       if (customerData) {
         currentPhone = customerData.phone || '';
-        displayCustomerHistory(customerData, rawFood, rawShop);
+        displayCustomerHistory(customerData, rawFood, rawShop, rawCatering);
       } else {
         showStep('phone');
       }
@@ -572,8 +597,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const rawOrders = data.orders || [];
       const rawFood = data.foodOrders || rawOrders.filter(o => !o.isRetail && o.type !== 'retail');
       const rawShop = data.shopOrders || data.retailOrders || rawOrders.filter(o => o.isRetail || o.type === 'retail');
+      const rawCatering = data.cateringOrders || [];
 
-      displayCustomerHistory(customerData, rawFood, rawShop);
+      displayCustomerHistory(customerData, rawFood, rawShop, rawCatering);
 
     } catch (err) {
       setLoading(false);
@@ -685,19 +711,31 @@ document.addEventListener('DOMContentLoaded', () => {
   // ─── Tabs Switching ───
   tabBtnFood.addEventListener('click', () => switchTab('food'));
   tabBtnShop.addEventListener('click', () => switchTab('shop'));
+  if (tabBtnCatering) tabBtnCatering.addEventListener('click', () => switchTab('catering'));
 
   function switchTab(tab) {
     activeTab = tab;
     if (tab === 'food') {
       tabBtnFood.classList.add('active');
       tabBtnShop.classList.remove('active');
+      if (tabBtnCatering) tabBtnCatering.classList.remove('active');
       tabPaneFood.style.display = 'block';
       tabPaneShop.style.display = 'none';
-    } else {
+      if (tabPaneCatering) tabPaneCatering.style.display = 'none';
+    } else if (tab === 'shop') {
       tabBtnShop.classList.add('active');
       tabBtnFood.classList.remove('active');
+      if (tabBtnCatering) tabBtnCatering.classList.remove('active');
       tabPaneShop.style.display = 'block';
       tabPaneFood.style.display = 'none';
+      if (tabPaneCatering) tabPaneCatering.style.display = 'none';
+    } else if (tab === 'catering') {
+      if (tabBtnCatering) tabBtnCatering.classList.add('active');
+      tabBtnFood.classList.remove('active');
+      tabBtnShop.classList.remove('active');
+      if (tabPaneCatering) tabPaneCatering.style.display = 'block';
+      tabPaneFood.style.display = 'none';
+      tabPaneShop.style.display = 'none';
     }
   }
 
@@ -939,12 +977,22 @@ document.addEventListener('DOMContentLoaded', () => {
     const itemsHtml = items.filter(it => it && typeof it === 'object').map(item => {
       const qty = Math.max(1, parseInt(item.quantity || item.qty || 1, 10) || 1);
       const name = escapeHtml(item.name || item.title || 'Special Dish');
+      const mods = [];
+      if (item.isMeal && !name.includes('[MEAL UPGRADE]')) mods.push('Meal Upgrade');
+      if (item.spiceLevel) mods.push(`Spice: ${item.spiceLevel}`);
+      if (item.selectedVariant) mods.push(item.selectedVariant);
+      if (item.selectedAddOns && item.selectedAddOns.length > 0) {
+        mods.push(Array.isArray(item.selectedAddOns) ? item.selectedAddOns.join(', ') : item.selectedAddOns);
+      }
+      if (item.specialInstructions) mods.push(`Note: ${item.specialInstructions}`);
+      const modsHtml = mods.length > 0 ? `<div style="font-size: 11px; color: var(--gray); margin-top: 2px;">${mods.map(m => `• ${escapeHtml(m)}`).join(' ')}</div>` : '';
       const notes = item.notes ? `<div class="item-notes">${escapeHtml(item.notes)}</div>` : '';
       return `
         <li class="order-item-row">
           <div>
             <span class="item-qty">${qty}×</span>
             <span class="item-name">${name}</span>
+            ${modsHtml}
             ${notes}
           </div>
         </li>
@@ -962,9 +1010,10 @@ document.addEventListener('DOMContentLoaded', () => {
       `;
     }
 
-    // Reorder link -> navigates to /menu with query param ?reorder=ORDER_ID
+    const tokenParam = order.accessToken ? `&token=${encodeURIComponent(order.accessToken)}` : '';
+    // Reorder link -> navigates to /menu with query param ?reorder=ORDER_ID&token=ACCESS_TOKEN
     const reorderBtnHtml = `
-      <a href="/menu?reorder=${encodeURIComponent(id)}" class="btn-action btn-reorder">
+      <a href="/menu?reorder=${encodeURIComponent(id)}${tokenParam}" class="btn-action btn-reorder" data-order-id="${encodeURIComponent(id)}">
         <span>Reorder</span>
       </a>
     `;
@@ -1014,6 +1063,13 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="order-meta">
             <span class="order-date">${formattedDate}</span>
             <span class="order-number">Order ${escapeHtml(displayId)}</span>
+            ${(order.pickup?.pickupType === 'scheduled' || order.pickup?.type === 'scheduled' || status === 'scheduled') ? `
+            <div style="margin-top: 4px;">
+              <span style="display: inline-flex; align-items: center; background: rgba(59, 130, 246, 0.15); border: 1px solid #3b82f6; color: #60a5fa; font-size: 11.5px; font-weight: 700; padding: 2px 7px; border-radius: 4px;">
+                Scheduled: ${escapeHtml(order.pickup?.formattedTime || 'Future Pickup')}
+              </span>
+            </div>
+            ` : ''}
           </div>
           <span class="status-badge ${statusClass}">
             <span>${statusMeta.iconSvg}</span>
@@ -1125,11 +1181,21 @@ document.addEventListener('DOMContentLoaded', () => {
     const itemsHtml = items.filter(it => it && typeof it === 'object').map(item => {
       const qty = Math.max(1, parseInt(item.quantity || item.qty || 1, 10) || 1);
       const name = escapeHtml(item.name || item.title || 'Spice Item');
+      const mods = [];
+      if (item.isMeal && !name.includes('[MEAL UPGRADE]')) mods.push('Meal Upgrade');
+      if (item.spiceLevel) mods.push(`Spice: ${item.spiceLevel}`);
+      if (item.selectedVariant) mods.push(item.selectedVariant);
+      if (item.selectedAddOns && item.selectedAddOns.length > 0) {
+        mods.push(Array.isArray(item.selectedAddOns) ? item.selectedAddOns.join(', ') : item.selectedAddOns);
+      }
+      if (item.specialInstructions) mods.push(`Note: ${item.specialInstructions}`);
+      const modsHtml = mods.length > 0 ? `<div style="font-size: 11px; color: var(--gray); margin-top: 2px;">${mods.map(m => `• ${escapeHtml(m)}`).join(' ')}</div>` : '';
       return `
         <li class="order-item-row">
           <div>
             <span class="item-qty">${qty}×</span>
             <span class="item-name">${name}</span>
+            ${modsHtml}
           </div>
         </li>
       `;
@@ -1214,6 +1280,169 @@ document.addEventListener('DOMContentLoaded', () => {
           <div class="order-actions">
             <a href="/shop" class="btn-action">
               <span>Visit Shop</span>
+            </a>
+          </div>
+        </footer>
+      </article>
+    `;
+  }
+
+
+  // ─── Render Catering Orders ───
+  function renderCateringOrders(orders) {
+    if (badgeCateringCount) badgeCateringCount.textContent = orders.length;
+
+    if (!cateringOrdersList || !cateringOrdersEmpty) return;
+
+    if (!orders || orders.length === 0) {
+      cateringOrdersList.innerHTML = '';
+      cateringOrdersEmpty.style.display = 'block';
+      return;
+    }
+
+    cateringOrdersEmpty.style.display = 'none';
+
+    // Sort by createdAt descending
+    const sorted = [...orders].sort((a, b) => {
+      const dateA = getEpoch(a.createdAt);
+      const dateB = getEpoch(b.createdAt);
+      return dateB - dateA;
+    });
+
+    cateringOrdersList.innerHTML = sorted.map(order => createCateringOrderCard(order)).join('');
+  }
+
+  function createCateringOrderCard(order) {
+    if (!order || typeof order !== 'object') return '';
+    const id = String(order.id || '');
+    const agreementNum = escapeHtml(order.agreementNumber || id || 'AGREEMENT');
+    const status = String(order.status || 'sent').toLowerCase();
+
+    // Determine status badge details
+    let statusClass = 'status-sent';
+    let statusLabel = 'Awaiting Signature';
+    let statusIconSvg = iconClock(14);
+
+    if (status === 'deposit_paid' || status === 'confirmed') {
+      statusClass = 'status-confirmed';
+      statusLabel = 'Confirmed';
+      statusIconSvg = iconCheckCircle(14);
+    } else if (status === 'signed_cash_pending' || status === 'cash_pending') {
+      statusClass = 'status-signed_cash_pending';
+      statusLabel = 'Cash Pending';
+      statusIconSvg = iconClock(14);
+    } else if (status === 'cancelled') {
+      statusClass = 'status-canceled';
+      statusLabel = 'Cancelled';
+      statusIconSvg = iconX(14);
+    } else if (status === 'completed') {
+      statusClass = 'status-completed';
+      statusLabel = 'Completed';
+      statusIconSvg = iconCheck(14);
+    }
+
+    // Pricing details
+    const total = Number(order.pricing?.estimatedTotal || 0);
+    const depositPaid = Number(order.pricing?.depositPaid || 0);
+    const balanceDue = Number(order.pricing?.balanceDue || 0);
+
+    // Event specs
+    const evDate = order.event?.date ? escapeHtml(order.event.date) : 'Date TBD';
+    const evTime = order.event?.time ? escapeHtml(order.event.time) : '';
+    const guests = order.event?.guestCount ? Number(order.event.guestCount) : 0;
+    const fulfillment = order.event?.fulfillment === 'delivery' ? 'Delivery & Setup' : 'Trailer Pickup';
+    const address = order.event?.deliveryAddress ? escapeHtml(order.event.deliveryAddress) : '';
+
+    // Menu summary / dishes
+    const menuSummary = order.event?.menuSummary ? escapeHtml(order.event.menuSummary) : '';
+
+    // Special client requests & allergies
+    const allergies = order.client?.allergies ? escapeHtml(order.client.allergies) : '';
+    const itemRequests = order.client?.itemRequests ? escapeHtml(order.client.itemRequests) : '';
+    const notes = order.client?.notes ? escapeHtml(order.client.notes) : '';
+
+    const waiverUrl = order.waiverUrl || `/waiver.html?id=${encodeURIComponent(id)}`;
+
+    let allergiesHtml = '';
+    if (allergies) {
+      allergiesHtml = `
+        <div style="margin: 10px 0; padding: 10px 14px; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); border-radius: 6px; font-size: 13px; color: #fca5a5;">
+          <strong style="color: #ef4444; text-transform: uppercase; letter-spacing: 0.5px; font-size: 11px; display: block; margin-bottom: 2px;">Declared Food Allergies</strong>
+          <span>${allergies}</span>
+        </div>
+      `;
+    }
+
+    let customNotesHtml = '';
+    if (itemRequests || notes) {
+      customNotesHtml = `
+        <div style="margin: 10px 0; padding: 10px 14px; background: #18181b; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 6px; font-size: 13px; color: #d4d4d8;">
+          ${itemRequests ? `<div style="margin-bottom: 4px;"><strong style="color: #fff; font-size: 12px;">Dish Requests:</strong> ${itemRequests}</div>` : ''}
+          ${notes ? `<div><strong style="color: #fff; font-size: 12px;">Venue / Setup:</strong> ${notes}</div>` : ''}
+        </div>
+      `;
+    }
+
+    return `
+      <article class="order-card" data-agreement-id="${escapeHtml(id)}">
+        <header class="order-card-header">
+          <div class="order-meta">
+            <span class="order-date">${evDate}${evTime ? ` at ${evTime}` : ''}</span>
+            <span class="order-number">Catering Agreement #${agreementNum}</span>
+          </div>
+          <span class="status-badge ${statusClass}">
+            <span>${statusIconSvg}</span>
+            <span>${statusLabel}</span>
+          </span>
+        </header>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 14px; padding: 12px; background: #141416; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px;">
+          <div>
+            <div style="font-size: 11px; text-transform: uppercase; color: var(--gray); font-weight: 700; letter-spacing: 0.5px;">Guest Count</div>
+            <div style="font-size: 15px; font-weight: 700; color: #fff;">${guests ? `${guests} Guests` : 'Flexible'}</div>
+          </div>
+          <div>
+            <div style="font-size: 11px; text-transform: uppercase; color: var(--gray); font-weight: 700; letter-spacing: 0.5px;">Fulfillment</div>
+            <div style="font-size: 15px; font-weight: 700; color: #fff;">${fulfillment}</div>
+          </div>
+          ${address ? `
+          <div style="grid-column: 1 / -1;">
+            <div style="font-size: 11px; text-transform: uppercase; color: var(--gray); font-weight: 700; letter-spacing: 0.5px;">Event Location</div>
+            <div style="font-size: 13.5px; color: #e4e4e7;">${address}</div>
+          </div>
+          ` : ''}
+        </div>
+
+        ${menuSummary ? `
+        <div style="margin-bottom: 14px;">
+          <div style="font-size: 12px; text-transform: uppercase; color: var(--gray); font-weight: 700; letter-spacing: 0.5px; margin-bottom: 4px;">Menu Selection</div>
+          <div style="font-size: 14px; color: #e4e4e7; line-height: 1.4;">${menuSummary}</div>
+        </div>
+        ` : ''}
+
+        ${allergiesHtml}
+        ${customNotesHtml}
+
+        <footer class="order-card-footer" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 14px; padding-top: 14px; border-top: 1px solid var(--border);">
+          <div style="display: flex; gap: 20px; align-items: baseline;">
+            <div>
+              <span style="font-size: 11px; text-transform: uppercase; color: var(--gray); font-weight: 700; letter-spacing: 0.5px; display: block;">Total</span>
+              <span style="font-size: 20px; font-weight: 800; font-family: 'Bricolage Grotesque', sans-serif; color: #fff;">${total.toFixed(2)}</span>
+            </div>
+            <div>
+              <span style="font-size: 11px; text-transform: uppercase; color: var(--gray); font-weight: 700; letter-spacing: 0.5px; display: block;">Deposit Paid</span>
+              <span style="font-size: 16px; font-weight: 700; font-family: 'Bricolage Grotesque', sans-serif; color: #4ade80;">${depositPaid.toFixed(2)}</span>
+            </div>
+            <div>
+              <span style="font-size: 11px; text-transform: uppercase; color: var(--gray); font-weight: 700; letter-spacing: 0.5px; display: block;">Balance Due</span>
+              <span style="font-size: 16px; font-weight: 700; font-family: 'Bricolage Grotesque', sans-serif; color: ${balanceDue > 0 ? '#fbbf24' : '#a1a1aa'};">${balanceDue.toFixed(2)}</span>
+            </div>
+          </div>
+
+          <div class="order-actions" style="margin-top: 0;">
+            <a href="${waiverUrl}" class="btn-action btn-reorder" style="text-decoration: none; padding: 10px 18px; font-weight: 700; font-size: 13.5px; display: inline-flex; align-items: center; gap: 6px;">
+              <span>Manage Booking & View Receipt</span>
+              <span>&rarr;</span>
             </a>
           </div>
         </footer>
@@ -1465,7 +1694,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <span style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; background: rgba(255, 255, 255, 0.06); color: #ffffff; border: 1px solid rgba(255, 255, 255, 0.14); padding: 3px 8px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px;">
                   ${iconSparkle(12)} UNLOCKED
                 </span>
-                <span style="font-size: 17px; font-weight: 800; color: #ffffff; font-family: 'Barlow Condensed', sans-serif;">
+                <span style="font-size: 17px; font-weight: 800; color: #ffffff; font-family: 'Bricolage Grotesque', sans-serif;">
                   ${cost} PTS
                 </span>
               </div>
@@ -1499,7 +1728,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 <span style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; background: rgba(255, 255, 255, 0.04); color: #71717a; border: 1px solid rgba(255, 255, 255, 0.08); padding: 3px 8px; border-radius: 4px; display: inline-flex; align-items: center; gap: 4px;">
                   ${iconLock(12)} ${pointsToGo} pts to go
                 </span>
-                <span style="font-size: 17px; font-weight: 700; color: #71717a; font-family: 'Barlow Condensed', sans-serif;">
+                <span style="font-size: 17px; font-weight: 700; color: #71717a; font-family: 'Bricolage Grotesque', sans-serif;">
                   ${cost} PTS
                 </span>
               </div>

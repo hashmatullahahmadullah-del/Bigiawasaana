@@ -1,5 +1,8 @@
 {
   "projects": {
-    "default": "bigi-awasaana-7b3ce"
-  }
+    "default": "bigi-awasaana-7b3ce",
+    "staging": "bigi-awasaana-staging"
+  },
+  "targets": {},
+  "etags": {}
 }

@@ -77,7 +77,17 @@ async function getPublishedPosts() {
 }
 
 async function prerenderBlog() {
-  const posts = await getPublishedPosts();
+  const rawPosts = await getPublishedPosts();
+
+  // Deduplicate posts by slug to strictly prevent duplicate entries
+  const uniqueMap = new Map();
+  rawPosts.forEach(p => {
+    const key = (p.slug || p.id || '').trim().toLowerCase();
+    if (key && !uniqueMap.has(key)) {
+      uniqueMap.set(key, p);
+    }
+  });
+  const posts = Array.from(uniqueMap.values());
 
   posts.sort((a, b) => {
     const timeA = a.updatedAt ? (a.updatedAt.toMillis ? a.updatedAt.toMillis() : a.updatedAt) : (a.publishedAt ? (a.publishedAt.toMillis ? a.publishedAt.toMillis() : a.publishedAt) : 0);
@@ -85,7 +95,7 @@ async function prerenderBlog() {
     return timeB - timeA;
   });
 
-  console.log(`Found ${posts.length} active published posts to prerender.`);
+  console.log(`Found ${posts.length} unique active published posts to prerender.`);
   if (posts.length === 0) {
     console.log('No posts to prerender, preserving existing static blog HTML.');
     return;
@@ -129,6 +139,8 @@ async function prerenderBlog() {
     `;
   });
 
+  const newFeedBlock = `<!-- BLOG_FEED_START -->\n      <div id="blog-feed-container" class="blog-feed">\n${postsHtml}\n      </div>\n      <!-- BLOG_FEED_END -->`;
+
   const targets = [
     path.resolve(__dirname, '..', 'blog.html'),
     path.resolve(__dirname, '..', 'dist', 'blog.html'),
@@ -138,10 +150,23 @@ async function prerenderBlog() {
   targets.forEach(targetPath => {
     if (fs.existsSync(targetPath)) {
       let content = fs.readFileSync(targetPath, 'utf8');
-      content = content.replace(
-        /<div id="blog-feed-container" class="blog-feed">[\s\S]*?<\/div>/,
-        `<div id="blog-feed-container" class="blog-feed">${postsHtml}</div>`
-      );
+
+      if (content.includes('<!-- BLOG_FEED_START -->') && content.includes('<!-- BLOG_FEED_END -->')) {
+        content = content.replace(
+          /<!-- BLOG_FEED_START -->[\s\S]*?<!-- BLOG_FEED_END -->/,
+          newFeedBlock
+        );
+      } else {
+        // Fallback for initial cleanup: match from <div id="blog-feed-container" up to the closing section tags
+        const feedStartIdx = content.indexOf('<div id="blog-feed-container"');
+        const sectionEndIdx = content.indexOf('</section>', feedStartIdx);
+        if (feedStartIdx !== -1 && sectionEndIdx !== -1) {
+          const before = content.substring(0, feedStartIdx);
+          const after = content.substring(sectionEndIdx);
+          content = before + newFeedBlock + '\n    </div>\n  ' + after;
+        }
+      }
+
       content = content.replace(/https:\/\/bigiawasaana\.com\/blog/g, 'https://www.bigiawasaana.com/blog');
       fs.writeFileSync(targetPath, content, 'utf8');
       console.log(`Successfully prerendered ${path.basename(targetPath)} with real crawlable HTML!`);

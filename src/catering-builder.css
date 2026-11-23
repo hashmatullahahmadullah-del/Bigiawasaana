@@ -63,7 +63,7 @@
   flex-direction: column;
   overflow: hidden;
   color: #ffffff;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   position: relative;
   box-sizing: border-box;
 }
@@ -158,7 +158,7 @@
   border: none;
   border-bottom: 3px solid transparent;
   color: #777777;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -810,3 +810,378 @@
     display: none !important;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════
+   3D CURVED ARC FAN CAROUSEL (SWIPER.JS)
+   Radial curved arc, fanned rotation, full-bleed photography,
+   rich drop-shadows, and luxury glass overlays
+   ═══════════════════════════════════════════════════════════════════ */
+.catering-services-section {
+  padding: clamp(56px, 7vw, 96px) 0 clamp(64px, 8vw, 100px);
+  background: radial-gradient(circle at 50% 20%, rgba(255, 69, 0, 0.05), transparent 60%), #080808;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  position: relative;
+  overflow: hidden; /* Guaranteed no horizontal scroll on any viewport */
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.services-container {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 0 20px;
+  box-sizing: border-box;
+}
+
+@media (max-width: 480px) {
+  .services-container {
+    padding: 0 16px;
+  }
+}
+
+.services-header {
+  text-align: center;
+  max-width: 760px;
+  margin: 0 auto clamp(28px, 4.5vw, 48px);
+}
+
+.services-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #ff571a;
+  background: rgba(255, 69, 0, 0.08);
+  border: 1px solid rgba(255, 69, 0, 0.22);
+  padding: 5px 14px;
+  border-radius: 999px;
+  margin-bottom: 16px;
+}
+
+.services-kicker .kicker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ff571a;
+}
+
+.services-title {
+  font-size: clamp(32px, 5.5vw, 48px);
+  color: #ffffff;
+  margin: 0 0 14px;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
+  line-height: 1.1;
+}
+
+.services-title span {
+  color: #ff571a;
+}
+
+.services-subtitle {
+  color: #94a3b8;
+  font-size: clamp(14px, 1.8vw, 16px);
+  line-height: 1.6;
+  max-width: 660px;
+  margin: 0 auto;
+}
+
+/* Swiper Viewport with Generous Rotary Arc Clearance */
+.catering-swiper {
+  width: 100%;
+  max-width: 100%;
+  padding: 30px 0 50px !important;
+  box-sizing: border-box;
+  overflow: visible !important;
+}
+
+.catering-swiper .swiper-wrapper {
+  align-items: center;
+  perspective: 1200px;
+}
+
+/* Arc Slide Dimensions (Wider and spacious like reference) */
+.catering-swiper .swiper-slide {
+  width: 360px;
+  max-width: 82vw;
+  height: 430px;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  will-change: transform, opacity;
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1),
+              opacity 0.5s ease;
+}
+
+@media (max-width: 768px) {
+  .catering-swiper .swiper-slide {
+    width: 290px;
+    height: 370px;
+  }
+}
+
+@media (max-width: 480px) {
+  .catering-swiper .swiper-slide {
+    width: 250px;
+    height: 330px;
+  }
+}
+
+/* Arc Card: Full-Bleed Clean Editorial Photography */
+.arc-service-card {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  border-radius: 28px;
+  overflow: hidden;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-image: var(--card-bg);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-sizing: border-box;
+  display: flex;
+  text-decoration: none;
+  transition: border-color 0.3s ease;
+}
+
+@media (max-width: 640px) {
+  .arc-service-card {
+    border-radius: 22px;
+  }
+}
+
+/* Center Highlight State (Modern flat crisp border, no heavy drop-shadows) */
+.arc-service-card.is-center {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+/* Clean Vignette Overlay */
+.arc-card-overlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(0, 0, 0, 0.12) 0%,
+    rgba(0, 0, 0, 0.35) 45%,
+    rgba(0, 0, 0, 0.9) 100%
+  );
+  pointer-events: none;
+}
+
+/* Card Content Overlay: Modern clean typography */
+.arc-card-content {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: 26px 24px;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .arc-card-content {
+    padding: 20px 18px;
+  }
+}
+
+.arc-card-top {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+}
+
+.arc-badge-glass {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #f1f5f9;
+  background: rgba(12, 12, 12, 0.65);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.arc-card-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.arc-card-title {
+  font-size: clamp(22px, 2.6vw, 26px);
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+
+.arc-card-subtitle {
+  color: rgba(241, 245, 249, 0.82);
+  font-size: 13.5px;
+  line-height: 1.45;
+  margin: 0 auto;
+  max-width: 320px;
+}
+
+@media (max-width: 480px) {
+  .arc-card-subtitle {
+    font-size: 12.5px;
+    max-width: 240px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+}
+
+/* Sleek frosted glass button on active card */
+.arc-card-pill-btn {
+  margin-top: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: #ff8547;
+  background: rgba(255, 69, 0, 0.12);
+  border: 1px solid rgba(255, 69, 0, 0.28);
+  padding: 6px 16px;
+  border-radius: 999px;
+  align-self: center;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.arc-service-card.is-center .arc-card-pill-btn {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.arc-card-pill-btn:hover {
+  background: rgba(255, 69, 0, 0.25);
+  color: #ffffff;
+  border-color: rgba(255, 69, 0, 0.5);
+}
+
+/* Footer Controls & Section CTA */
+.catering-swiper-footer {
+  margin-top: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.catering-controls-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  background: rgba(18, 18, 18, 0.75);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 6px 14px;
+}
+
+.dock-nav-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  padding: 0;
+}
+
+.dock-nav-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.dock-nav-btn:active {
+  transform: scale(0.92);
+}
+
+.catering-pagination-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cat-bullet {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cat-bullet:hover {
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.cat-bullet-active {
+  width: 22px;
+  height: 6px;
+  background: #ff571a;
+}
+
+.catering-dock-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: #ffffff;
+  background: #ff4500;
+  border: 1px solid #ff4500;
+  border-radius: 999px;
+  padding: 12px 28px;
+  text-decoration: none;
+  transition: all 0.2s ease;
+}
+
+.catering-dock-cta:hover {
+  background: #ff571a;
+  border-color: #ff571a;
+  transform: translateY(-1px);
+}
+
+
+
+

@@ -26,7 +26,7 @@ body {
   padding: 0;
   background-color: var(--kds-bg);
   color: var(--white);
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   overflow: hidden;
 }
 
@@ -42,7 +42,7 @@ body {
   z-index: 9999;
   background: #ff2020;
   color: #fff;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 28px;
   font-weight: 700;
   letter-spacing: 3px;
@@ -89,7 +89,9 @@ body {
 }
 
 .kds-logo {
-  font-family: 'Lalezar', cursive;
+  font-family: 'Bricolage Grotesque', sans-serif;
+  font-weight: 800;
+  text-transform: uppercase;
   font-size: 26px;
   color: var(--white);
   margin: 0;
@@ -102,7 +104,7 @@ body {
 }
 
 .kds-tagline {
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 11px;
   color: var(--gray);
   margin: 4px 0 0 0;
@@ -117,7 +119,7 @@ body {
 }
 
 .kds-clock {
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 26px;
   font-weight: 700;
   letter-spacing: 2px;
@@ -179,7 +181,7 @@ body {
 }
 
 .kds-col-header h2 {
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 16px;
   font-weight: 700;
   letter-spacing: 2px;
@@ -194,7 +196,7 @@ body {
   letter-spacing: 1px;
   color: var(--gray);
   text-transform: uppercase;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
 }
 
 .kds-count {
@@ -278,7 +280,7 @@ body {
   text-transform: uppercase;
   margin: 0 0 4px 0;
   line-height: 1.1;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   letter-spacing: 1px;
   color: var(--white);
 }
@@ -286,7 +288,7 @@ body {
 .kds-card-id {
   font-size: 24px;
   color: var(--gray);
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   letter-spacing: 1px;
 }
 
@@ -312,7 +314,7 @@ body {
   padding: 6px 12px;
   border-radius: 4px;
   margin-bottom: 8px;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   text-transform: uppercase;
 }
 
@@ -351,7 +353,7 @@ body {
   font-weight: 700;
   color: var(--white);
   min-width: 32px;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 32px;
 }
 
@@ -361,7 +363,7 @@ body {
   height: 46px;
   border: none;
   border-radius: 4px;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 17px;
   font-weight: 700;
   letter-spacing: 2px;
@@ -400,7 +402,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 17px;
   font-weight: 700;
   letter-spacing: 2px;
@@ -457,7 +459,7 @@ body {
 }
 
 .kds-pin-title {
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 32px;
   color: var(--white);
   margin: 0 0 30px 0;
@@ -502,7 +504,7 @@ body {
   font-size: 32px;
   padding: 24px 0;
   cursor: pointer;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-weight: 600;
   transition: all 0.1s;
   user-select: none;

@@ -1,3 +1,13 @@
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
 import { app } from './firebase.js';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getMessaging, getToken } from 'firebase/messaging';
@@ -42,9 +52,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
       // Trigger local HTML5 notification if status changes to ready
       if (previousStatus && previousStatus !== 'ready' && order.status === 'ready') {
+        const isDeliveryOrder = order.isDelivery === true || order.fulfillmentType === 'delivery';
         if (Notification.permission === 'granted') {
-          new Notification('Order Ready for Pickup!', {
-            body: 'Your Bigi Awasaana order is ready. Come and get it!',
+          new Notification(isDeliveryOrder ? 'Order Ready for Driver!' : 'Order Ready for Pickup!', {
+            body: isDeliveryOrder ? 'Your Bigi Awasaana order is packaged for delivery courier pickup.' : 'Your Bigi Awasaana order is ready. Come and get it!',
             icon: '/android-chrome-192x192.png'
           });
         }
@@ -135,10 +146,23 @@ document.addEventListener('DOMContentLoaded', () => {
     (order.items || []).forEach(item => {
       const li = document.createElement('li');
       li.className = 'item-row';
+      const mods = [];
+      if (item.isMeal && !item.name.includes('[MEAL UPGRADE]')) mods.push('Meal Upgrade (Fries & Drink)');
+      if (item.spiceLevel) mods.push(`Spice: ${item.spiceLevel}`);
+      if (item.selectedVariant) mods.push(item.selectedVariant);
+      if (item.selectedAddOns && item.selectedAddOns.length > 0) {
+        mods.push(Array.isArray(item.selectedAddOns) ? item.selectedAddOns.join(', ') : item.selectedAddOns);
+      }
+      if (item.specialInstructions) mods.push(`Note: ${item.specialInstructions}`);
+      const modsHtml = mods.length > 0 ? `<div style="font-size: 12px; color: var(--gray); margin-top: 3px; padding-left: 20px;">${mods.map(m => `• ${escapeHtml(m)}`).join(' ')}</div>` : '';
+
       li.innerHTML = `
         <div>
-          <span class="item-qty">${item.quantity || 1}×</span>
-          <span style="color: var(--white);">${item.name}</span>
+          <div>
+            <span class="item-qty">${item.quantity || 1}×</span>
+            <span style="color: var(--white); font-weight: 500;">${escapeHtml(item.name)}</span>
+          </div>
+          ${modsHtml}
         </div>
       `;
       itemsContainer.appendChild(li);
@@ -150,16 +174,24 @@ document.addEventListener('DOMContentLoaded', () => {
         li.className = 'item-row';
         li.style.cssText = 'color: #fca5a5; font-size: 13px; border-left: 2px solid #ef4444; padding-left: 8px; margin-top: 4px;';
         const itemNames = (ret.items || []).map(i => `${i.quantity || 1}× ${i.name}`).join(', ');
-        li.innerHTML = `<div><span>↩️ Refunded: ${itemNames || 'Item'}</span> <strong style="color: #ef4444;">(-$${(ret.amount || 0).toFixed(2)})</strong></div>`;
+        li.innerHTML = `<div style="display: flex; align-items: center; gap: 6px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><polyline points="9 14 4 9 9 4"></polyline><path d="M20 20v-7a4 4 0 0 0-4-4H4"></path></svg> <span>Refunded: ${itemNames || 'Item'}</span> <strong style="color: #ef4444; margin-left: auto;">(-$${(ret.amount || 0).toFixed(2)})</strong></div>`;
         itemsContainer.appendChild(li);
       });
     }
 
     // Update UI based on status
+    const isDeliveryOrder = order.isDelivery === true || order.fulfillmentType === 'delivery';
+
     const statusMap = {
       'pending': { step: 1, title: 'Preparing', desc: "We've received your order and are getting it ready.", fill: '0%' },
       'preparing': { step: 1, title: 'Preparing', desc: "Your food is being freshly prepared in the kitchen.", fill: '15%' },
-      'ready': { step: 2, title: 'Ready for Pickup', desc: "Your order is hot and ready at the counter!", fill: '50%', theme: 'ready' },
+      'ready': { 
+        step: 2, 
+        title: isDeliveryOrder ? 'Ready for Driver' : 'Ready for Pickup', 
+        desc: isDeliveryOrder ? "Your order is hot, packaged, and waiting for the delivery driver to collect." : "Your order is hot and ready at the trailer counter!", 
+        fill: '50%', 
+        theme: 'ready' 
+      },
       'completed': { step: 3, title: 'Thank You!', desc: "We hope you enjoy your meal. Come again soon!", fill: '100%', theme: 'ready' },
       'refunded': { step: 3, title: 'Order Refunded', desc: "This order has been refunded to your original payment method.", fill: '100%', theme: 'cancelled' },
       'partially_refunded': { step: 3, title: 'Partially Refunded', desc: "One or more items in this order have been refunded.", fill: '100%', theme: 'ready' },
@@ -205,8 +237,8 @@ document.addEventListener('DOMContentLoaded', () => {
           <a href="/menu" class="btn-primary" style="display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center; text-decoration: none; padding: 14px; font-weight: 700; border-radius: 8px; font-size: 16px;">
             ${iconUtensils(18)} Order Something Else
           </a>
-          <a href="tel:8184574545" class="btn-outline" style="display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center; text-decoration: none; padding: 12px; font-weight: 600; border-radius: 8px; font-size: 14px;">
-            ${iconPhone(16)} Questions? Call Us: (818) 457-4545
+          <a href="tel:3239211646" class="btn-outline" style="display: flex; align-items: center; justify-content: center; gap: 8px; text-align: center; text-decoration: none; padding: 12px; font-weight: 600; border-radius: 8px; font-size: 14px;">
+            ${iconPhone(16)} Questions? Call Us: (323) 921-1646
           </a>
         `;
       }
@@ -254,18 +286,27 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
-    // Wait time logic
+    // Wait time logic (Differentiates Scheduled Orders vs ASAP Forecast)
     const waitContainer = document.getElementById('wait-time-container');
     const waitText = document.getElementById('wait-time-text');
     
-    if (order.status === 'pending' || order.status === 'preparing') {
+    const isScheduledOrder = (order.pickup?.pickupType === 'scheduled' || order.pickup?.type === 'scheduled' || order.status === 'scheduled');
+
+    if (isScheduledOrder) {
+      const scheduledTimeStr = order.pickup?.formattedTime || (order.estimatedReadyAt ? (order.estimatedReadyAt.toDate ? order.estimatedReadyAt.toDate().toLocaleString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : new Date(order.estimatedReadyAt).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) : 'Scheduled Pickup');
+      if (waitText && waitContainer) {
+        waitText.innerHTML = `<span style="color: #60a5fa; font-weight: 700;">[SCHEDULED ORDER]</span> Scheduled Pickup: <strong>${escapeHtml(scheduledTimeStr)}</strong>`;
+        waitContainer.style.display = 'block';
+      }
+    } else if (order.status === 'pending' || order.status === 'preparing') {
       if (order.estimatedReadyAt) {
         const readyTime = order.estimatedReadyAt.toDate ? order.estimatedReadyAt.toDate() : new Date(order.estimatedReadyAt);
         const now = new Date();
         const diffMins = Math.ceil((readyTime - now) / 60000);
         
         if (diffMins > 0) {
-          waitText.textContent = `Ready in ~${diffMins} minutes`;
+          const rangeInfo = order.waitRangeText ? ` • ${order.waitRangeText}` : '';
+          waitText.textContent = `Ready in ~${diffMins} minutes${rangeInfo}`;
           waitContainer.style.display = 'block';
         } else {
           waitText.textContent = `Ready very soon`;
@@ -298,7 +339,7 @@ document.addEventListener('DOMContentLoaded', () => {
         actionsHtml += `
           <div style="background: rgba(230, 81, 0, 0.08); border: 1px solid rgba(230, 81, 0, 0.3); border-radius: 8px; padding: 16px; text-align: center; margin-top: 8px;">
             <div style="display: flex; justify-content: center; gap: 4px; margin-bottom: 8px; color: #f9a825;">${starIcons}</div>
-            <h4 style="font-family: 'Barlow Condensed'; font-size: 18px; margin: 0 0 6px 0; color: var(--white); text-transform: uppercase;">Enjoyed your meal?</h4>
+            <h4 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; margin: 0 0 6px 0; color: var(--white); text-transform: uppercase;">Enjoyed your meal?</h4>
             <p style="font-size: 13px; color: var(--gray); margin: 0 0 12px 0;">Your review helps our family business grow!</p>
             <a href="/review.html" target="_blank" rel="noopener" style="display: inline-block; background: var(--accent); color: var(--white); padding: 8px 20px; border-radius: 4px; font-weight: 700; font-size: 13px; text-decoration: none; text-transform: uppercase; letter-spacing: 0.5px;">
               Leave a Google Review

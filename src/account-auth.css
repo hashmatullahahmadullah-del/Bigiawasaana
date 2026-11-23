@@ -13,7 +13,7 @@
   color: var(--white, #fff);
   padding: 6px 14px;
   border-radius: 9999px;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -66,7 +66,7 @@
   color: #fff;
   padding: 7px 14px;
   border-radius: 9999px;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -75,7 +75,7 @@
   outline: none;
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   -webkit-tap-highlight-color: transparent;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+  box-shadow: none !important;
 }
 
 .nav-mobile-signin-btn:hover,
@@ -135,7 +135,7 @@
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 12px;
   color: #fff;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -177,7 +177,7 @@
   border: 1px solid #2a2a2a;
   border-radius: 16px;
   padding: 32px 28px;
-  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.9);
+  box-shadow: none !important;
   position: relative;
   transform: translateY(20px) scale(0.97);
   transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
@@ -215,7 +215,7 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
@@ -232,7 +232,7 @@
 
 .auth-social-btn.google-btn:hover {
   background: #f4f4f4;
-  box-shadow: 0 4px 12px rgba(255, 255, 255, 0.15);
+  box-shadow: none !important;
 }
 
 .auth-social-btn.apple-btn {
@@ -244,7 +244,7 @@
 .auth-social-btn.apple-btn:hover {
   background: #1a1a1a;
   border-color: #555555;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  box-shadow: none !important;
 }
 
 .auth-divider {
@@ -254,7 +254,7 @@
   margin: 20px 0;
   color: #666666;
   font-size: 11px;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   letter-spacing: 1.5px;
   text-transform: uppercase;
 }
@@ -276,7 +276,7 @@
 
 .auth-input-group label {
   display: block;
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 12px;
   font-weight: 700;
   text-transform: uppercase;
@@ -291,7 +291,7 @@
   border: 1px solid #333333;
   padding: 12px 14px;
   color: #ffffff;
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 15px;
   border-radius: 8px;
   outline: none;
@@ -345,7 +345,7 @@
   transform: translateX(0);
   visibility: visible;
   pointer-events: auto;
-  box-shadow: -15px 0 40px rgba(0, 0, 0, 0.8);
+  box-shadow: none !important;
 }
 
 .account-drawer-header {
@@ -409,7 +409,7 @@
 
 /* Section items in drawer */
 .account-section-title {
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 13px;
   font-weight: 700;
   text-transform: uppercase;

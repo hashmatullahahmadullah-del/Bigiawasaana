@@ -5,6 +5,10 @@ Sitemap: https://www.bigiawasaana.com/sitemap.xml
 
 Disallow: /admin
 Disallow: /admin.html
+Disallow: /employee
+Disallow: /employee.html
+Disallow: /clock
+Disallow: /clock.html
 Disallow: /kitchen
 Disallow: /kitchen.html
 Disallow: /customer-display
@@ -19,4 +23,8 @@ Disallow: /order-history
 Disallow: /order-history.html
 Disallow: /checkout
 Disallow: /checkout.html
+Disallow: /quote
+Disallow: /quote.html
+Disallow: /waiver
+Disallow: /waiver.html
 Disallow: /review.html

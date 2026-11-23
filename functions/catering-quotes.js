@@ -84,14 +84,14 @@ exports.lookupCustomerQuote = functions.https.onCall(async (data, context) => {
       isAuthorized = true;
     }
 
-    // 2. Phone or Email match
+    // 2. Phone or Email match (Strict 10-digit phone verification or full email)
     if (!isAuthorized) {
       const checkContact = contact || phone || email || '';
       const reqPhoneNorm = normalizePhone(checkContact);
       const custPhoneNorm = normalizePhone(quoteData.customer?.phone || quoteData.clientPhone);
       
-      if (reqPhoneNorm && custPhoneNorm) {
-        if (custPhoneNorm.endsWith(reqPhoneNorm) || reqPhoneNorm.endsWith(custPhoneNorm)) {
+      if (reqPhoneNorm.length >= 10 && custPhoneNorm.length >= 10) {
+        if (custPhoneNorm.slice(-10) === reqPhoneNorm.slice(-10)) {
           isAuthorized = true;
         }
       }
@@ -156,7 +156,7 @@ exports.lookupCustomerQuote = functions.https.onCall(async (data, context) => {
       depositDue: Number(quoteData.pricing?.depositAmount || quoteData.depositDue) || 0,
       balanceDue: Number(quoteData.pricing?.remainingBalance || quoteData.balanceDue) || 0,
       depositPaid: Number(quoteData.depositPaid) || 0,
-      secureToken: quoteData.security?.directAccessToken || null,
+      secureToken: (token && quoteData.security?.directAccessToken === token) ? token : null,
       paymentReceipt: quoteData.paymentReceipt || null
     };
 

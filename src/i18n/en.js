@@ -13,6 +13,7 @@ export default {
   'admin.nav.overview': 'Overview',
   'admin.nav.orders': 'Orders',
   'admin.nav.liveOrders': 'Live Orders',
+  'admin.nav.pos': 'Point of Sale',
   'admin.nav.allOrders': 'All Orders',
   'admin.nav.menu': 'Menu Manager',
   'admin.nav.crm': 'Customers (CRM)',

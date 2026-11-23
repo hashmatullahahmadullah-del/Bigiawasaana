@@ -18,6 +18,10 @@ export function fetchRetailOrders() {
     renderShippingOrders();
   }, (err) => {
     console.error("Error fetching retail orders:", err);
+    const tbody = document.getElementById('shipping-orders-tbody');
+    if (tbody) {
+      tbody.innerHTML = '<tr><td colspan="7" style="padding: 16px; text-align: center; color: var(--text-muted);">No retail orders found.</td></tr>';
+    }
   });
 }
 
@@ -63,17 +67,17 @@ export function renderShippingOrders() {
 
     return `
       <tr style="border-bottom: 1px solid var(--border);">
-        <td style="padding: 12px; font-size: 13px;">${dateStr}</td>
-        <td style="padding: 12px; font-size: 12px; font-family: monospace;">${order.id.substring(0,8).toUpperCase()}</td>
-        <td style="padding: 12px;">
+        <td data-label="Date" style="padding: 12px; font-size: 13px;">${dateStr}</td>
+        <td data-label="Order ID" style="padding: 12px; font-size: 12px; font-family: monospace;">${order.id.substring(0,8).toUpperCase()}</td>
+        <td data-label="Customer & Address" style="padding: 12px;">
           <div style="font-weight: bold;">${escapeHtml(order.customerName || 'Unknown')}</div>
           <div style="font-size: 12px; color: var(--gray);">${escapeHtml(order.customerEmail || '')}</div>
           <div style="font-size: 11px; color: var(--gray); margin-top: 4px; line-height: 1.3;">${addressHtml}</div>
         </td>
-        <td style="padding: 12px; font-size: 13px;">${itemsHtml}</td>
-        <td style="padding: 12px; font-size: 14px; font-weight: bold;">${totalDisplay}</td>
-        <td style="padding: 12px;">${statusHtml}</td>
-        <td style="padding: 12px;">${actionHtml}</td>
+        <td data-label="Items" style="padding: 12px; font-size: 13px;">${itemsHtml}</td>
+        <td data-label="Total" style="padding: 12px; font-size: 14px; font-weight: bold;">${totalDisplay}</td>
+        <td data-label="Status" style="padding: 12px;">${statusHtml}</td>
+        <td data-label="Action" class="crm-actions-cell" style="padding: 12px;">${actionHtml}</td>
       </tr>
     `;
   }).join('');
@@ -95,7 +99,7 @@ export async function purchaseShippingLabel(orderId) {
 }
 
 // Automatically fetch orders when the tab is shown
-document.addEventListener('DOMContentLoaded', () => {
+function initShippingTabListeners() {
   const tabs = document.querySelectorAll('.crm-nav-item');
   tabs.forEach(tab => {
     tab.addEventListener('click', (e) => {
@@ -105,4 +109,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
   });
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initShippingTabListeners);
+} else {
+  initShippingTabListeners();
+}

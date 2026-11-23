@@ -33,7 +33,7 @@ export async function fetchLatestBlogs() {
             <img src="${image}" alt="${title}" width="600" height="375" loading="lazy" decoding="async" style="width:100%; height:100%; object-fit:cover; display:block;">
           </a>
           <div style="padding: 24px;">
-            <a href="/blog/${slug}" style="text-decoration: none;"><h3 style="color: var(--white); font-family: 'Barlow Condensed'; font-size: 24px; text-transform: uppercase; margin-bottom: 12px;">${title}</h3></a>
+            <a href="/blog/${slug}" style="text-decoration: none;"><h3 style="color: var(--white); font-family: 'Bricolage Grotesque', sans-serif; font-size: 24px; text-transform: uppercase; margin-bottom: 12px;">${title}</h3></a>
             <p style="color: var(--gray); font-size: 15px; margin-bottom: 20px; line-height: 1.6;">${excerpt}</p>
             <a href="/blog/${slug}" style="color: var(--accent); font-weight: 600; text-decoration: none; font-size: 14px; text-transform: uppercase; letter-spacing: 1px;">Read Article &rarr;</a>
           </div>

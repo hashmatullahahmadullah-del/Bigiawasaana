@@ -135,17 +135,6 @@ if (mobileCloseBtn) mobileCloseBtn.addEventListener('click', toggleMobileMenu);
 
 
 window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
-window.profitChartInst = null;
 
 // Auth State Observer
 onAuthStateChanged(auth, (user) => {
@@ -312,6 +301,165 @@ export function getTrailerOperatingStatus() {
     return { isOpen: true, text: 'Open Mon–Sat: 1:00 PM – 10:30 PM', stateClass: 'open' };
   }
 }
+
+export function updateRevenueTrendChart(days = 30) {
+  const revCtx = document.getElementById('revenueChart');
+  if (!revCtx) return;
+
+  const startDate = new Date();
+  startDate.setDate(startDate.getDate() - days);
+  startDate.setHours(0, 0, 0, 0);
+
+  const completedOrders = (state.orders || []).filter(o => o.status === 'completed' || o.status === 'partially_refunded' || o.status === 'paid');
+  const relevantOrders = completedOrders.filter(o => o.date && o.date >= startDate);
+
+  const dateBuckets = {};
+  const dateLabels = [];
+  const fullDateKeys = [];
+
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const key = d.toLocaleDateString('en-US');
+    const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    dateBuckets[key] = { netRevenue: 0, count: 0, label };
+    dateLabels.push(label);
+    fullDateKeys.push(key);
+  }
+
+  relevantOrders.forEach(o => {
+    const key = o.date ? new Date(o.date).toLocaleDateString('en-US') : '';
+    if (key && dateBuckets[key]) {
+      const refund = o.refundedAmount || (o.refundedAmountCents ? o.refundedAmountCents / 100 : 0) || 0;
+      const gross = typeof o.total === 'number' ? o.total : (parseFloat(o.total) || 0);
+      const net = Math.max(0, gross - refund);
+      dateBuckets[key].netRevenue += net;
+      dateBuckets[key].count += 1;
+    }
+  });
+
+  const netData = fullDateKeys.map(k => dateBuckets[k].netRevenue);
+  const countData = fullDateKeys.map(k => dateBuckets[k].count);
+
+  const totalPeriodNet = netData.reduce((a, b) => a + b, 0);
+  const avgDailyNet = days > 0 ? (totalPeriodNet / days) : 0;
+
+  const totalEl = document.getElementById('trend-kpi-total');
+  if (totalEl) totalEl.textContent = `$${totalPeriodNet.toFixed(2)}`;
+  const avgEl = document.getElementById('trend-kpi-avg');
+  if (avgEl) avgEl.textContent = `$${avgDailyNet.toFixed(2)}/d`;
+
+  try {
+    if (window.overviewRevenueChart) window.overviewRevenueChart.destroy();
+
+    const ctx2d = revCtx.getContext('2d');
+    const gradient = ctx2d.createLinearGradient(0, 0, 0, 240);
+    gradient.addColorStop(0, 'rgba(16, 185, 129, 0.28)');
+    gradient.addColorStop(0.7, 'rgba(16, 185, 129, 0.04)');
+    gradient.addColorStop(1, 'rgba(16, 185, 129, 0.00)');
+
+    window.overviewRevenueChart = new Chart(revCtx, {
+      type: 'line',
+      data: {
+        labels: dateLabels,
+        datasets: [{
+          label: 'Real Net Take-Home ($)',
+          data: netData,
+          borderColor: '#10b981',
+          borderWidth: 2.5,
+          backgroundColor: gradient,
+          fill: true,
+          tension: 0.35,
+          pointRadius: days <= 14 ? 3 : 0,
+          pointHoverRadius: 6,
+          pointBackgroundColor: '#10b981',
+          pointBorderColor: '#ffffff',
+          pointBorderWidth: 2,
+          pointHitRadius: 10
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: {
+          mode: 'index',
+          intersect: false
+        },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: '#09090b',
+            titleColor: '#ffffff',
+            titleFont: { size: 12, weight: '700' },
+            bodyColor: '#10b981',
+            bodyFont: { size: 13, weight: '800' },
+            borderColor: '#27272a',
+            borderWidth: 1,
+            padding: 10,
+            boxPadding: 4,
+            displayColors: false,
+            callbacks: {
+              title: function(items) {
+                return items[0].label || '';
+              },
+              label: function(context) {
+                const val = context.parsed.y || 0;
+                const idx = context.dataIndex;
+                const count = countData[idx] || 0;
+                return [
+                  `Net: $${val.toFixed(2)}`,
+                  `Orders: ${count} ticket${count === 1 ? '' : 's'}`
+                ];
+              }
+            }
+          }
+        },
+        scales: {
+          y: {
+            beginAtZero: true,
+            grid: {
+              color: 'rgba(255, 255, 255, 0.05)',
+              drawBorder: false
+            },
+            ticks: {
+              color: '#71717a',
+              font: { size: 11, family: 'monospace' },
+              callback: function(value) {
+                return '$' + value;
+              }
+            }
+          },
+          x: {
+            grid: { display: false },
+            ticks: {
+              color: '#71717a',
+              font: { size: 10.5 },
+              maxTicksLimit: days === 30 ? 8 : (days === 14 ? 7 : 7)
+            }
+          }
+        }
+      }
+    });
+  } catch (chartErr) {
+    console.warn('overviewRevenueChart render notice:', chartErr);
+  }
+}
+
+window.revenueTrendRange = 30;
+
+window.switchRevenueTrendRange = (days) => {
+  window.revenueTrendRange = days;
+  [7, 14, 30].forEach(d => {
+    const btn = document.getElementById(`btn-trend-${d}d`);
+    if (btn) {
+      if (d === days) btn.classList.add('active');
+      else btn.classList.remove('active');
+    }
+  });
+  const titleEl = document.getElementById('revenue-trend-title');
+  if (titleEl) titleEl.textContent = `${days}-Day Revenue Trend`;
+  updateRevenueTrendChart(days);
+};
 
 window.renderDashboard = renderDashboard;
 window.getTrailerOperatingStatus = getTrailerOperatingStatus;
@@ -494,78 +642,8 @@ export function renderDashboard() {
   const ordEl = document.getElementById('dash-total-orders');
   if (ordEl) ordEl.textContent = (state.orders || []).length;
 
-  // --- 6. Flat Charts: 30-Day Revenue Trend ---
-  const thirtyDaysAgo = new Date();
-  thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-  const recentCompleted = completedOrders.filter(o => o.date >= thirtyDaysAgo);
-  const salesByDate = {};
-  for (let i = 29; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    salesByDate[d.toLocaleDateString()] = 0;
-  }
-  recentCompleted.forEach(o => {
-    const dStr = o.date.toLocaleDateString();
-    if (salesByDate[dStr] !== undefined) {
-      salesByDate[dStr] += o.total;
-    }
-  });
-
-  const revLabels = Object.keys(salesByDate);
-  const revData = Object.values(salesByDate);
-
-  const revCtx = document.getElementById('revenueChart');
-  if (revCtx) {
-    try {
-      if (window.overviewRevenueChart) window.overviewRevenueChart.destroy();
-      window.overviewRevenueChart = new Chart(revCtx, {
-        type: 'line',
-        data: {
-          labels: revLabels,
-          datasets: [{
-            label: 'Daily Net Revenue ($)',
-            data: revData,
-            borderColor: '#e11d48',
-            backgroundColor: 'rgba(225, 29, 72, 0.08)',
-            borderWidth: 2,
-            pointRadius: 2,
-            pointHoverRadius: 5,
-            fill: true,
-            tension: 0.2
-          }]
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              backgroundColor: '#18181b',
-              titleColor: '#fafafa',
-              bodyColor: '#10b981',
-              borderColor: '#27272a',
-              borderWidth: 1,
-              padding: 10,
-              displayColors: false
-            }
-          },
-          scales: {
-            y: {
-              beginAtZero: true,
-              grid: { color: 'rgba(255, 255, 255, 0.05)' },
-              ticks: { color: '#a1a1aa', font: { size: 11 } }
-            },
-            x: {
-              grid: { display: false },
-              ticks: { color: '#a1a1aa', maxTicksLimit: 10, font: { size: 11 } }
-            }
-          }
-        }
-      });
-    } catch (chartErr) {
-      console.warn('overviewRevenueChart render notice:', chartErr);
-    }
-  }
+  // --- 6. Flat Charts: 30-Day Revenue Trend (Modern Fintech & Emerald Aesthetic) ---
+  updateRevenueTrendChart(window.revenueTrendRange || 30);
 
   // --- 7. Flat Charts: Top Items Sold ---
   const itemCounts = {};
@@ -738,8 +816,8 @@ export function renderAllOrders() {
   };
 
   tbody.innerHTML = '';
-  state.orders
-    .filter(o => !term || o.id.toLowerCase().includes(term) || (o.customerName && o.customerName.toLowerCase().includes(term)))
+  const filteredOrders = (state.orders || [])
+    .filter(o => !term || (o.id && o.id.toLowerCase().includes(term)) || (o.customerName && o.customerName.toLowerCase().includes(term)))
     .filter(o => statusFilter === 'all' || o.status === statusFilter)
     .filter(o => {
       if (channelFilter === 'all') return true;
@@ -750,8 +828,24 @@ export function renderAllOrders() {
       if (fulfillmentFilter === 'all') return true;
       const f = normalizeFulfillmentType(o);
       return f === fulfillmentFilter;
-    })
-    .forEach(o => {
+    });
+
+  if (filteredOrders.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="6" style="text-align: center; padding: 48px 16px; color: var(--text-muted); font-size: 13px;">
+          <div style="font-weight: 700; color: var(--text-main); font-size: 16px; margin-bottom: 6px;">No orders found</div>
+          <div>No orders match your current filter or search criteria.</div>
+          ${term || statusFilter !== 'all' || channelFilter !== 'all' || fulfillmentFilter !== 'all' ? `
+            <button type="button" class="btn-outline btn-sm" onclick="document.getElementById('order-search').value='';document.getElementById('order-status-filter').value='all';document.getElementById('order-channel-filter').value='all';document.getElementById('order-fulfillment-filter').value='all';window.renderAllOrders();" style="margin-top: 12px;">Reset Filters</button>
+          ` : ''}
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  filteredOrders.forEach(o => {
       const refund = o.refundedAmount || (o.refundedAmountCents ? o.refundedAmountCents / 100 : 0) || 0;
       const gross = typeof o.total === 'number' ? o.total : (parseFloat(o.total) || 0);
       const net = Math.max(0, gross - refund);
@@ -870,19 +964,30 @@ window.openMockOrderDetail = (order) => {
     realNetPayout: typeof order.total === 'number' ? order.total : (parseFloat(order.total) || 0)
   };
   
+  const isOrderRefunded = order.status === 'refunded';
+  const refund = order.refundedAmount || (order.refundedAmountCents ? order.refundedAmountCents / 100 : 0) || 0;
+  
   const itemsHtml = (order.items || []).map(i => {
     const qty = i.quantity || i.qty || 1;
     const price = parseFloat(i.price) || 0;
+    const isItemRefunded = isOrderRefunded || i.refunded || i.isRefunded || i.status === 'refunded' ||
+      (order.returns && order.returns.some(r => (r.returnLineItems || []).some(rli => rli.name === i.name)));
     return `
-    <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-admin); padding: 10px 0; gap: 12px;">
-      <span style="font-weight: 500; font-size: 14px; min-width: 0; word-break: break-word;"><strong style="color: var(--accent-admin);">${qty}x</strong> ${escapeHtml(i.name)}</span>
-      <span style="font-weight: 600; font-size: 14px; flex-shrink: 0;">$${(price * qty).toFixed(2)}</span>
+    <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-admin); padding: 10px 0; gap: 12px; ${isItemRefunded ? 'background: rgba(239, 68, 68, 0.05); padding-left: 8px; padding-right: 8px; border-radius: 2px;' : ''}">
+      <div style="min-width: 0; word-break: break-word;">
+        <span style="font-weight: 500; font-size: 14px; ${isItemRefunded ? 'text-decoration: line-through; color: var(--text-muted);' : ''}">
+          <strong style="color: ${isItemRefunded ? '#ef4444' : 'var(--accent-admin)'};">${qty}x</strong> ${escapeHtml(i.name)}
+        </span>
+        ${isItemRefunded ? `<span style="display: inline-block; font-size: 10px; font-weight: 800; color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.1); padding: 1px 6px; border-radius: 2px; margin-left: 8px; text-transform: uppercase;">REFUNDED ITEM</span>` : ''}
+      </div>
+      <span style="font-weight: 600; font-size: 14px; flex-shrink: 0; ${isItemRefunded ? 'color: #ef4444;' : ''}">
+        ${isItemRefunded ? `-$${(price * qty).toFixed(2)}` : `$${(price * qty).toFixed(2)}`}
+      </span>
     </div>
   `}).join('');
 
   const dateStr = order.date ? (order.date.toLocaleString ? order.date.toLocaleString() : new Date(order.date).toLocaleString()) : 'Unknown';
 
-  const refund = order.refundedAmount || (order.refundedAmountCents ? order.refundedAmountCents / 100 : 0) || 0;
   const gross = typeof order.total === 'number' ? order.total : (parseFloat(order.total) || 0);
   const net = Math.max(0, gross - refund);
 
@@ -1130,6 +1235,16 @@ window.issueAdminRefund = async (orderId, isFull, availableAmount) => {
 window.closeOrderModal = () => {
   const modal = document.getElementById('order-modal');
   if (modal) modal.classList.remove('open');
+};
+
+window.openMockOrderDetailById = (orderId) => {
+  if (!orderId) return;
+  const order = (state.orders || []).find(o => o.id === orderId || o.orderId === orderId);
+  if (order) {
+    window.openMockOrderDetail(order);
+  } else if (typeof window.showToast === 'function') {
+    window.showToast('Order details not found in cache');
+  }
 };
 
 // Universal Modal Dismissal: Backdrop Tap & Escape Key
@@ -1414,7 +1529,7 @@ let currentCdtfaOptions = {
 let lastGeneratedCdtfaReport = null;
 
 // Timezone & Date Key Utilities (America/Los_Angeles)
-const toLaDateKey = (d) => {
+export const toLaDateKey = (d) => {
   if (!d) return '';
   const dateObj = d instanceof Date ? d : new Date(d);
   if (isNaN(dateObj.getTime())) return '';
@@ -1425,6 +1540,29 @@ const toLaDateKey = (d) => {
     day: '2-digit' 
   }).format(dateObj);
 };
+
+export const getLaTodayYmd = () => toLaDateKey(new Date());
+
+export function initAllDefaultDateInputs() {
+  const todayYmd = getLaTodayYmd();
+  const dateInputIds = [
+    'ds-date',
+    'exp-input-date',
+    'review-input-date',
+    'add-inv-date',
+    'inventory-date-filter',
+    'quote-event-date',
+    'qwm-date',
+    'tc-edit-date',
+    'pf-date'
+  ];
+  dateInputIds.forEach(id => {
+    const el = document.getElementById(id);
+    if (el && !el.value) {
+      el.value = todayYmd;
+    }
+  });
+}
 
 const getYesterdayLaKey = () => {
   const d = new Date();
@@ -1651,7 +1789,7 @@ export function renderDailySalesTab() {
         <td style="padding: 10px 12px; text-align: right; color: #f97316; font-weight: 600;">
           -$${cutsAmt.toFixed(2)}
         </td>
-        <td style="padding: 10px 12px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Outfit', sans-serif;">
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Plus Jakarta Sans', sans-serif;">
           $${d.realNetPayout.toFixed(2)}
         </td>
         <td style="padding: 10px 12px; text-align: center;">
@@ -2062,36 +2200,99 @@ function renderItemizedCardsHtml(orders, fmtDeduction) {
     const timeStr = o.date ? new Date(o.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--';
     const isDelivery = o.fulfillmentType === 'delivery';
     const isApp = o.isDeliveryApp;
-    
+    const isRefunded = o.status === 'refunded';
+    const hasRefund = (o.refundedAmount || 0) > 0 || isRefunded || o.status === 'partially_refunded';
+    const orderIdRaw = String(o.orderId || o.id || '');
+    const orderIdShort = orderIdRaw.length > 6 ? orderIdRaw.slice(-6) : (orderIdRaw || 'N/A');
+    const netPayout = typeof o.realNetPayout === 'number' ? o.realNetPayout : (parseFloat(o.realNetPayout) || 0);
+    const grossAmt = typeof o.effectiveGross === 'number' ? o.effectiveGross : (parseFloat(o.effectiveGross) || (typeof o.grossTotal === 'number' ? o.grossTotal : 0) || 0);
+
     let fBadge = '';
     if (isApp) {
       fBadge = isDelivery
-        ? `<span class="rev-rate-badge badge-red">30% Delivery</span>`
-        : `<span class="rev-rate-badge badge-emerald">6% Pickup</span>`;
+        ? `<span class="rev-rate-badge badge-red">30% Del</span>`
+        : `<span class="rev-rate-badge badge-emerald">6% Pick</span>`;
     } else {
       fBadge = `<span class="rev-rate-badge badge-blue">Pickup</span>`;
     }
 
+    let refundBadge = '';
+    if (isRefunded) {
+      refundBadge = `<span class="rev-item-refund-tag">REFUNDED FULL</span>`;
+    } else if (hasRefund) {
+      refundBadge = `<span class="rev-item-refund-tag" style="color: #f59e0b; border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.1);">PARTIAL REFUND (-$${(o.refundedAmount || 0).toFixed(2)})</span>`;
+    }
+
     const cutAmt = isApp ? (o.commission || 0) : (o.processingFee || 0);
 
+    const itemsListHtml = (o.items && o.items.length > 0) ? (o.items || []).map(i => {
+      const qty = i.quantity || i.qty || 1;
+      const price = parseFloat(i.price) || 0;
+      const isItemRefunded = isRefunded || i.refunded || i.isRefunded || i.status === 'refunded' ||
+        (o.returns && o.returns.some(r => (r.returnLineItems || []).some(rli => rli.name === i.name)));
+      return `
+        <div class="rev-order-item-row" style="${isItemRefunded ? 'color: #ef4444;' : ''}">
+          <span class="rev-item-name-col" style="${isItemRefunded ? 'text-decoration: line-through;' : ''}">
+            <strong style="color: ${isItemRefunded ? '#ef4444' : 'var(--text-main)'};">${qty}x</strong> ${escapeHtml(i.name || 'Custom Item')}
+            ${isItemRefunded ? `<span class="rev-item-refund-tag">Refunded</span>` : ''}
+          </span>
+          <span class="rev-item-price-col ${isItemRefunded ? 'text-red' : ''}">
+            ${isItemRefunded ? `-$${(price * qty).toFixed(2)}` : `$${(price * qty).toFixed(2)}`}
+          </span>
+        </div>
+      `;
+    }).join('') : '<div style="color: var(--text-dim); font-size: 11px;">Standard ticket items</div>';
+
+    const refundReasonHtml = o.refundReason ? `
+      <div class="rev-order-refund-reason">
+        <strong>Refund Reason:</strong> ${escapeHtml(o.refundReason)}
+      </div>
+    ` : '';
+
     return `
-      <div class="rev-order-item-card">
+      <div class="rev-order-item-card" onclick="window.openMockOrderDetailById('${escapeHtml(orderIdRaw)}')" style="cursor: pointer;" title="Click to view complete order audit trail &amp; refund actions">
         <div class="rev-order-item-top">
-          <div style="display: flex; align-items: center; gap: 8px;">
+          <div class="rev-order-badges">
             <span class="rev-order-time">${timeStr}</span>
-            <span class="rev-order-channel">${o.channel.toUpperCase()}</span>
+            <span class="rev-order-channel channel-${(o.channel || 'cards').toLowerCase()}">${(o.channel || 'CARDS').toUpperCase()}</span>
             ${fBadge}
+            ${refundBadge}
           </div>
-          <span class="rev-order-net">$${o.realNetPayout.toFixed(2)}</span>
+          <div class="rev-order-net-box">
+            <span class="rev-net-small-label">Real Net</span>
+            <span class="rev-order-net ${isRefunded ? 'text-dim' : ''}">$${netPayout.toFixed(2)}</span>
+          </div>
         </div>
+
         <div class="rev-order-customer">
-          <strong>${o.customerName || 'Guest'}</strong> &middot; ID: ${o.orderId.slice(-6)}
+          <span class="rev-order-cust-name">${escapeHtml(o.customerName || 'Guest')}</span>
+          <span class="rev-order-id-badge">#${escapeHtml(orderIdShort)}</span>
         </div>
+
+        <div class="rev-order-items-list">
+          ${itemsListHtml}
+        </div>
+
+        ${refundReasonHtml}
+
         <div class="rev-order-deductions">
-          <div class="rev-deduct-pill">
-            <span>Gross $${o.effectiveGross.toFixed(2)} &middot; Tax ${fmtDeduction(o.tax)} &middot; Cut ${fmtDeduction(cutAmt)}</span>
+          <div class="rev-fin-chip">
+            <span class="rev-fin-k">Gross:</span>
+            <span class="rev-fin-v">$${grossAmt.toFixed(2)}</span>
           </div>
-          <span class="rev-net-label">Real Net</span>
+          ${(o.refundedAmount || 0) > 0 ? `
+          <div class="rev-fin-chip text-red">
+            <span class="rev-fin-k">Refund:</span>
+            <span class="rev-fin-v">-$${o.refundedAmount.toFixed(2)}</span>
+          </div>` : ''}
+          <div class="rev-fin-chip">
+            <span class="rev-fin-k">Tax:</span>
+            <span class="rev-fin-v">${fmtDeduction(o.tax)}</span>
+          </div>
+          <div class="rev-fin-chip">
+            <span class="rev-fin-k">Cut/Fee:</span>
+            <span class="rev-fin-v">${fmtDeduction(cutAmt)}</span>
+          </div>
         </div>
       </div>
     `;
@@ -2109,10 +2310,10 @@ export function renderRevenueBreakdownModal(channelFilter = 'all') {
     targetDateKey = currentRevenueSelectedDate;
   }
 
-  // 2. Filter orders matching target date
+  // 2. Filter orders matching target date (including completed, paid, and refunded)
   const filteredOrders = (state.orders || []).filter(o => {
     const status = String(o.status || '').toLowerCase();
-    const isCompleted = status === 'completed' || status === 'partially_refunded' || status === 'paid';
+    const isCompleted = status === 'completed' || status === 'partially_refunded' || status === 'paid' || status === 'refunded';
     return o.date && toLaDateKey(o.date) === targetDateKey && isCompleted;
   });
 
@@ -2124,8 +2325,10 @@ export function renderRevenueBreakdownModal(channelFilter = 'all') {
     return num < 0.005 ? '$0.00' : '-$' + num.toFixed(2);
   };
 
-  // Update top 5 metrics
+  // Update top 6 executive metrics
   const mGross = document.getElementById('modal-rev-gross');
+  const mRefunds = document.getElementById('modal-rev-refunds');
+  const mRefundsSub = document.getElementById('modal-rev-refunds-subtext');
   const mTax = document.getElementById('modal-rev-tax');
   const mDiscounts = document.getElementById('modal-rev-discounts');
   const mCuts = document.getElementById('modal-rev-cuts');
@@ -2134,6 +2337,11 @@ export function renderRevenueBreakdownModal(channelFilter = 'all') {
   const totalCuts = (report.appCommissions || 0) + (report.processingFees || 0);
 
   if (mGross) mGross.textContent = '$' + (report.effectiveGross || 0).toFixed(2);
+  if (mRefunds) mRefunds.textContent = fmtDeduction(report.refunds);
+  if (mRefundsSub) {
+    const cnt = report.refundedOrdersCount || 0;
+    mRefundsSub.textContent = cnt > 0 ? `${cnt} refunded order${cnt === 1 ? '' : 's'}` : '0 customer refunds';
+  }
   if (mTax) mTax.textContent = fmtDeduction(report.salesTax);
   if (mDiscounts) mDiscounts.textContent = fmtDeduction(report.couponsDiscounts);
   if (mCuts) mCuts.textContent = fmtDeduction(totalCuts);
@@ -2235,7 +2443,7 @@ export function renderRevenueBreakdownModal(channelFilter = 'all') {
         <td style="padding: 10px 12px; text-align: right; color: #ef4444;">${fmtDeduction(r.tax)}</td>
         <td style="padding: 10px 12px; text-align: right; color: #f59e0b;">${fmtDeduction(r.discount)}</td>
         <td style="padding: 10px 12px; text-align: right; color: #f97316;" title="${r.feeLabel}">${fmtDeduction(r.cutFee)}</td>
-        <td style="padding: 10px 12px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Outfit', sans-serif;">$${r.realNet.toFixed(2)}</td>
+        <td style="padding: 10px 12px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Plus Jakarta Sans', sans-serif;">$${r.realNet.toFixed(2)}</td>
       </tr>
     `).join('');
 
@@ -2245,11 +2453,11 @@ export function renderRevenueBreakdownModal(channelFilter = 'all') {
         <td style="padding: 12px; color: var(--text-main);">Grand Total</td>
         <td style="padding: 12px; text-align: center; color: var(--text-main);">${report.totalOrders}</td>
         <td style="padding: 12px; color: var(--text-muted);" colspan="2">Consolidated Channel Payout</td>
-        <td style="padding: 12px; text-align: right; color: var(--text-main); font-family: 'Outfit', sans-serif;">$${report.effectiveGross.toFixed(2)}</td>
-        <td style="padding: 12px; text-align: right; color: #ef4444; font-family: 'Outfit', sans-serif;">${fmtDeduction(report.salesTax)}</td>
-        <td style="padding: 12px; text-align: right; color: #f59e0b; font-family: 'Outfit', sans-serif;">${fmtDeduction(report.couponsDiscounts)}</td>
-        <td style="padding: 12px; text-align: right; color: #f97316; font-family: 'Outfit', sans-serif;">${fmtDeduction(totalCuts)}</td>
-        <td style="padding: 12px; text-align: right; color: #10b981; font-size: 14px; font-family: 'Outfit', sans-serif;">$${report.realNetTakeHome.toFixed(2)}</td>
+        <td style="padding: 12px; text-align: right; color: var(--text-main); font-family: 'Plus Jakarta Sans', sans-serif;">$${report.effectiveGross.toFixed(2)}</td>
+        <td style="padding: 12px; text-align: right; color: #ef4444; font-family: 'Plus Jakarta Sans', sans-serif;">${fmtDeduction(report.salesTax)}</td>
+        <td style="padding: 12px; text-align: right; color: #f59e0b; font-family: 'Plus Jakarta Sans', sans-serif;">${fmtDeduction(report.couponsDiscounts)}</td>
+        <td style="padding: 12px; text-align: right; color: #f97316; font-family: 'Plus Jakarta Sans', sans-serif;">${fmtDeduction(totalCuts)}</td>
+        <td style="padding: 12px; text-align: right; color: #10b981; font-size: 14px; font-family: 'Plus Jakarta Sans', sans-serif;">$${report.realNetTakeHome.toFixed(2)}</td>
       </tr>
     `;
 
@@ -2291,7 +2499,7 @@ export function renderRevenueBreakdownModal(channelFilter = 'all') {
     if (ordersToDisplay.length === 0) {
       itemizedTbody.innerHTML = `
         <tr>
-          <td colspan="9" style="padding: 24px; text-align: center; color: var(--text-dim); font-size: 13px;">
+          <td colspan="10" style="padding: 24px; text-align: center; color: var(--text-dim); font-size: 13px;">
             No completed orders for ${channelFilter === 'all' ? 'this date in this filter' : channelFilter}.
           </td>
         </tr>
@@ -2301,6 +2509,8 @@ export function renderRevenueBreakdownModal(channelFilter = 'all') {
         const timeStr = o.date ? new Date(o.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--';
         const isDelivery = o.fulfillmentType === 'delivery';
         const isApp = o.isDeliveryApp;
+        const isRefunded = o.status === 'refunded';
+        const hasRefund = (o.refundedAmount || 0) > 0 || isRefunded || o.status === 'partially_refunded';
         
         let fBadge = '';
         if (isApp) {
@@ -2311,20 +2521,46 @@ export function renderRevenueBreakdownModal(channelFilter = 'all') {
           fBadge = `<span style="font-size: 10px; padding: 2px 6px; border-radius: 2px; background: transparent; color: var(--text-muted); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;">Pickup</span>`;
         }
 
+        let refundBadge = '';
+        if (isRefunded) {
+          refundBadge = `<span style="font-size: 9px; font-weight: 800; color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); background: rgba(239, 68, 68, 0.1); padding: 1px 5px; border-radius: 2px; margin-left: 6px; text-transform: uppercase;">REFUNDED</span>`;
+        } else if (hasRefund) {
+          refundBadge = `<span style="font-size: 9px; font-weight: 800; color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.4); background: rgba(245, 158, 11, 0.1); padding: 1px 5px; border-radius: 2px; margin-left: 6px; text-transform: uppercase;">PARTIAL</span>`;
+        }
+
         const channelBadge = `<span style="font-size: 10px; font-weight: 700; color: var(--text-main); text-transform: uppercase;">${o.channel}</span>`;
         const cutAmt = isApp ? (o.commission || 0) : (o.processingFee || 0);
 
+        const itemsSummary = (o.items || []).map(i => {
+          const isItemRefunded = isRefunded || i.refunded || i.isRefunded || i.status === 'refunded' ||
+            (o.returns && o.returns.some(r => (r.returnLineItems || []).some(rli => rli.name === i.name)));
+          return `<span style="${isItemRefunded ? 'color: #ef4444; font-weight: 700; text-decoration: line-through;' : ''}">${(i.quantity || i.qty || 1)}x ${escapeHtml(i.name || 'Item')}${isItemRefunded ? ' [REFUNDED]' : ''}</span>`;
+        }).join(', ');
+
+        const refundCol = (o.refundedAmount || 0) > 0 || isRefunded
+          ? `<span style="color: #ef4444; font-weight: 700;">-$${(o.refundedAmount || o.grossTotal || 0).toFixed(2)}</span>`
+          : `<span style="color: var(--text-dim);">$0.00</span>`;
+
         return `
-          <tr style="border-bottom: 1px solid var(--border-admin);">
+          <tr style="border-bottom: 1px solid var(--border-admin); cursor: pointer;" onclick="window.openMockOrderDetailById('${escapeHtml(o.orderId)}')" title="Click to view complete order audit trail">
             <td style="padding: 8px 10px; color: var(--text-muted); font-size: 11.5px; white-space: nowrap;">${timeStr}</td>
             <td style="padding: 8px 10px;">${channelBadge}</td>
-            <td style="padding: 8px 10px; color: var(--text-main); font-weight: 600; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${o.customerName || 'Guest'}</td>
+            <td style="padding: 8px 10px; max-width: 220px; overflow: hidden; text-overflow: ellipsis;">
+              <div style="color: var(--text-main); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                ${escapeHtml(o.customerName || 'Guest')} ${refundBadge}
+              </div>
+              <div style="font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px;">
+                ${itemsSummary || 'Direct order ticket'}
+              </div>
+              ${o.refundReason ? `<div style="font-size: 10px; color: #ef4444; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Reason: ${escapeHtml(o.refundReason)}</div>` : ''}
+            </td>
             <td style="padding: 8px 10px;">${fBadge}</td>
             <td style="padding: 8px 10px; text-align: right; color: var(--text-main); font-weight: 600;">$${o.effectiveGross.toFixed(2)}</td>
+            <td style="padding: 8px 10px; text-align: right;">${refundCol}</td>
             <td style="padding: 8px 10px; text-align: right; color: #ef4444;">${fmtDeduction(o.tax)}</td>
             <td style="padding: 8px 10px; text-align: right; color: #f59e0b;">${fmtDeduction(o.discount)}</td>
             <td style="padding: 8px 10px; text-align: right; color: #f97316;">${fmtDeduction(cutAmt)}</td>
-            <td style="padding: 8px 10px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Outfit', sans-serif;">$${o.realNetPayout.toFixed(2)}</td>
+            <td style="padding: 8px 10px; text-align: right; font-weight: 800; color: #10b981; font-family: 'Plus Jakarta Sans', sans-serif;">$${o.realNetPayout.toFixed(2)}</td>
           </tr>
         `;
       }).join('');
@@ -2349,6 +2585,15 @@ window.updateCdtfaPrepayments = updateCdtfaPrepayments;
 window.renderDailySalesTab = renderDailySalesTab;
 window.renderCdtfaTaxTab = renderCdtfaTaxTab;
 window.printCdtfaVoucher = printCdtfaVoucher;
+window.toLaDateKey = toLaDateKey;
+window.getLaTodayYmd = getLaTodayYmd;
+window.initAllDefaultDateInputs = initAllDefaultDateInputs;
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initAllDefaultDateInputs);
+} else {
+  initAllDefaultDateInputs();
+}
 
 
 // Close modal on Escape key or backdrop click

@@ -1,8 +1,15 @@
+
+function escapeHtml(str) {
+  if (str == null) return '';
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
 import { db, app } from './firebase.js';
 import { collection, query, where, orderBy as fsOrderBy, onSnapshot, doc, updateDoc } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { getAuth, signInAnonymously } from 'firebase/auth';
-import { iconBell, iconBellOff, iconFlame, iconClock, iconPackage, iconSmartphone, iconGlobe, iconMaximize, iconMinimize, iconCheck, iconX } from './icons.js';
+import { iconBell, iconBellOff, iconFlame, iconClock, iconPackage, iconTruck, iconSmartphone, iconGlobe, iconMaximize, iconMinimize, iconCheck, iconX } from './icons.js';
 
 // ─────────────────────────────────────────────────────────────────
 // WAKE LOCK (Prevent Screen Sleep)
@@ -280,6 +287,9 @@ const translations = {
   'Guest': 'مهمان',
   // Badges
   'Delivery — driver will collect': 'تحویل — راننده می‌گیرد',
+  'Trailer Pickup': 'تحویل از تریلر',
+  'Deliver to': 'ارسال به',
+  'Courier Note': 'یادداشت راننده',
   'SCHEDULED': 'برنامه‌ریزی شده',
   'ASAP': 'هرچه زودتر'
 };
@@ -476,9 +486,17 @@ function initKDS() {
   );
 
   onSnapshot(q, (snapshot) => {
-    const newOrdersCount = snapshot.docChanges().filter(change => change.type === 'added').length;
-    
-    // Only play chime if it's a real new order (not initial load, unless there's many, but mostly for running system)
+    const newOrdersCount = snapshot.docChanges().filter(change => {
+      if (change.type !== 'added') return false;
+      const data = change.doc.data();
+      // Strict Payment Isolation Gate: Unpaid, draft, or failed payment orders NEVER play chime
+      if (data.paymentStatus === 'UNPAID' || data.paymentStatus === 'PENDING' || data.paymentStatus === 'FAILED' || data.status === 'unpaid' || data.status === 'draft') return false;
+      if (data.kdsHidden === true) return false;
+      if (data.pickup && data.pickup.type === 'scheduled' && data.pickup.releasedToKitchen === false) return false;
+      return true;
+    }).length;
+
+    // Only play chime if it's a real new confirmed paid order
     if (newOrdersCount > 0 && orders.length > 0) {
       playAlarm();
     }
@@ -549,6 +567,17 @@ function renderOrders() {
   const now = new Date();
 
   sortedOrders.forEach(order => {
+    // Strict Fail-Closed Payment Gate: POS and Website orders MUST have verified server payment
+    if (order.source === 'pos' || order.source === 'website') {
+      if (order.paymentStatus !== 'PAID') return;
+      if (['unpaid', 'pending', 'pending_payment', 'partially_paid', 'failed', 'draft'].includes(String(order.status || '').toLowerCase()) && order.paymentStatus !== 'PAID') {
+        return;
+      }
+    }
+    if (order.paymentStatus === 'UNPAID' || order.paymentStatus === 'PENDING' || order.paymentStatus === 'FAILED' || order.paymentStatus === 'PARTIALLY_PAID' || order.status === 'unpaid' || order.status === 'draft') {
+      return;
+    }
+
     // Hide scheduled orders that haven't been released to the kitchen yet
     if (order.pickup && order.pickup.type === 'scheduled' && order.pickup.releasedToKitchen === false) {
       return;
@@ -578,39 +607,65 @@ function renderOrders() {
     let timeDisplay = elapsed > 0 ? `${elapsed} ${t('min')}` : t('Just now');
     if (order.status === 'completed') timeDisplay = t('Done');
 
+    // Determine fulfillment: Delivery vs Trailer Pickup
+    const s = String(order.source || '').toLowerCase().trim();
+    const isDelivery = order.isDelivery === true || 
+                       order.fulfillmentType === 'delivery' || 
+                       s === 'doordash' || 
+                       s === 'ubereats' || 
+                       s === 'grubhub' || 
+                       Boolean(order.deliveryAddress) ||
+                       Boolean(order.driverNote);
+
     // Platform badge for ALL sources
     const platformBadges = {
-      doordash:     { label: 'DD · DoorDash',      cls: 'badge-doordash',     isDelivery: true },
-      ubereats:     { label: 'UE · Uber Eats',      cls: 'badge-ubereats',     isDelivery: true },
-      grubhub:      { label: 'GH · Grubhub',        cls: 'badge-grubhub',      isDelivery: true },
-      squareonline: { label: 'SQ · Square Online',   cls: 'badge-squareonline', isDelivery: false },
-      website:      { label: `${iconGlobe(14, 'ui-icon')} Website`, cls: 'badge-website', isDelivery: false },
-      pos:          { label: `${iconSmartphone(14, 'ui-icon')} POS`, cls: 'badge-pos', isDelivery: false },
+      doordash:     { label: 'DD · DoorDash',      cls: 'badge-doordash' },
+      ubereats:     { label: 'UE · Uber Eats',     cls: 'badge-ubereats' },
+      grubhub:      { label: 'GH · Grubhub',       cls: 'badge-grubhub' },
+      squareonline: { label: 'SQ · Square Online', cls: 'badge-squareonline' },
+      website:      { label: `${iconGlobe(14, 'ui-icon')} Website`, cls: 'badge-website' },
+      pos:          { label: `${iconSmartphone(14, 'ui-icon')} POS`, cls: 'badge-pos' },
     };
 
-    const badge = platformBadges[order.source];
+    const badge = platformBadges[s] || (order.source ? { label: escapeHtml(order.source), cls: 'badge-pos' } : null);
     let platformBadgeHtml = '';
     if (badge) {
-      platformBadgeHtml = `<div class="kds-platform-badge ${badge.cls}">${badge.label}</div>`;
-      if (badge.isDelivery) {
-        platformBadgeHtml += `<p class="kds-delivery-note">${iconPackage(14, 'ui-icon')} ${t('Delivery — driver will collect')}</p>`;
-      }
+      platformBadgeHtml = `<div class="kds-platform-badge ${badge.cls}" style="margin-bottom: 6px;">${badge.label}</div>`;
     }
-      
-    // Pickup Badge
-    if (order.pickup) {
-      if (order.pickup.type === 'scheduled') {
-        const reqTimeStr = order.pickup.requestedTime?.toDate()?.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) || '';
-        platformBadgeHtml += `<div class="kds-platform-badge" style="background: var(--accent); color: white; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 4px; font-size: 16px; font-weight: bold; margin-bottom: 8px;">${iconClock(16, 'ui-icon ui-icon-no-margin')} ${t('SCHEDULED')}: ${reqTimeStr}</div>`;
-      } else {
-         platformBadgeHtml += `<div class="kds-platform-badge" style="background: rgba(255,255,255,0.2); color: white; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 4px; font-size: 16px; font-weight: bold; margin-bottom: 8px;">${iconFlame(16, 'ui-icon ui-icon-no-margin')} ${t('ASAP')}</div>`;
-      }
+
+    // Mutually Exclusive Fulfillment Banner
+    if (isDelivery) {
+      platformBadgeHtml += `
+        <div class="kds-fulfillment-banner kds-delivery-banner" style="background: rgba(239, 68, 68, 0.22); border: 1px solid #ef4444; border-left: 5px solid #ef4444; padding: 6px 10px; border-radius: 4px; margin-bottom: 8px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+            <span style="color: #ef4444; font-weight: 800; font-size: 15px; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 6px;">
+              ${iconTruck(16, 'ui-icon ui-icon-no-margin')} ${t('Delivery — driver will collect')}
+            </span>
+            <span style="background: #ef4444; color: #fff; font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 2px;">DELIVERY</span>
+          </div>
+          ${order.deliveryAddress ? `<div style="font-size: 12px; color: #fff; margin-top: 4px;"><strong>${t('Deliver to')}:</strong> ${escapeHtml(order.deliveryAddress)}</div>` : ''}
+          ${order.driverNote ? `<div style="font-size: 11.5px; color: #fca5a5; margin-top: 2px;"><strong>${t('Courier Note')}:</strong> ${escapeHtml(order.driverNote)}</div>` : ''}
+        </div>
+      `;
+    } else {
+      const pType = order.pickup?.type === 'scheduled' ? 'SCHEDULED' : 'ASAP';
+      const reqTimeStr = order.pickup?.requestedTime?.toDate ? order.pickup.requestedTime.toDate().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : (order.pickup?.requestedTime ? new Date(order.pickup.requestedTime).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '');
+      platformBadgeHtml += `
+        <div class="kds-fulfillment-banner kds-pickup-banner" style="background: rgba(16, 185, 129, 0.15); border: 1px solid #10b981; border-left: 5px solid #10b981; padding: 6px 10px; border-radius: 4px; margin-bottom: 8px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px;">
+            <span style="color: #10b981; font-weight: 800; font-size: 15px; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 6px;">
+              ${pType === 'SCHEDULED' ? iconClock(16, 'ui-icon ui-icon-no-margin') : iconFlame(16, 'ui-icon ui-icon-no-margin')} ${t('Trailer Pickup')} &middot; ${t(pType)} ${reqTimeStr ? `(${reqTimeStr})` : ''}
+            </span>
+            <span style="background: #10b981; color: #000; font-size: 11px; font-weight: 800; padding: 2px 6px; border-radius: 2px;">PICKUP</span>
+          </div>
+        </div>
+      `;
     }
 
     const itemsHtml = (order.items || []).map(item => `
       <li class="kds-card-item">
         <span class="kds-item-qty">${item.quantity}×</span>
-        <span>${t(item.name)}</span>
+        <span>${escapeHtml(t(item.name))}</span>
       </li>
     `).join('');
 
@@ -629,7 +684,7 @@ function renderOrders() {
     card.innerHTML = `
       <div class="kds-card-header">
         <div>
-          <h3 class="kds-card-name">${t(order.customerName || 'Guest')}</h3>
+          <h3 class="kds-card-name">${escapeHtml(t(order.customerName || 'Guest'))}</h3>
           <div class="kds-card-id">#${order.shortId}</div>
         </div>
         <div style="display: flex; align-items: center; gap: 16px;">

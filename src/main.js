@@ -248,19 +248,7 @@ window.menuItems = menuItems;
 // State
 const CART_STORAGE_KEY = 'bigi_cart';
 let cart = [];
-let activeDeals = [
-  {
-    id: 'kabob-lovers-deal',
-    title: 'Kabob Lovers Deal',
-    description: 'Order any 2 Kabob Plates and get a FREE Soft Drink of your choice!',
-    badge: 'LIMITED TIME COMBO',
-    active: true,
-    showOnSite: true,
-    type: 'free_item',
-    conditions: { minQty: 2 },
-    reward: { rewardItemIds: ['umtvEZ6d98Rb4K0conY1'], discountPercent: 100 }
-  }
-];
+let activeDeals = [];
 let appliedPromoCodes = []; // list of manually applied codes
 
 function loadSavedCart() {
@@ -370,7 +358,10 @@ if (isHomepage) {
 
   onSnapshot(doc(db, 'liveStats', 'current'), (docSnap) => {
     if (docSnap.exists()) {
-      activeAsapOrderCount = docSnap.data().activeAsapOrderCount || 0;
+      const stats = docSnap.data();
+      activeAsapOrderCount = stats.activeAsapOrderCount || 0;
+      window.__liveWaitRange = stats.waitRangeText || null;
+      window.__liveWaitMinutes = stats.forecastedWaitMinutes || null;
       updateAsapEstimate();
     }
   }, () => {});
@@ -546,9 +537,15 @@ function checkBusinessHours() {
 function updateAsapEstimate() {
   const el = document.getElementById('asap-estimate');
   if (el) {
-    const rawWait = pickupConfig.basePrepTimeMinutes + (activeAsapOrderCount * pickupConfig.perOrderIncrementMinutes);
-    const wait = Math.min(rawWait, pickupConfig.maxWaitMinutes);
-    el.textContent = `(~${wait} min)`;
+    if (window.__liveWaitRange) {
+      el.textContent = `(~${window.__liveWaitRange})`;
+    } else if (window.__liveWaitMinutes) {
+      el.textContent = `(~${window.__liveWaitMinutes} min)`;
+    } else {
+      const rawWait = (pickupConfig.basePrepTimeMinutes || 15) + (activeAsapOrderCount * (pickupConfig.perOrderIncrementMinutes || 3));
+      const wait = Math.min(rawWait, pickupConfig.maxWaitMinutes || 60);
+      el.textContent = `(~${wait} min)`;
+    }
   }
 }
 
@@ -578,7 +575,10 @@ function populateDates() {
       continue;
     }
     const opt = document.createElement('option');
-    opt.value = d.toISOString().split('T')[0];
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    opt.value = `${y}-${m}-${day}`;
     opt.textContent = i === 0 ? 'Today' : i === 1 ? 'Tomorrow' : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
     dateSelect.appendChild(opt);
   }
@@ -846,8 +846,12 @@ function handleRedeemParam() {
               window.history.replaceState({}, document.title, cleanUrl);
               return true;
             } else if (reward.rewardType === 'discount_fixed') {
+              if (reward.voucherCode && !appliedPromoCodes.includes(reward.voucherCode)) {
+                appliedPromoCodes.push(reward.voucherCode);
+              }
               sessionStorage.removeItem('bigi_pending_reward');
-              showToast('Loyalty voucher ' + reward.voucherCode + ' ($5 off) applied!');
+              showToast('Loyalty voucher ' + (reward.voucherCode || '') + ' ($5 off) applied!');
+              if (typeof updateCartUI === 'function') updateCartUI();
               if (typeof toggleCart === 'function') toggleCart(true);
               const cleanUrl = window.location.pathname;
               window.history.replaceState({}, document.title, cleanUrl);
@@ -983,8 +987,12 @@ async function handleReorderParam() {
         const addOnsText = Array.isArray(oi.selectedAddOns) ? oi.selectedAddOns : [];
         const isMeal = !!oi.isMeal;
         const mealUpgradeId = oi.mealUpgradeId || null;
+        const spiceLevel = oi.spiceLevel || '';
+        const specialInstructions = oi.specialInstructions || '';
         const mealSuffix = isMeal ? '|MEAL' : '';
-        const cartKey = oi.cartKey || `${menuItem.id}|${variantText}|${addOnsText.join(',')}${mealSuffix}`;
+        const spiceSuffix = spiceLevel ? `|SPICE:${spiceLevel}` : '';
+        const notesSuffix = specialInstructions ? `|NOTE:${specialInstructions}` : '';
+        const cartKey = oi.cartKey || `${menuItem.id}|${variantText}|${addOnsText.join(',')}${mealSuffix}${spiceSuffix}${notesSuffix}`;
 
         const oiPrice = parseFloat(oi.price);
         const basePrice = parseFloat(menuItem.price) || 0;
@@ -1004,7 +1012,9 @@ async function handleReorderParam() {
             selectedAddOns: addOnsText,
             isMeal,
             mealUpgradeId,
-            mealUpgradeCost: 0
+            mealUpgradeCost: 0,
+            spiceLevel,
+            specialInstructions
           });
         }
         addedCount++;
@@ -1141,7 +1151,7 @@ function renderMenu(category) {
         <a href="/item/${itemSlug}" onclick="if(!event.ctrlKey&&!event.metaKey){event.preventDefault();openItemModal('${item.id}');}" style="text-decoration: none; color: inherit;">
           <h3 class="menu-card-title" style="cursor: pointer;">${displayName}</h3>
         </a>
-        ${item.category === 'bigi street meals' ? `<div style="color: var(--accent); font-family: 'Barlow Condensed'; font-weight: 700; font-size: 14px; letter-spacing: 1px; margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;">${iconFlame(14)} INCLUDES FRIES & DRINK</div>` : ''}
+        ${item.category === 'bigi street meals' ? `<div style="color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 14px; letter-spacing: 1px; margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;">${iconFlame(14)} INCLUDES FRIES & DRINK</div>` : ''}
         <p class="menu-card-desc">${displayDesc}</p>
         <div class="menu-card-footer">
           <span class="menu-card-price">$${item.price.toFixed(2)}</span>
@@ -1203,7 +1213,7 @@ function renderFeaturedMenu() {
         <a href="/item/${itemSlug}" style="text-decoration: none; color: inherit;">
           <h3 class="menu-card-title" style="cursor: pointer;">${displayName}</h3>
         </a>
-        ${item.category === 'bigi street meals' ? `<div style="color: var(--accent); font-family: 'Barlow Condensed'; font-weight: 700; font-size: 14px; letter-spacing: 1px; margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;">${iconFlame(14)} INCLUDES FRIES & DRINK</div>` : ''}
+        ${item.category === 'bigi street meals' ? `<div style="color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 14px; letter-spacing: 1px; margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;">${iconFlame(14)} INCLUDES FRIES & DRINK</div>` : ''}
         <p class="menu-card-desc">${displayDesc}</p>
         <div class="menu-card-footer">
           <span class="menu-card-price">$${(item.price || 0).toFixed(2)}</span>
@@ -1225,7 +1235,10 @@ function renderSpecials() {
   if (!grid) return;
   grid.innerHTML = '';
 
-  let specialItems = menuItems.filter(item => item.category === 'bigi street meals' && !item.hidden);
+  let specialItems = menuItems.filter(item => (item.category === 'bigi street meals' || item.isSpecial) && !item.hidden);
+  if (specialItems.length === 0) {
+    specialItems = menuItems.filter(item => item.featured && !item.hidden);
+  }
 
   specialItems.forEach(item => {
     const card = document.createElement('div');
@@ -1254,7 +1267,7 @@ function renderSpecials() {
       </div>
       <div class="menu-card-content">
         <h3 class="menu-card-title" onclick="openItemModal('${item.id}')" style="cursor: pointer;">${displayName}</h3>
-        <div style="color: var(--accent); font-family: 'Barlow Condensed'; font-weight: 700; font-size: 14px; letter-spacing: 1px; margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;">${iconFlame(14)} LIMITED TIME SPECIAL</div>
+        <div style="color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; font-size: 14px; letter-spacing: 1px; margin-bottom: 8px; display: inline-flex; align-items: center; gap: 4px;">${iconFlame(14)} LIMITED TIME SPECIAL</div>
         <p class="menu-card-desc">${displayDesc}</p>
         <div class="menu-card-footer">
           <span class="menu-card-price">$${(item.price || 0).toFixed(2)}</span>
@@ -1268,47 +1281,36 @@ function renderSpecials() {
 window.renderSpecials = renderSpecials;
 
 // ─────────────────────────────────────────────────────────────────
-// DEALS RENDERING & LISTENER
-// ─────────────────────────────────────────────────────────────────
-// ─────────────────────────────────────────────────────────────────
 // DEALS RENDERING & INTERACTIVE DEAL BUILDER
 // ─────────────────────────────────────────────────────────────────
 let currentDealItem = null;
-let dealSelectedPlates = {}; // { [itemId]: count }
+let dealSelectedPlates = {}; // { [itemId]: count } for combo deals
 let dealSelectedRewardVariant = 'Coca Cola';
 
 window.handleDealClick = handleDealClick;
 window.openDealModal = openDealModal;
 window.closeDealModal = closeDealModal;
 window.adjustDealPlateQty = adjustDealPlateQty;
+window.adjustQuickItemQty = adjustQuickItemQty;
 window.selectDealReward = selectDealReward;
 window.addDealToCart = addDealToCart;
+window.handleDealModalAction = handleDealModalAction;
 
 function initDealsListener() {
   const dealsRef = collection(db, 'deals');
   const q = query(dealsRef, where('active', '==', true));
   
-  if (isHomepage) {
-    getDocs(q).then(snapshot => {
-      activeDeals = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      renderDealsGrid();
-      updateCartUI();
-      handleDealParam();
-    }).catch(() => {});
-  } else {
-    onSnapshot(q, (snapshot) => {
-      activeDeals = snapshot.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      }));
-      renderDealsGrid();
-      updateCartUI();
-      handleDealParam();
-    }, () => {});
-  }
+  onSnapshot(q, (snapshot) => {
+    activeDeals = snapshot.docs.map(doc => ({
+      id: doc.id,
+      ...doc.data()
+    }));
+    renderDealsGrid();
+    updateCartUI();
+    handleDealParam();
+  }, (err) => {
+    console.warn('Deals listener error:', err);
+  });
 }
 
 function handleDealClick(dealId, event) {
@@ -1320,11 +1322,75 @@ function handleDealClick(dealId, event) {
 }
 
 function getDealMeta(deal) {
-  if (!deal) return { reqQty: 2, isGyro: false, isStreetBite: false, isPlate: true, targetPlural: 'Plates', targetSingular: 'Plate', rewardTitle: 'Soft Drink', rewardHasVariants: true };
-  const cond = deal.conditions || {};
-  const reqQty = cond.minQty || 2;
+  if (!deal) {
+    return {
+      isOrderLevel: false,
+      reqQty: 2,
+      minSpend: 0,
+      isGyro: false,
+      isStreetBite: false,
+      isPlate: true,
+      targetPlural: 'Plates',
+      targetSingular: 'Plate',
+      rewardTitle: 'Soft Drink',
+      rewardHasVariants: true,
+      discountType: 'freeItem',
+      discountValue: 0,
+      discountLabel: 'FREE SOFT DRINK'
+    };
+  }
 
-  // Detect item categories from the deal's qualifying item IDs
+  const cond = deal.conditions || {};
+  const reward = deal.reward || {};
+
+  // Detect whether deal is an order-level spend deal (e.g. $5 off orders over $55)
+  const titleText = (deal.title || '').toLowerCase();
+  const descText = (deal.description || '').toLowerCase();
+  const isOrderText = /(?:orders?\s+over|\bspend\b|\border\s+total\b|\$?\d+\s*off\s+order)/i.test(titleText + ' ' + descText);
+
+  const rawQty = Number(cond.minQty) || 0;
+  const rawSpend = Number(cond.minSpend) || 0;
+
+  // An order-level deal applies across the whole order cart spend
+  // Note: Any threshold > 10 in fast-casual Afghan street food is an order spend ($35, $55), never plate count!
+  const isOrderLevel = Boolean(cond.appliesToWholeOrder) ||
+                       deal.type === 'fixed_off' ||
+                       deal.type === 'percent_off' ||
+                       isOrderText ||
+                       rawSpend > 0 ||
+                       (rawQty > 10 && (!cond.itemIds?.length && !cond.categoryIds?.length)) ||
+                       (!cond.itemIds?.length && !cond.categoryIds?.length && (reward.discountType === 'fixed' || reward.discountType === 'percent'));
+
+  let minSpend = 0;
+  let reqQty = 0;
+
+  if (isOrderLevel) {
+    reqQty = 0; // Strictly zero items required to select in combo builder
+    minSpend = rawSpend || rawQty || 0;
+    if (minSpend <= 10) {
+      const match = (deal.title || '').match(/over\s+\$?(\d+)/i) || (deal.description || '').match(/reaches\s+\$?(\d+)|over\s+\$?(\d+)/i);
+      minSpend = match ? parseFloat(match[1]) : 55;
+    }
+  } else {
+    // Street food combo plates: strictly capped between 1 and 6 plates
+    reqQty = Math.min(6, Math.max(1, rawQty || 2));
+    minSpend = 0;
+  }
+
+  const discountType = reward.discountType || (deal.type === 'percent_off' ? 'percent' : 'freeItem');
+  const discountValue = Number(reward.value) || 0;
+  let discountLabel = '';
+  if (discountType === 'percent' || deal.type === 'percent_off') {
+    discountLabel = `${discountValue}% OFF`;
+  } else if (discountType === 'fixed' || deal.type === 'fixed_off') {
+    discountLabel = `$${discountValue.toFixed(2)} OFF`;
+  } else if (discountType === 'fixedBundlePrice') {
+    discountLabel = `$${discountValue.toFixed(2)} BUNDLE`;
+  } else {
+    discountLabel = 'FREE ITEM';
+  }
+
+  // Detect item categories for item-based combo deals
   const dealItemCategories = (cond.itemIds || []).map(id => {
     const item = (menuItems || []).find(m => m.id === id);
     return item ? (item.category || '').toLowerCase() : '';
@@ -1334,38 +1400,44 @@ function getDealMeta(deal) {
     return item ? item.name.toLowerCase() : '';
   });
 
-  const isGyro = dealItemNames.some(n => n.includes('gyro')) ||
+  const isGyro = !isOrderLevel && (dealItemNames.some(n => n.includes('gyro')) ||
                  (deal.title || '').toLowerCase().includes('gyro') ||
-                 (deal.description || '').toLowerCase().includes('gyro');
+                 (deal.description || '').toLowerCase().includes('gyro'));
 
-  const isStreetBite = dealItemCategories.some(c => c.includes('street') || c.includes('bite') || c.includes('samosa') || c.includes('bolani')) ||
-                       dealItemNames.some(n => n.includes('samosa') || n.includes('bolani') || n.includes('street'));
+  const isStreetBite = !isOrderLevel && (dealItemCategories.some(c => c.includes('street') || c.includes('bite') || c.includes('samosa') || c.includes('bolani')) ||
+                       dealItemNames.some(n => n.includes('samosa') || n.includes('bolani') || n.includes('street')));
 
-  const isPlate = !isStreetBite && !isGyro &&
-                  (dealItemCategories.some(c => c.includes('plate') || c.includes('platter') || c.includes('kabob')) ||
-                   dealItemNames.some(n => n.includes('kabob') || n.includes('plate')));
+  const isPlate = !isOrderLevel && !isStreetBite && !isGyro;
 
-  let targetPlural, targetSingular;
+  let targetPlural = 'Plates';
+  let targetSingular = 'Plate';
   if (isGyro) {
-    targetPlural = 'Gyro Rice Bowls'; targetSingular = 'Gyro Rice Bowl';
+    targetPlural = 'Gyro Rice Bowls';
+    targetSingular = 'Gyro Rice Bowl';
   } else if (isStreetBite) {
-    targetPlural = 'Street Bites'; targetSingular = 'Street Bite';
-  } else {
-    targetPlural = 'Plates'; targetSingular = 'Plate';
+    targetPlural = 'Street Bites';
+    targetSingular = 'Street Bite';
+  } else if (isOrderLevel) {
+    targetPlural = 'Items';
+    targetSingular = 'Item';
   }
 
-  const reward = deal.reward || {};
   let rewardTitle = 'Soft Drink';
   let rewardHasVariants = true;
   if (reward.rewardItemIds && reward.rewardItemIds.length > 0) {
     const rItem = (menuItems || []).find(m => reward.rewardItemIds.includes(m.id));
     if (rItem) {
       rewardTitle = rItem.name;
-      rewardHasVariants = rItem.variants && rItem.variants.length > 0;
+      rewardHasVariants = Boolean(rItem.variants && rItem.variants.length > 0);
     }
+  } else if (isOrderLevel) {
+    rewardTitle = discountLabel;
+    rewardHasVariants = false;
   }
 
   return {
+    isOrderLevel,
+    minSpend,
     reqQty,
     isGyro,
     isStreetBite,
@@ -1373,22 +1445,28 @@ function getDealMeta(deal) {
     targetPlural,
     targetSingular,
     rewardTitle,
-    rewardHasVariants
+    rewardHasVariants,
+    discountType,
+    discountValue,
+    discountLabel
   };
 }
 
 function renderDealsGrid() {
-  const dealsToRender = activeDeals.filter(d => d.showOnSite);
+  const dealsToRender = activeDeals.filter(d => d.showOnSite && d.active !== false);
   const sections = document.querySelectorAll('.deals-section');
+  const grids = document.querySelectorAll('#deals-grid');
   
   if (dealsToRender.length === 0) {
+    grids.forEach(g => { g.innerHTML = ''; });
     sections.forEach(s => s.style.display = 'none');
     return;
   }
 
   sections.forEach(s => s.style.display = 'block');
   
-  const grids = document.querySelectorAll('#deals-grid');
+  const currentCartSubtotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+
   grids.forEach(grid => {
     grid.innerHTML = '';
     dealsToRender.forEach(deal => {
@@ -1396,40 +1474,76 @@ function renderDealsGrid() {
       card.className = 'promo-card';
       card.onclick = (e) => handleDealClick(deal.id, e);
       
-      const badgeText = deal.badge || 'CHEF\'S SPECIAL COMBO';
-      
+      const badgeText = deal.badge || (deal.conditions?.appliesToWholeOrder ? 'ORDER SPECIAL' : 'CHEF\'S SPECIAL COMBO');
       const meta = getDealMeta(deal);
+      
+      let topValueTag = '';
+      let featuresHtml = '';
+      let footerSub = '';
+      let btnHtml = '';
+
+      if (meta.isOrderLevel) {
+        topValueTag = `SAVE ${meta.discountLabel.replace(' OFF', '')}`;
+        featuresHtml = `
+          <div class="promo-feature-chip">
+            ${iconCard(15)}
+            <span>Orders Over $${meta.minSpend.toFixed(0)}</span>
+          </div>
+          <span class="promo-feature-plus">+</span>
+          <div class="promo-feature-chip promo-feature-free">
+            ${iconSparkle(15)}
+            <span>${meta.discountLabel}</span>
+          </div>
+        `;
+        footerSub = `Spend $${meta.minSpend.toFixed(0)}+ to get ${meta.discountLabel} automatically at checkout`;
+        const isQualified = currentCartSubtotal >= meta.minSpend && currentCartSubtotal > 0;
+        btnHtml = isQualified 
+          ? `<button type="button" class="promo-claim-btn promo-claimed" aria-label="Deal Active in Bag" onclick="handleDealClick('${deal.id}', event)">
+               <span>${iconCheck(13)} Active in Bag</span>
+             </button>`
+          : `<button type="button" class="promo-claim-btn" aria-label="Claim Deal: ${escapeHtml(deal.title)}" onclick="handleDealClick('${deal.id}', event)">
+               <span>Claim Deal</span>
+             </button>`;
+      } else {
+        topValueTag = `FREE ${escapeHtml(meta.rewardTitle.toUpperCase())}`;
+        featuresHtml = `
+          <div class="promo-feature-chip">
+            ${iconSkewer(15)}
+            <span>${meta.reqQty}x ${escapeHtml(meta.targetPlural)}</span>
+          </div>
+          <span class="promo-feature-plus">+</span>
+          <div class="promo-feature-chip promo-feature-free">
+            ${iconDrinkCan(15)}
+            <span>1x FREE ${escapeHtml(meta.rewardTitle)}</span>
+          </div>
+        `;
+        footerSub = meta.isStreetBite ? 'Includes 1 free ' + escapeHtml(meta.rewardTitle) : 'Includes basmati rice, salad &amp; house sauces';
+        btnHtml = `<button type="button" class="promo-claim-btn" aria-label="Claim Deal: ${escapeHtml(deal.title)}" onclick="handleDealClick('${deal.id}', event)">
+                     <span>Claim Deal</span>
+                   </button>`;
+      }
+
       card.innerHTML = `
         <div class="promo-top-bar">
           <div class="promo-badge-pill">
             <span class="promo-pulse-dot"></span>
             <span>${escapeHtml(badgeText)}</span>
           </div>
-          <div class="promo-value-tag">FREE ${escapeHtml(meta.rewardTitle.toUpperCase())}</div>
+          <div class="promo-value-tag">${escapeHtml(topValueTag)}</div>
         </div>
         <div class="promo-card-content">
           <h3 class="promo-title">${escapeHtml(deal.title)}</h3>
           <p class="promo-desc">${escapeHtml(deal.description || '')}</p>
           <div class="promo-features-grid">
-            <div class="promo-feature-chip">
-              ${iconSkewer(15)}
-              <span>${meta.reqQty}x ${escapeHtml(meta.targetPlural)}</span>
-            </div>
-            <span class="promo-feature-plus">+</span>
-            <div class="promo-feature-chip promo-feature-free">
-              ${iconDrinkCan(15)}
-              <span>1x FREE ${escapeHtml(meta.rewardTitle)}</span>
-            </div>
+            ${featuresHtml}
           </div>
         </div>
         <div class="promo-card-footer">
           <div class="promo-footer-info">
-            <span class="promo-status-label">Online Exclusive Combo</span>
-            <span class="promo-savings-sub">${meta.isStreetBite ? 'Includes 1 free ' + escapeHtml(meta.rewardTitle) : 'Includes basmati rice, salad &amp; house sauces'}</span>
+            <span class="promo-status-label">${meta.isOrderLevel ? 'Online Order Promotion' : 'Online Exclusive Combo'}</span>
+            <span class="promo-savings-sub">${footerSub}</span>
           </div>
-          <button type="button" class="promo-claim-btn" aria-label="Claim Deal: ${escapeHtml(deal.title)}" onclick="handleDealClick('${deal.id}', event)">
-            <span>Claim Deal</span>
-          </button>
+          ${btnHtml}
         </div>
       `;
       grid.appendChild(card);
@@ -1477,9 +1591,9 @@ function ensureDealModal() {
             </div>
           </div>
 
-          <div class="deal-builder-section">
+          <div class="deal-builder-section" id="deal-step1-section">
             <div class="deal-section-title">
-              <span class="step-badge">1</span>
+              <span class="step-badge" id="deal-step1-badge">1</span>
               <div>
                 <h3 class="step-heading" id="deal-modal-step1-heading">Select Your Qualifying Items</h3>
                 <span class="step-subheading" id="deal-modal-step1-subheading">Mix &amp; match your favorites for this special promotion</span>
@@ -1488,7 +1602,7 @@ function ensureDealModal() {
             <div id="deal-qualifying-items-container" class="deal-plates-list"></div>
           </div>
 
-          <div class="deal-builder-section">
+          <div class="deal-builder-section" id="deal-step2-section">
             <div class="deal-section-title">
               <span class="step-badge step-badge-free">${iconSparkle(13)}</span>
               <div style="display: flex; align-items: center; gap: 8px;">
@@ -1502,13 +1616,13 @@ function ensureDealModal() {
         
         <div class="item-modal-footer">
           <div>
-            <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: #71717a;">Total Bundle</div>
+            <div id="deal-modal-footer-label" style="font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: #71717a;">Total Bundle</div>
             <div style="display: flex; align-items: baseline; gap: 8px;">
               <span id="deal-modal-total-price" class="deal-footer-price">$0.00</span>
               <span id="deal-modal-orig-price" style="font-size: 14px; color: #71717a; text-decoration: line-through; display: none;"></span>
             </div>
           </div>
-          <button id="deal-modal-add-btn" class="deal-submit-btn" disabled onclick="addDealToCart()">
+          <button id="deal-modal-add-btn" class="deal-submit-btn" disabled onclick="handleDealModalAction()">
             Select 2 plates to claim
           </button>
         </div>
@@ -1516,11 +1630,17 @@ function ensureDealModal() {
     </div>
   `;
   document.body.appendChild(modal);
+  const addBtn = modal.querySelector('#deal-modal-add-btn');
+  if (addBtn) {
+    addBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      handleDealModalAction();
+    });
+  }
   return modal;
 }
 
 function openDealModal(dealId) {
-  // If menu items are not ready yet, retry in 250ms
   if (!menuItems || menuItems.length === 0) {
     setTimeout(() => openDealModal(dealId), 250);
     return;
@@ -1539,187 +1659,298 @@ function openDealModal(dealId) {
   const modal = ensureDealModal();
   if (!modal) return;
 
-  // Set Hero & Header Info
+  const meta = getDealMeta(deal);
+  const cond = deal.conditions || {};
+  const reward = deal.reward || {};
+
+  // Hero & Header Info
   const heroTitle = document.getElementById('deal-modal-hero-title');
   if (heroTitle) heroTitle.textContent = deal.title;
 
   const heroBadge = document.getElementById('deal-modal-badge');
-  if (heroBadge) heroBadge.textContent = deal.badge || 'EXCLUSIVE DEAL';
+  if (heroBadge) heroBadge.textContent = deal.badge || (meta.isOrderLevel ? '$5 OFF DEAL' : 'EXCLUSIVE DEAL');
 
-  // Update hero saving pill dynamically
   const savingPill = document.querySelector('.deal-hero-saving-pill');
   if (savingPill) {
-    const rewardVal = (deal.reward || {}).value;
-    if (rewardVal) {
-      savingPill.textContent = `SAVE $${Number(rewardVal).toFixed(2)}`;
+    if (meta.isOrderLevel) {
+      savingPill.textContent = `SAVE ${meta.discountLabel.replace(' OFF', '')}`;
       savingPill.style.display = '';
     } else {
-      savingPill.style.display = 'none';
+      const rewardVal = (deal.reward || {}).value;
+      if (rewardVal) {
+        savingPill.textContent = `SAVE $${Number(rewardVal).toFixed(2)}`;
+        savingPill.style.display = '';
+      } else {
+        savingPill.style.display = 'none';
+      }
     }
   }
 
   const descEl = document.getElementById('deal-modal-desc');
   if (descEl) descEl.textContent = deal.description || '';
 
-  const meta = getDealMeta(deal);
-  const cond = deal.conditions || {};
-  const reqQty = cond.minQty || 2;
-
-  // Set Dynamic Hero Perks
+  // Dynamic Hero Perks
   const perksEl = document.getElementById('deal-modal-perks');
   if (perksEl) {
-    // Only show the rice/salad perk for gyro or plate deals, not street bites
-    const riceAndSaladPerk = (!meta.isStreetBite)
-      ? `<div class="deal-hero-perk-item">
+    if (meta.isOrderLevel) {
+      perksEl.innerHTML = `
+        <div class="deal-hero-perk-item">
           <span class="perk-check">${iconCheck(13)}</span>
-          <span>Includes Fragrant Basmati Rice, Fresh Salad &amp; House Sauces</span>
-         </div>`
-      : '';
-    perksEl.innerHTML = `
-      <div class="deal-hero-perk-item">
-        <span class="perk-check">${iconCheck(13)}</span>
-        <span>${meta.reqQty} ${escapeHtml(meta.targetPlural)}</span>
-      </div>
-      <div class="deal-hero-perk-item">
-        <span class="perk-check">${iconCheck(13)}</span>
-        <span>1 Complimentary ${escapeHtml(meta.rewardTitle)}</span>
-      </div>
-      ${riceAndSaladPerk}
-    `;
-  }
-
-  // Set Step 1 Headings
-  const step1Heading = document.getElementById('deal-modal-step1-heading');
-  if (step1Heading) step1Heading.textContent = `Select Your ${meta.reqQty} ${meta.targetPlural}`;
-
-  const step1Sub = document.getElementById('deal-modal-step1-subheading');
-  if (step1Sub) step1Sub.textContent = `Mix & match your favorite freshly-crafted ${meta.targetPlural.toLowerCase()}`;
-
-  // Extract Qualifying Plates - Strict Priority:
-  const eligiblePlates = menuItems.filter(item => {
-    if (item.hidden) return false;
-    // 1. If specific item IDs are configured, ONLY those items qualify!
-    if (cond.itemIds && cond.itemIds.length > 0) {
-      return cond.itemIds.includes(item.id);
-    }
-    // 2. Otherwise match configured categories
-    const cat = (item.category || '').toLowerCase();
-    if (cond.categoryIds && cond.categoryIds.length > 0) {
-      return cond.categoryIds.some(c => c.toLowerCase() === cat);
-    }
-    // 3. Fallback
-    return cat.includes('plate') || cat.includes('platter') || cat.includes('gyro') || cat.includes('kabob');
-  });
-
-  // Extract Reward Item (Drink)
-  const reward = deal.reward || {};
-  let rewardItem = null;
-  if (reward.rewardItemIds && reward.rewardItemIds.length > 0) {
-    rewardItem = menuItems.find(m => reward.rewardItemIds.includes(m.id));
-  }
-  if (!rewardItem) {
-    rewardItem = menuItems.find(m => m.name.toLowerCase().includes('soft drink')) || menuItems.find(m => (m.category || '').toLowerCase().includes('drink'));
-  }
-
-  // Pre-select 1 of the first eligible plate so the user is 1 tap away
-  if (eligiblePlates.length > 0 && reqQty > 0) {
-    dealSelectedPlates[eligiblePlates[0].id] = 1;
-  }
-
-  // Render Qualifying Items (Step 1)
-  const platesContainer = document.getElementById('deal-qualifying-items-container');
-  if (platesContainer) {
-    platesContainer.innerHTML = eligiblePlates.map(plate => {
-      const imgHtml = plate.img 
-        ? `<img src="${plate.img}" alt="" class="deal-item-thumb" onerror="this.onerror=null; this.style.display='none'; const fb = this.nextElementSibling; if(fb) fb.style.display='flex';">
-           <div class="deal-item-thumb" style="display:none;align-items:center;justify-content:center;background:#18181b;color:var(--accent);">${iconSkewer(22)}</div>`
-        : `<div class="deal-item-thumb" style="display:flex;align-items:center;justify-content:center;background:#18181b;color:var(--accent);">${iconSkewer(22)}</div>`;
-      
-      const currentQty = dealSelectedPlates[plate.id] || 0;
-      return `
-        <div class="deal-item-card ${currentQty > 0 ? 'has-qty' : ''}" id="deal-plate-row-${plate.id}">
-          <div style="display: flex; align-items: center; gap: 14px; min-width: 0;">
-            ${imgHtml}
-            <div style="min-width: 0;">
-              <div style="font-weight: 700; font-size: 15px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                ${escapeHtml(plate.name)}
-              </div>
-              <div style="display: flex; align-items: center; gap: 8px; margin-top: 2px;">
-                <span style="font-size: 14px; color: var(--accent); font-family: 'Barlow Condensed'; font-weight: 700;">
-                  $${(plate.price || 0).toFixed(2)}
-                </span>
-                ${(!meta.isStreetBite) ? '<span style="font-size: 11px; color: #71717a;">• Served with rice &amp; salad</span>' : ''}
-              </div>
-            </div>
-          </div>
-          <div class="deal-item-counter">
-            <button type="button" class="deal-counter-btn" onclick="adjustDealPlateQty('${plate.id}', -1)" aria-label="Decrease quantity">${iconMinus(13)}</button>
-            <span class="deal-counter-val" id="deal-qty-${plate.id}">${currentQty}</span>
-            <button type="button" class="deal-counter-btn" onclick="adjustDealPlateQty('${plate.id}', 1)" aria-label="Increase quantity">${iconPlus(13)}</button>
-          </div>
+          <span>Orders Over $${meta.minSpend.toFixed(0)}</span>
         </div>
-      `;
-    }).join('');
-  }
-
-  // Render Reward Section (Step 2)
-  const rewardContainer = document.getElementById('deal-reward-items-container');
-  if (rewardContainer) {
-    if (rewardItem && rewardItem.variants && rewardItem.variants.length > 0) {
-      // Has variants — show flavor picker grid
-      const flavors = rewardItem.variants.map(v => v.name);
-      dealSelectedRewardVariant = flavors[0];
-      rewardContainer.innerHTML = `
-        <div class="deal-flavor-grid">
-          ${flavors.map(flavor => `
-            <div class="deal-flavor-card ${flavor === dealSelectedRewardVariant ? 'selected' : ''}" onclick="selectDealReward('${flavor}')">
-              <div class="deal-radio-circle">
-                <span class="deal-radio-dot"></span>
-              </div>
-              <div>
-                <div class="flavor-name">${escapeHtml(flavor)}</div>
-                <div class="flavor-free-tag">FREE INCLUDED</div>
-              </div>
-            </div>
-          `).join('')}
+        <div class="deal-hero-perk-item">
+          <span class="perk-check">${iconCheck(13)}</span>
+          <span>Automatic ${escapeHtml(meta.discountLabel)} at Checkout</span>
+        </div>
+        <div class="deal-hero-perk-item">
+          <span class="perk-check">${iconCheck(13)}</span>
+          <span>Valid Across Entire Afghan Menu</span>
         </div>
       `;
     } else {
-      // No variants — show single free-item confirmation card (e.g. Bigi's Doogh)
-      const rewardName = rewardItem ? rewardItem.name : 'Free Item';
-      dealSelectedRewardVariant = rewardName;
-      rewardContainer.innerHTML = `
-        <div class="deal-flavor-card selected" style="cursor: default; pointer-events: none;">
-          <div class="deal-radio-circle">
-            <span class="deal-radio-dot"></span>
-          </div>
-          <div>
-            <div class="flavor-name">${escapeHtml(rewardName)}</div>
-            <div class="flavor-free-tag">FREE INCLUDED</div>
-          </div>
+      const riceAndSaladPerk = (!meta.isStreetBite)
+        ? `<div class="deal-hero-perk-item">
+            <span class="perk-check">${iconCheck(13)}</span>
+            <span>Includes Fragrant Basmati Rice, Fresh Salad &amp; House Sauces</span>
+           </div>`
+        : '';
+      perksEl.innerHTML = `
+        <div class="deal-hero-perk-item">
+          <span class="perk-check">${iconCheck(13)}</span>
+          <span>${meta.reqQty} ${escapeHtml(meta.targetPlural)}</span>
         </div>
+        <div class="deal-hero-perk-item">
+          <span class="perk-check">${iconCheck(13)}</span>
+          <span>1 Complimentary ${escapeHtml(meta.rewardTitle)}</span>
+        </div>
+        ${riceAndSaladPerk}
       `;
     }
   }
 
-  // Also update step 2 heading to match actual reward item
-  const step2Heading = document.getElementById('deal-modal-step2-heading');
-  if (step2Heading) {
-    step2Heading.textContent = meta.rewardHasVariants ? 'Choose Your Free Drink' : `Your Free ${meta.rewardTitle}`;
+  const step1Section = document.getElementById('deal-step1-section');
+  const step2Section = document.getElementById('deal-step2-section');
+  const step1Heading = document.getElementById('deal-modal-step1-heading');
+  const step1Sub = document.getElementById('deal-modal-step1-subheading');
+  const step1Badge = document.getElementById('deal-step1-badge');
+  const platesContainer = document.getElementById('deal-qualifying-items-container');
+
+  if (meta.isOrderLevel) {
+    // Hide Step 2 completely (no free drink section for order spend discount!)
+    if (step2Section) step2Section.style.display = 'none';
+
+    if (step1Badge) step1Badge.innerHTML = iconSparkle(13);
+    if (step1Heading) step1Heading.textContent = `Add Popular Items to Reach $${meta.minSpend.toFixed(0)}`;
+    if (step1Sub) step1Sub.textContent = `Tap + to add fresh Afghan specialties directly to your bag`;
+
+    // Render Popular / Qualifying items for quick addition
+    const popularItems = menuItems.filter(item => !item.hidden);
+    if (platesContainer) {
+      platesContainer.innerHTML = popularItems.map(plate => {
+        const imgHtml = plate.img 
+          ? `<img src="${plate.img}" alt="" class="deal-item-thumb" onerror="this.onerror=null; this.style.display='none'; const fb = this.nextElementSibling; if(fb) fb.style.display='flex';">
+             <div class="deal-item-thumb" style="display:none;align-items:center;justify-content:center;background:#18181b;color:var(--accent);">${iconSkewer(22)}</div>`
+          : `<div class="deal-item-thumb" style="display:flex;align-items:center;justify-content:center;background:#18181b;color:var(--accent);">${iconSkewer(22)}</div>`;
+        
+        const currentCountInCart = cart.filter(c => c.id === plate.id).reduce((sum, c) => sum + c.qty, 0);
+
+        return `
+          <div class="deal-item-card ${currentCountInCart > 0 ? 'has-qty' : ''}" id="deal-plate-row-${plate.id}">
+            <div style="display: flex; align-items: center; gap: 14px; min-width: 0;">
+              ${imgHtml}
+              <div style="min-width: 0;">
+                <div style="font-weight: 700; font-size: 15px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                  ${escapeHtml(plate.name)}
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; margin-top: 2px;">
+                  <span style="font-size: 14px; color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700;">
+                    $${(plate.price || 0).toFixed(2)}
+                  </span>
+                  <span style="font-size: 11px; color: #71717a;">${escapeHtml(plate.category || 'Specialty')}</span>
+                </div>
+              </div>
+            </div>
+            <div class="deal-item-counter">
+              <button type="button" class="deal-counter-btn" onclick="adjustQuickItemQty('${plate.id}', -1)" aria-label="Decrease quantity">${iconMinus(13)}</button>
+              <span class="deal-counter-val" id="quick-qty-${plate.id}">${currentCountInCart}</span>
+              <button type="button" class="deal-counter-btn" onclick="adjustQuickItemQty('${plate.id}', 1)" aria-label="Increase quantity">${iconPlus(13)}</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+  } else {
+    // Show Step 2 for Combo / Free Gift deals
+    if (step2Section) step2Section.style.display = 'block';
+
+    if (step1Badge) step1Badge.textContent = '1';
+    if (step1Heading) step1Heading.textContent = `Select Your ${meta.reqQty} ${meta.targetPlural}`;
+    if (step1Sub) step1Sub.textContent = `Mix & match your favorite freshly-crafted ${meta.targetPlural.toLowerCase()}`;
+
+    // Extract Qualifying Plates - Strict Priority:
+    const eligiblePlates = menuItems.filter(item => {
+      if (item.hidden) return false;
+      if (cond.itemIds && cond.itemIds.length > 0) {
+        return cond.itemIds.includes(item.id);
+      }
+      const cat = (item.category || '').toLowerCase();
+      if (cond.categoryIds && cond.categoryIds.length > 0) {
+        return cond.categoryIds.some(c => c.toLowerCase() === cat);
+      }
+      return cat.includes('plate') || cat.includes('platter') || cat.includes('gyro') || cat.includes('kabob');
+    });
+
+    // Pre-select 1 of the first eligible plate so the user is 1 tap away
+    if (eligiblePlates.length > 0 && meta.reqQty > 0) {
+      dealSelectedPlates[eligiblePlates[0].id] = 1;
+    }
+
+    if (platesContainer) {
+      platesContainer.innerHTML = eligiblePlates.map(plate => {
+        const imgHtml = plate.img 
+          ? `<img src="${plate.img}" alt="" class="deal-item-thumb" onerror="this.onerror=null; this.style.display='none'; const fb = this.nextElementSibling; if(fb) fb.style.display='flex';">
+             <div class="deal-item-thumb" style="display:none;align-items:center;justify-content:center;background:#18181b;color:var(--accent);">${iconSkewer(22)}</div>`
+          : `<div class="deal-item-thumb" style="display:flex;align-items:center;justify-content:center;background:#18181b;color:var(--accent);">${iconSkewer(22)}</div>`;
+        
+        const currentQty = dealSelectedPlates[plate.id] || 0;
+        return `
+          <div class="deal-item-card ${currentQty > 0 ? 'has-qty' : ''}" id="deal-plate-row-${plate.id}">
+            <div style="display: flex; align-items: center; gap: 14px; min-width: 0;">
+              ${imgHtml}
+              <div style="min-width: 0;">
+                <div style="font-weight: 700; font-size: 15px; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                  ${escapeHtml(plate.name)}
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px; margin-top: 2px;">
+                  <span style="font-size: 14px; color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700;">
+                    $${(plate.price || 0).toFixed(2)}
+                  </span>
+                  ${(!meta.isStreetBite) ? '<span style="font-size: 11px; color: #71717a;">• Served with rice &amp; salad</span>' : ''}
+                </div>
+              </div>
+            </div>
+            <div class="deal-item-counter">
+              <button type="button" class="deal-counter-btn" onclick="adjustDealPlateQty('${plate.id}', -1)" aria-label="Decrease quantity">${iconMinus(13)}</button>
+              <span class="deal-counter-val" id="deal-qty-${plate.id}">${currentQty}</span>
+              <button type="button" class="deal-counter-btn" onclick="adjustDealPlateQty('${plate.id}', 1)" aria-label="Increase quantity">${iconPlus(13)}</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // Step 2 Reward Items
+    const rewardContainer = document.getElementById('deal-reward-items-container');
+    let rewardItem = null;
+    if (reward.rewardItemIds && reward.rewardItemIds.length > 0) {
+      rewardItem = menuItems.find(m => reward.rewardItemIds.includes(m.id));
+    }
+    if (!rewardItem) {
+      rewardItem = menuItems.find(m => m.name.toLowerCase().includes('soft drink')) || menuItems.find(m => (m.category || '').toLowerCase().includes('drink'));
+    }
+
+    if (rewardContainer) {
+      if (rewardItem && rewardItem.variants && rewardItem.variants.length > 0) {
+        const flavors = rewardItem.variants.map(v => v.name);
+        dealSelectedRewardVariant = flavors[0];
+        rewardContainer.innerHTML = `
+          <div class="deal-flavor-grid">
+            ${flavors.map(flavor => `
+              <div class="deal-flavor-card ${flavor === dealSelectedRewardVariant ? 'selected' : ''}" onclick="selectDealReward('${flavor}')">
+                <div class="deal-radio-circle">
+                  <span class="deal-radio-dot"></span>
+                </div>
+                <div>
+                  <div class="flavor-name">${escapeHtml(flavor)}</div>
+                  <div class="flavor-free-tag">FREE INCLUDED</div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        `;
+      } else {
+        const rewardName = rewardItem ? rewardItem.name : 'Free Item';
+        dealSelectedRewardVariant = rewardName;
+        rewardContainer.innerHTML = `
+          <div class="deal-flavor-card selected" style="cursor: default; pointer-events: none;">
+            <div class="deal-radio-circle">
+              <span class="deal-radio-dot"></span>
+            </div>
+            <div>
+              <div class="flavor-name">${escapeHtml(rewardName)}</div>
+              <div class="flavor-free-tag">FREE INCLUDED</div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    const step2Heading = document.getElementById('deal-modal-step2-heading');
+    if (step2Heading) {
+      step2Heading.textContent = meta.rewardHasVariants ? 'Choose Your Free Drink' : `Your Free ${meta.rewardTitle}`;
+    }
   }
 
   updateDealModalState();
   modal.style.display = 'flex';
 }
 
+function adjustQuickItemQty(itemId, delta) {
+  const item = menuItems.find(m => m.id === itemId);
+  if (!item) return;
+
+  const cartKey = `${item.id}||`;
+  const existingIndex = cart.findIndex(c => c.cartKey === cartKey);
+
+  if (delta > 0) {
+    if (existingIndex !== -1) {
+      cart[existingIndex].qty += 1;
+    } else {
+      cart.push({
+        ...item,
+        cartKey: cartKey,
+        qty: 1,
+        price: item.price,
+        originalPrice: item.price,
+        selectedVariant: '',
+        selectedAddOns: [],
+        isMeal: false
+      });
+    }
+  } else if (delta < 0) {
+    if (existingIndex !== -1) {
+      cart[existingIndex].qty -= 1;
+      if (cart[existingIndex].qty <= 0) {
+        cart.splice(existingIndex, 1);
+      }
+    }
+  }
+
+  saveCart();
+  updateCartUI();
+  updateDealModalState();
+
+  const itemQtyEl = document.getElementById(`quick-qty-${itemId}`);
+  const currentCount = cart.filter(c => c.id === itemId).reduce((sum, c) => sum + c.qty, 0);
+  if (itemQtyEl) {
+    itemQtyEl.textContent = currentCount;
+  }
+  const itemRow = document.getElementById(`deal-plate-row-${itemId}`);
+  if (itemRow) {
+    if (currentCount > 0) itemRow.classList.add('has-qty');
+    else itemRow.classList.remove('has-qty');
+  }
+}
+
 function adjustDealPlateQty(plateId, delta) {
   if (!currentDealItem) return;
-  const reqQty = currentDealItem.conditions?.minQty || 2;
+  const meta = getDealMeta(currentDealItem);
+  const reqQty = meta.reqQty || 2;
   const currentQty = dealSelectedPlates[plateId] || 0;
   const currentTotal = Object.values(dealSelectedPlates).reduce((a, b) => a + b, 0);
 
   if (delta > 0 && currentTotal >= reqQty) {
-    showToast(`You can select up to ${reqQty} plates for this deal`);
+    showToast(`You can select up to ${reqQty} ${meta.targetPlural.toLowerCase()} for this deal`);
     return;
   }
 
@@ -1730,7 +1961,6 @@ function adjustDealPlateQty(plateId, delta) {
     dealSelectedPlates[plateId] = nextQty;
   }
 
-  // Update UI row
   const qtyEl = document.getElementById(`deal-qty-${plateId}`);
   if (qtyEl) qtyEl.textContent = nextQty;
 
@@ -1738,12 +1968,6 @@ function adjustDealPlateQty(plateId, delta) {
   if (rowEl) {
     if (nextQty > 0) rowEl.classList.add('has-qty');
     else rowEl.classList.remove('has-qty');
-  }
-
-  // Also update step 2 heading to match actual reward item
-  const step2Heading = document.getElementById('deal-modal-step2-heading');
-  if (step2Heading) {
-    step2Heading.textContent = meta.rewardHasVariants ? 'Choose Your Free Drink' : `Your Free ${meta.rewardTitle}`;
   }
 
   updateDealModalState();
@@ -1759,19 +1983,13 @@ function selectDealReward(flavor) {
       card.classList.remove('selected');
     }
   });
-  // Also update step 2 heading to match actual reward item
-  const step2Heading = document.getElementById('deal-modal-step2-heading');
-  if (step2Heading) {
-    step2Heading.textContent = meta.rewardHasVariants ? 'Choose Your Free Drink' : `Your Free ${meta.rewardTitle}`;
-  }
 
   updateDealModalState();
 }
 
 function updateDealModalState() {
   if (!currentDealItem) return;
-  const reqQty = currentDealItem.conditions?.minQty || 2;
-  const totalSelected = Object.values(dealSelectedPlates).reduce((a, b) => a + b, 0);
+  const meta = getDealMeta(currentDealItem);
 
   const progressText = document.getElementById('deal-modal-progress-text');
   const progressCount = document.getElementById('deal-modal-progress-count');
@@ -1779,69 +1997,160 @@ function updateDealModalState() {
   const addBtn = document.getElementById('deal-modal-add-btn');
   const totalPriceEl = document.getElementById('deal-modal-total-price');
   const origPriceEl = document.getElementById('deal-modal-orig-price');
+  const footerLabel = document.getElementById('deal-modal-footer-label');
 
-  if (progressCount) {
-    progressCount.textContent = `${totalSelected} / ${reqQty} selected`;
-  }
+  if (meta.isOrderLevel) {
+    // ORDER-LEVEL DEAL LOGIC
+    const cartSubtotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+    const minSpend = meta.minSpend || 55;
+    const isUnlocked = cartSubtotal >= minSpend && cartSubtotal > 0;
+    const remaining = Math.max(0, minSpend - cartSubtotal);
 
-  // Calculate Subtotal for selected plates
-  let platesTotal = 0;
-  Object.keys(dealSelectedPlates).forEach(id => {
-    const count = dealSelectedPlates[id];
-    const plate = menuItems.find(m => m.id === id);
-    if (plate) {
-      platesTotal += (plate.price || 0) * count;
+    if (footerLabel) footerLabel.textContent = 'Current Bag Total';
+    if (totalPriceEl) totalPriceEl.textContent = `$${cartSubtotal.toFixed(2)}`;
+
+    if (origPriceEl) {
+      origPriceEl.style.display = 'inline';
+      if (isUnlocked) {
+        origPriceEl.style.textDecoration = 'none';
+        origPriceEl.style.color = '#4ade80';
+        origPriceEl.textContent = `(${meta.discountLabel} Active)`;
+      } else {
+        origPriceEl.style.textDecoration = 'none';
+        origPriceEl.style.color = '#71717a';
+        origPriceEl.textContent = `(Unlocks at $${minSpend.toFixed(2)})`;
+      }
     }
-  });
 
-  if (totalPriceEl) {
-    totalPriceEl.textContent = `$${platesTotal.toFixed(2)}`;
-  }
-  if (origPriceEl) {
-    if (platesTotal > 0) {
-      // Use reward.value from Firestore if available, otherwise use reward item's actual price
-      const rewardVal = currentDealItem.reward?.value;
-      const savings = rewardVal ? Number(rewardVal) : (() => {
-        const rewardItemId = (currentDealItem.reward?.rewardItemIds || [])[0];
-        const ri = rewardItemId ? (menuItems || []).find(m => m.id === rewardItemId) : null;
-        return ri ? (ri.price || 0) : 0;
-      })();
-      if (savings > 0) {
-        origPriceEl.style.display = 'inline';
-        origPriceEl.textContent = `$${(platesTotal + savings).toFixed(2)}`;
+    if (progressCount) {
+      progressCount.textContent = `$${cartSubtotal.toFixed(2)} / $${minSpend.toFixed(2)}`;
+    }
+
+    const fillPct = Math.min(100, Math.round((cartSubtotal / minSpend) * 100));
+    if (stepperFill) {
+      stepperFill.style.width = `${fillPct}%`;
+      if (isUnlocked) {
+        stepperFill.style.background = '#4ade80';
+        stepperFill.classList.add('completed');
+      } else {
+        stepperFill.style.background = 'var(--accent)';
+        stepperFill.classList.remove('completed');
+      }
+    }
+
+    if (isUnlocked) {
+      if (progressText) {
+        progressText.innerHTML = `<span style="color: #4ade80; display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">${iconCheck(14)} Deal Unlocked! ${meta.discountLabel} Applied in Bag</span>`;
+      }
+      if (addBtn) {
+        addBtn.disabled = false;
+        addBtn.className = 'deal-submit-btn deal-submit-btn-success';
+        addBtn.innerHTML = `<span>View Bag &amp; Checkout &rarr;</span>`;
+      }
+    } else {
+      if (progressText) {
+        progressText.innerHTML = `<span>Add $${remaining.toFixed(2)} more to unlock ${meta.discountLabel}</span>`;
+      }
+      if (addBtn) {
+        addBtn.disabled = false;
+        addBtn.className = 'deal-submit-btn';
+        addBtn.innerHTML = `<span>Add $${remaining.toFixed(2)} More — Keep Shopping</span>`;
+      }
+    }
+  } else {
+    // COMBO / BUNDLE DEAL LOGIC
+    const reqQty = meta.reqQty || 2;
+    const totalSelected = Object.values(dealSelectedPlates).reduce((a, b) => a + b, 0);
+
+    if (footerLabel) footerLabel.textContent = 'Total Bundle';
+
+    if (progressCount) {
+      progressCount.textContent = `${totalSelected} / ${reqQty} selected`;
+    }
+
+    let platesTotal = 0;
+    Object.keys(dealSelectedPlates).forEach(id => {
+      const count = dealSelectedPlates[id];
+      const plate = menuItems.find(m => m.id === id);
+      if (plate) {
+        platesTotal += (plate.price || 0) * count;
+      }
+    });
+
+    if (totalPriceEl) {
+      totalPriceEl.textContent = `$${platesTotal.toFixed(2)}`;
+    }
+    if (origPriceEl) {
+      if (platesTotal > 0) {
+        const rewardVal = currentDealItem.reward?.value;
+        const savings = rewardVal ? Number(rewardVal) : (() => {
+          const rewardItemId = (currentDealItem.reward?.rewardItemIds || [])[0];
+          const ri = rewardItemId ? (menuItems || []).find(m => m.id === rewardItemId) : null;
+          return ri ? (ri.price || 0) : 0;
+        })();
+        if (savings > 0) {
+          origPriceEl.style.display = 'inline';
+          origPriceEl.style.textDecoration = 'line-through';
+          origPriceEl.style.color = '#71717a';
+          origPriceEl.textContent = `$${(platesTotal + savings).toFixed(2)}`;
+        } else {
+          origPriceEl.style.display = 'none';
+        }
       } else {
         origPriceEl.style.display = 'none';
       }
+    }
+
+    const fillPct = Math.min(100, Math.round((totalSelected / reqQty) * 100));
+    if (stepperFill) {
+      stepperFill.style.width = `${fillPct}%`;
+      stepperFill.style.background = '#ffffff';
+      if (fillPct === 100) stepperFill.classList.add('completed');
+      else stepperFill.classList.remove('completed');
+    }
+
+    const isComplete = totalSelected === reqQty && dealSelectedRewardVariant;
+
+    if (isComplete) {
+      if (progressText) {
+        progressText.innerHTML = `<span style="color: #ffffff; display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">${iconCheck(14)} All ${reqQty} ${escapeHtml(meta.targetPlural)} Selected — Free ${escapeHtml(meta.rewardTitle)} Unlocked!</span>`;
+      }
+      if (addBtn) {
+        addBtn.disabled = false;
+        addBtn.className = 'deal-submit-btn';
+        addBtn.innerHTML = `Add Deal to Bag — $${platesTotal.toFixed(2)}`;
+      }
     } else {
-      origPriceEl.style.display = 'none';
+      const remaining = reqQty - totalSelected;
+      if (progressText) {
+        progressText.textContent = `Step 1: Choose ${remaining} more ${remaining > 1 ? meta.targetPlural : meta.targetSingular}`;
+      }
+      if (addBtn) {
+        addBtn.disabled = true;
+        addBtn.className = 'deal-submit-btn';
+        addBtn.textContent = `Select ${remaining} more to claim`;
+      }
     }
   }
+}
 
-  // Update Stepper Progress Bar Fill
-  const fillPct = Math.min(100, Math.round((totalSelected / reqQty) * 100));
-  if (stepperFill) {
-    stepperFill.style.width = `${fillPct}%`;
-    if (fillPct === 100) stepperFill.classList.add('completed');
-    else stepperFill.classList.remove('completed');
-  }
+function handleDealModalAction() {
+  if (!currentDealItem) return;
+  const meta = getDealMeta(currentDealItem);
 
-  const isComplete = totalSelected === reqQty && dealSelectedRewardVariant;
-
-  if (isComplete) {
-    const meta = getDealMeta(currentDealItem);
-    if (progressText) progressText.innerHTML = `<span style="color: #ffffff; display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">${iconCheck(14)} All ${reqQty} ${escapeHtml(meta.targetPlural)} Selected • Free ${escapeHtml(meta.rewardTitle)} Unlocked!</span>`;
-    if (addBtn) {
-      addBtn.disabled = false;
-      addBtn.innerHTML = `Add Deal to Bag — $${platesTotal.toFixed(2)}`;
+  if (meta.isOrderLevel) {
+    const cartSubtotal = cart.reduce((sum, item) => sum + (item.price * item.qty), 0);
+    const minSpend = meta.minSpend || 55;
+    if (cartSubtotal >= minSpend) {
+      closeDealModal();
+      if (typeof window.toggleCart === 'function') window.toggleCart(true);
+    } else {
+      closeDealModal();
+      const menuEl = document.getElementById('menu') || document.querySelector('.menu-section');
+      if (menuEl) menuEl.scrollIntoView({ behavior: 'smooth' });
     }
   } else {
-    const remaining = reqQty - totalSelected;
-    const meta = getDealMeta(currentDealItem);
-    if (progressText) progressText.textContent = `Step 1: Choose ${remaining} more ${remaining > 1 ? meta.targetPlural : meta.targetSingular}`;
-    if (addBtn) {
-      addBtn.disabled = true;
-      addBtn.innerHTML = `Select ${remaining} more to claim`;
-    }
+    addDealToCart();
   }
 }
 
@@ -1854,11 +2163,12 @@ function closeDealModal() {
 
 function addDealToCart() {
   if (!currentDealItem) return;
-  const reqQty = currentDealItem.conditions?.minQty || 2;
+  const meta = getDealMeta(currentDealItem);
+  const reqQty = meta.reqQty || 2;
   const totalSelected = Object.values(dealSelectedPlates).reduce((a, b) => a + b, 0);
 
   if (totalSelected !== reqQty) {
-    showToast(`Please select ${reqQty} plates to claim this deal`);
+    showToast(`Please select ${reqQty} ${meta.targetPlural.toLowerCase()} to claim this deal`);
     return;
   }
 
@@ -1899,7 +2209,6 @@ function addDealToCart() {
   }
 
   if (drinkItem) {
-    // If reward item has no variants (e.g. Bigi's Doogh), don't append variant to cart key
     const hasVariants = drinkItem.variants && drinkItem.variants.length > 0;
     const variant = hasVariants ? (dealSelectedRewardVariant || '') : '';
     const drinkKey = `${drinkItem.id}|${variant}|`;
@@ -1926,14 +2235,14 @@ function addDealToCart() {
   closeDealModal();
   updateCartUI();
   toggleCart(true);
-  showToast(`${dealTitle} added to bag with Free Drink!`);
+  showToast(`${dealTitle} added to bag!`);
 }
 
 // Attach listener to deal modal add button
 function attachDealModalAddBtn() {
   const dealAddBtn = document.getElementById('deal-modal-add-btn');
   if (dealAddBtn) {
-    dealAddBtn.addEventListener('click', addDealToCart);
+    dealAddBtn.addEventListener('click', handleDealModalAction);
   }
 }
 if (document.readyState === 'loading') {
@@ -1941,6 +2250,7 @@ if (document.readyState === 'loading') {
 } else {
   attachDealModalAddBtn();
 }
+
 
 // ─────────────────────────────────────────────────────────────────
 // CART LOGIC
@@ -2091,8 +2401,8 @@ function openItemModal(id) {
       const upgradeLabel = priceDiff > 0 ? `+$${priceDiff}` : 'FREE';
 
       const mealIconHtml = currentMealUpgrade.img 
-        ? `<img src="${currentMealUpgrade.img}" style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.2);" alt="Meal Upgrade">`
-        : `<div style="display:flex; align-items:center; justify-content:center; width:50px; height:50px; border-radius:8px; background:var(--surface); color:var(--accent);">${iconUtensils(24)}</div>`;
+        ? `<img src="${currentMealUpgrade.img}" style="width: 50px; height: 50px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border);" alt="Meal Upgrade">`
+        : `<div style="display:flex; align-items:center; justify-content:center; width:50px; height:50px; border-radius:8px; background:var(--surface); color:var(--accent); border: 1px solid var(--border);">${iconUtensils(24)}</div>`;
 
       mealContainer.innerHTML = `
         <label class="kiosk-meal-upgrade">
@@ -2112,6 +2422,66 @@ function openItemModal(id) {
       `;
     }
   }
+
+  // ── Spice Level Selector (Food items) ──
+  let spiceContainer = document.getElementById('item-modal-spice-container');
+  if (!spiceContainer) {
+    spiceContainer = document.createElement('div');
+    spiceContainer.id = 'item-modal-spice-container';
+    if (mealContainer && mealContainer.parentNode) {
+      mealContainer.parentNode.insertBefore(spiceContainer, mealContainer.nextSibling);
+    } else if (addContainer && addContainer.parentNode) {
+      addContainer.parentNode.insertBefore(spiceContainer, addContainer.nextSibling);
+    }
+  }
+  spiceContainer.innerHTML = '';
+
+  const isDrinkOrDessert = item.category === 'desserts & beverages' ||
+    ['firni', 'doogh', 'chai', 'tea', 'drink', 'water', 'baklava', 'soda'].some(d => (item.name || '').toLowerCase().includes(d));
+
+  if (!isDrinkOrDessert) {
+    spiceContainer.innerHTML = `
+      <div class="kiosk-option-group" id="item-modal-spice-group">
+        <div class="kiosk-option-title">Spice Level <span>Select One</span></div>
+        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;">
+          <label class="kiosk-card kiosk-spice-card" style="padding: 10px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; cursor: pointer;">
+            <input type="radio" name="modal_spice" value="Mild" checked class="kiosk-hidden-input" style="position: absolute; opacity: 0; pointer-events: none;">
+            <span style="font-size: 14px; font-weight: 700; color: var(--white); text-transform: uppercase;">Mild</span>
+            <span style="font-size: 11px; color: var(--gray);">Gentle</span>
+          </label>
+          <label class="kiosk-card kiosk-spice-card" style="padding: 10px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; cursor: pointer;">
+            <input type="radio" name="modal_spice" value="Medium" class="kiosk-hidden-input" style="position: absolute; opacity: 0; pointer-events: none;">
+            <span style="font-size: 14px; font-weight: 700; color: var(--white); text-transform: uppercase;">Medium</span>
+            <span style="font-size: 11px; color: var(--gray);">Balanced</span>
+          </label>
+          <label class="kiosk-card kiosk-spice-card" style="padding: 10px 6px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-align: center; cursor: pointer;">
+            <input type="radio" name="modal_spice" value="Spicy" class="kiosk-hidden-input" style="position: absolute; opacity: 0; pointer-events: none;">
+            <span style="font-size: 14px; font-weight: 700; color: #ff6a00; text-transform: uppercase;">Spicy</span>
+            <span style="font-size: 11px; color: var(--gray);">Fiery</span>
+          </label>
+        </div>
+      </div>
+    `;
+  }
+
+  // ── Special Instructions / Notes ──
+  let notesContainer = document.getElementById('item-modal-notes-container');
+  if (!notesContainer) {
+    notesContainer = document.createElement('div');
+    notesContainer.id = 'item-modal-notes-container';
+    if (spiceContainer && spiceContainer.parentNode) {
+      spiceContainer.parentNode.insertBefore(notesContainer, spiceContainer.nextSibling);
+    } else if (mealContainer && mealContainer.parentNode) {
+      mealContainer.parentNode.insertBefore(notesContainer, mealContainer.nextSibling);
+    }
+  }
+  notesContainer.innerHTML = `
+    <div class="kiosk-option-group" id="item-modal-notes-group" style="margin-top: 16px;">
+      <div class="kiosk-option-title">Special Instructions <span>Optional</span></div>
+      <textarea id="item-modal-notes-input" placeholder="e.g. sauce on side, extra crispy, no onions..." rows="2" maxlength="150" style="width: 100%; box-sizing: border-box; background: rgba(255,255,255,0.03); border: 2px solid var(--border); border-radius: 10px; color: var(--white); font-family: inherit; font-size: 13px; padding: 10px 12px; resize: none; outline: none; transition: border-color 0.2s;" onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'"></textarea>
+      <div style="font-size: 11px; color: var(--gray); text-align: right; margin-top: 4px;">Max 150 characters</div>
+    </div>
+  `;
 
   updateModalPrice();
   
@@ -2214,8 +2584,15 @@ function addConfiguredItemToCart() {
     finalPrice += mealUpgradeCost;
   }
 
+  const spiceRadio = document.querySelector('input[name="modal_spice"]:checked');
+  const selectedSpice = spiceRadio ? spiceRadio.value : '';
+  const notesInput = document.getElementById('item-modal-notes-input');
+  const specialInstructions = notesInput ? notesInput.value.trim().slice(0, 150) : '';
+
   const mealSuffix = isMealUpgrade ? '|MEAL' : '';
-  const cartKey = `${itemToAdd.id}|${variantText}|${addOnsText.join(',')}${mealSuffix}`;
+  const spiceSuffix = selectedSpice ? `|SPICE:${selectedSpice}` : '';
+  const notesSuffix = specialInstructions ? `|NOTE:${specialInstructions}` : '';
+  const cartKey = `${itemToAdd.id}|${variantText}|${addOnsText.join(',')}${mealSuffix}${spiceSuffix}${notesSuffix}`;
 
   const existing = cart.find(i => i.cartKey === cartKey);
   if (existing) {
@@ -2231,7 +2608,9 @@ function addConfiguredItemToCart() {
       selectedAddOns: addOnsText,
       isMeal: isMealUpgrade,
       mealUpgradeId: isMealUpgrade ? currentMealUpgrade.id : null,
-      mealUpgradeCost: mealUpgradeCost
+      mealUpgradeCost: mealUpgradeCost,
+      spiceLevel: selectedSpice,
+      specialInstructions: specialInstructions
     });
   }
   
@@ -2262,7 +2641,11 @@ window.addToCartDirect = (id, event) => {
       originalPrice: item.price,
       selectedVariant: '',
       selectedAddOns: [],
-      isMeal: false
+      isMeal: false,
+      mealUpgradeId: null,
+      mealUpgradeCost: 0,
+      spiceLevel: '',
+      specialInstructions: ''
     });
   }
   saveCart();
@@ -2413,17 +2796,26 @@ function updateCartUI() {
         : `<div class="cart-item-img" style="background: var(--surface); display: flex; align-items: center; justify-content: center; color: var(--gray);">${iconUtensils(16)}</div>`;
 
       let modsHtml = '';
+      if (item.isMeal) {
+        modsHtml += `<div style="font-size: 11.5px; color: var(--accent); margin-top: 3px; font-weight: 600;">• Meal Upgrade: Fries & Drink Included</div>`;
+      }
+      if (item.spiceLevel) {
+        modsHtml += `<div style="font-size: 11.5px; color: #ff6a00; margin-top: 2px; font-weight: 600;">• Spice: ${escapeHtml(item.spiceLevel)}</div>`;
+      }
       if (item.selectedVariant) {
-        modsHtml += `<div style="font-size: 12px; color: var(--gray); margin-top: 4px;">• ${escapeHtml(item.selectedVariant)}</div>`;
+        modsHtml += `<div style="font-size: 11.5px; color: var(--gray); margin-top: 2px;">• Option: ${escapeHtml(item.selectedVariant)}</div>`;
       }
       if (item.selectedAddOns && item.selectedAddOns.length > 0) {
-        modsHtml += `<div style="font-size: 12px; color: var(--gray); margin-top: 2px;">• ${item.selectedAddOns.map(a => escapeHtml(a)).join(', ')}</div>`;
+        modsHtml += `<div style="font-size: 11.5px; color: var(--gray); margin-top: 2px;">• Add-ons: ${item.selectedAddOns.map(a => escapeHtml(a)).join(', ')}</div>`;
+      }
+      if (item.specialInstructions) {
+        modsHtml += `<div style="font-size: 11.5px; color: var(--gray); margin-top: 2px; font-style: italic;">• Note: ${escapeHtml(item.specialInstructions)}</div>`;
       }
       if (item.isLoyaltyReward) {
         modsHtml += `<div style="font-size: 11px; font-weight: 700; color: #ffffff; background: rgba(255, 255, 255, 0.08); border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 4px; padding: 2px 6px; display: inline-flex; align-items: center; gap: 4px; margin-top: 4px;">${iconGift(13)} Loyalty Reward (FREE)</div>`;
       }
 
-      const displayTitle = item.isMeal ? `${item.name} (Meal Upgrade)` : item.name;
+      const displayTitle = item.isMeal ? `${item.name} [MEAL UPGRADE]` : item.name;
       const itemPrice = parseFloat(item.price) || 0;
       const itemQty = Math.max(1, parseInt(item.qty, 10) || 1);
       const lineTotal = itemPrice * itemQty;
@@ -2463,7 +2855,7 @@ function updateCartUI() {
       dealsContainer.style.paddingTop = '16px';
       dealsContainer.style.borderTop = '1px dashed var(--border)';
       
-      let dealsHtml = `<div style="font-size: 12px; font-family: 'Barlow Condensed'; letter-spacing: 1px; color: var(--accent); margin-bottom: 8px;">APPLIED PROMOTIONS</div>`;
+      let dealsHtml = `<div style="font-size: 12px; font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: 1px; color: var(--accent); margin-bottom: 8px;">APPLIED PROMOTIONS</div>`;
       evalResult.appliedDeals.forEach(deal => {
         dealsHtml += `
           <div style="display: flex; justify-content: space-between; font-size: 14px; margin-bottom: 4px; color: var(--accent); align-items: center;">
@@ -2670,6 +3062,13 @@ window.openPaymentModal = async () => {
     return;
   }
 
+  const customerPhoneDigits = customerPhone.replace(/\D/g, '');
+  if (customerPhoneDigits.length < 10) {
+    showToast('Please enter a valid 10-digit phone number.');
+    phoneInput?.focus();
+    return;
+  }
+
   // Validate pickup selection
   let pickupPayload;
   try {
@@ -2716,16 +3115,22 @@ window.openPaymentModal = async () => {
   function updateModalTotal() {
     const tipInput = document.getElementById('tip-input');
     const tip = parseFloat(tipInput?.value || '0') || 0;
-    const safeTip = Math.min(tip, 100); // client-side cap matches server cap
+    const safeTip = Math.min(Math.max(tip, 0), 100); // client-side cap matches server cap
     const total = discountedSubtotal + tax + safeTip;
     document.getElementById('modal-subtotal').textContent = `$${subtotal.toFixed(2)}`;
     if (document.getElementById('modal-discount')) {
       document.getElementById('modal-discount').textContent = `-$${discountAmount.toFixed(2)}`;
     }
     document.getElementById('modal-tax').textContent = `$${tax.toFixed(2)}`;
-    document.getElementById('modal-tip-display').textContent = `$${safeTip.toFixed(2)}`;
+    const tipDisplay = document.getElementById('modal-tip-display');
+    if (tipDisplay) {
+      tipDisplay.textContent = `$${safeTip.toFixed(2)}`;
+    }
     document.getElementById('modal-total').textContent = `$${total.toFixed(2)}`;
-    document.getElementById('pay-total').textContent = `$${total.toFixed(2)}`;
+    const payTotalEl = document.getElementById('pay-total');
+    if (payTotalEl) {
+      payTotalEl.textContent = `$${total.toFixed(2)}`;
+    }
     if (currentPaymentRequest && typeof currentPaymentRequest.update === 'function') {
       try {
         currentPaymentRequest.update({
@@ -2737,6 +3142,31 @@ window.openPaymentModal = async () => {
       } catch (e) {}
     }
   }
+
+  window.selectTipPreset = function(pct, btn) {
+    const tipInput = document.getElementById('tip-input');
+    if (!tipInput) return;
+    document.querySelectorAll('.tip-preset-btn').forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    
+    if (pct === 0) {
+      tipInput.value = '';
+    } else {
+      const tipVal = Math.round(discountedSubtotal * (pct / 100) * 100) / 100;
+      tipInput.value = tipVal.toFixed(2);
+    }
+    updateModalTotal();
+  };
+
+  window.handleCustomTip = function(input) {
+    document.querySelectorAll('.tip-preset-btn').forEach(b => b.classList.remove('active'));
+    const val = parseFloat(input?.value || '0');
+    if (val === 0 || !input?.value) {
+      const noTipBtn = document.querySelector('.tip-preset-btn[data-tip-pct="0"]');
+      if (noTipBtn) noTipBtn.classList.add('active');
+    }
+    updateModalTotal();
+  };
 
   summaryEl.innerHTML = `
     <div style="margin-bottom: 16px; max-height: 200px; overflow-y: auto; padding-right: 8px;" class="custom-scrollbar">
@@ -2759,19 +3189,25 @@ window.openPaymentModal = async () => {
         <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 14px; color: var(--gray);">
           <span>Tax (10.25%)</span><span id="modal-tax">$${tax.toFixed(2)}</span>
         </div>
-        <div style="display: flex; align-items: center; justify-content: space-between; padding: 6px 0; font-size: 14px; color: var(--gray);">
-          <span>Tip</span>
-          <div style="display: flex; align-items: center; gap: 6px;">
-            <span style="color: var(--gray);">$</span>
-            <input id="tip-input" type="number" min="0" max="100" step="0.50" placeholder="0.00"
-              style="width: 70px; background: var(--surface); border: 1px solid var(--border); padding: 6px 8px; color: var(--white); font-family: 'Outfit'; font-size: 14px; border-radius: 4px; text-align: right;"
-              oninput="if(typeof updateModalTotal==='function') updateModalTotal()">
+        <div class="checkout-tip-section">
+          <div class="checkout-tip-header">
+            <span class="checkout-tip-title">Add Tip</span>
+            <span id="modal-tip-display" class="checkout-tip-amount">$0.00</span>
+          </div>
+          <div class="checkout-tip-presets">
+            <button type="button" class="tip-preset-btn active" data-tip-pct="0" onclick="window.selectTipPreset(0, this)">No Tip</button>
+            <button type="button" class="tip-preset-btn" data-tip-pct="10" onclick="window.selectTipPreset(10, this)">10%</button>
+            <button type="button" class="tip-preset-btn" data-tip-pct="15" onclick="window.selectTipPreset(15, this)">15%</button>
+            <button type="button" class="tip-preset-btn" data-tip-pct="20" onclick="window.selectTipPreset(20, this)">20%</button>
+            <div class="tip-custom-wrap">
+              <span style="color: var(--gray); font-size: 13px; line-height: 1;">$</span>
+              <input id="tip-input" type="number" min="0" max="100" step="0.50" placeholder="Custom"
+                class="tip-custom-input"
+                oninput="window.handleCustomTip(this)">
+            </div>
           </div>
         </div>
-        <div style="display: flex; justify-content: space-between; padding: 4px 0; font-size: 12px; color: var(--gray);">
-          <span style="font-style: italic;">Tip applied</span><span id="modal-tip-display">$0.00</span>
-        </div>
-        <div style="display: flex; justify-content: space-between; padding: 10px 0 0; border-top: 1px solid var(--border); margin-top: 8px; font-weight: 700; font-size: 17px;">
+        <div style="display: flex; justify-content: space-between; padding: 10px 0 0; border-top: 1px solid var(--border); margin-top: 10px; font-weight: 700; font-size: 17px;">
           <span>Total</span>
           <span style="color: var(--accent);" id="modal-total">$${(discountedSubtotal + tax).toFixed(2)}</span>
         </div>
@@ -2968,11 +3404,14 @@ window.openPaymentModal = async () => {
                 document.getElementById('pay-button').style.display = 'none';
                 document.getElementById('payment-processing').style.display = 'flex';
 
+                const rawTipAp = parseFloat(document.getElementById('tip-input')?.value || '0') || 0;
+                const safeTipCentsAp = Math.round(Math.min(Math.max(rawTipAp, 0), 100) * 100);
+
                 await processSquareToken(result.token, {
                   customerName: document.getElementById('customer-name')?.value.trim(),
                   customerPhone: document.getElementById('customer-phone')?.value.trim(),
                   customerEmail: document.getElementById('customer-email')?.value.trim() || undefined,
-                  tipCents: Math.round((parseFloat(document.getElementById('tip-input')?.value || '0') || 0) * 100),
+                  tipCents: safeTipCentsAp,
                   pickupType: pickupPayload.pickupType,
                   pickupTime: pickupPayload.pickupTime
                 });
@@ -3031,11 +3470,14 @@ window.openPaymentModal = async () => {
                 document.getElementById('pay-button').style.display = 'none';
                 document.getElementById('payment-processing').style.display = 'flex';
 
+                const rawTipAp = parseFloat(document.getElementById('tip-input')?.value || '0') || 0;
+                const safeTipCentsAp = Math.round(Math.min(Math.max(rawTipAp, 0), 100) * 100);
+
                 await processSquareToken(result.token, {
                   customerName: document.getElementById('customer-name')?.value.trim(),
                   customerPhone: document.getElementById('customer-phone')?.value.trim(),
                   customerEmail: document.getElementById('customer-email')?.value.trim() || undefined,
-                  tipCents: Math.round((parseFloat(document.getElementById('tip-input')?.value || '0') || 0) * 100),
+                  tipCents: safeTipCentsAp,
                   pickupType: pickupPayload.pickupType,
                   pickupTime: pickupPayload.pickupTime
                 });
@@ -3103,6 +3545,7 @@ window.closePaymentModal = async () => {
   if (savedCardContainer) savedCardContainer.style.display = 'none';
   if (savedCardAuth) savedCardAuth.style.display = 'none';
   if (newCardSection) newCardSection.style.display = 'block';
+  window._currentCheckoutIdempotencyKey = null;
 };
 
 window.editPickupTime = () => {
@@ -3144,6 +3587,13 @@ window.handlePayment = async () => {
     showToast('Name and phone are required.');
     return;
   }
+
+  const customerPhoneDigits = customerPhone.replace(/\D/g, '');
+  if (customerPhoneDigits.length < 10) {
+    showToast('Please enter a valid 10-digit phone number.');
+    phoneInput?.focus();
+    return;
+  }
   
   let pickupPayload;
   try {
@@ -3156,7 +3606,8 @@ window.handlePayment = async () => {
 
   const tipInput = document.getElementById('tip-input');
   const tipAmount = parseFloat(tipInput?.value || '0') || 0;
-  const tipCents = Math.round(tipAmount * 100);
+  const safeTipAmount = Math.min(Math.max(tipAmount, 0), 100);
+  const tipCents = Math.round(safeTipAmount * 100);
 
   // UI state
   const payBtn = document.getElementById('pay-button');
@@ -3257,9 +3708,18 @@ window.handlePayment = async () => {
 
 async function processSquareToken(token, { customerName, customerPhone, customerEmail, tipCents, pickupType, pickupTime, saveCard, pin }) {
   const emailVal = customerEmail || document.getElementById('customer-email')?.value.trim() || window.__recognizedCustomer?.email || undefined;
+  
+  if (!window._currentCheckoutIdempotencyKey) {
+    window._currentCheckoutIdempotencyKey = (typeof crypto !== 'undefined' && crypto.randomUUID)
+      ? crypto.randomUUID()
+      : ('bigi_' + Date.now() + '_' + Math.random().toString(36).substring(2, 11));
+  }
+  const checkoutIdempotencyKey = window._currentCheckoutIdempotencyKey;
+
   try {
     // We send tipCents explicitly. The server calculates subtotals & taxes using evaluateDeals.
     const res = await callFirebaseFunction('processSquarePayment', {
+      idempotencyKey: checkoutIdempotencyKey,
       sourceId: token,
       customerName,
       customerPhone,
@@ -3269,11 +3729,13 @@ async function processSquareToken(token, { customerName, customerPhone, customer
       pickupType,
       pickupTime,
       saveCard: Boolean(saveCard),
-      pin: pin || undefined
+      pin: pin || undefined,
+      appliedPromoCodes: Array.isArray(appliedPromoCodes) ? appliedPromoCodes : []
     });
 
     const result = res;
     if (result.data.success) {
+      window._currentCheckoutIdempotencyKey = null;
       // Payment Successful
       document.getElementById('payment-processing').style.display = 'none';
       document.getElementById('payment-success').style.display = 'block';
@@ -3323,6 +3785,7 @@ async function processSquareToken(token, { customerName, customerPhone, customer
     }
   } catch (err) {
     console.error('Payment error:', err);
+    window._currentCheckoutIdempotencyKey = null;
     const _processing = document.getElementById('payment-processing');
     const _cardContainer = document.getElementById('card-container');
     const _newCardSection = document.getElementById('new-card-form-section');
@@ -3614,6 +4077,9 @@ function checkOpenCartParam() {
 
 function initMainApp() {
   loadSavedCart();
+  renderDealsGrid();
+  renderSpecials();
+  initDealsListener();
   loadMenuFromFirestore();
   updateCartUI();
   checkOpenCartParam();
@@ -3763,6 +4229,20 @@ function initCustomerLookup() {
   if (!phoneInput || phoneInput.__customerLookupBound) return;
   phoneInput.__customerLookupBound = true;
 
+  phoneInput.addEventListener('input', (e) => {
+    const raw = e.target.value;
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length <= 10) {
+      if (digits.length > 6) {
+        e.target.value = `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+      } else if (digits.length > 3) {
+        e.target.value = `(${digits.slice(0, 3)}) ${digits.slice(3)}`;
+      } else {
+        e.target.value = digits;
+      }
+    }
+  });
+
   phoneInput.addEventListener('blur', async () => {
     const value = phoneInput.value.trim();
     const digits = value.replace(/\D/g, '');
@@ -3827,7 +4307,9 @@ function applyLoggedInCustomerToForm(customer) {
     nameInput.value = cust.name;
   }
   if (phoneInput && !phoneInput.value.trim() && cust.phone) {
-    phoneInput.value = cust.phone;
+    const rawDigits = String(cust.phone).replace(/\D/g, '');
+    const d10 = rawDigits.length === 11 && rawDigits.startsWith('1') ? rawDigits.slice(1) : rawDigits;
+    phoneInput.value = d10.length === 10 ? `(${d10.slice(0, 3)}) ${d10.slice(3, 6)}-${d10.slice(6)}` : cust.phone;
   }
   if (emailInput && !emailInput.value.trim() && cust.email) {
     emailInput.value = cust.email;

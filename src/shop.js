@@ -1,3 +1,242 @@
+
+// ─────────────────────────────────────────────────────────────────
+// MARKDOWN & TEXT FORMATTERS (NO RAW MARKDOWN LEAKS)
+// ─────────────────────────────────────────────────────────────────
+function cleanProductExcerpt(raw) {
+  if (!raw) return 'Authentic Afghan spices for your home cooking.';
+  let clean = raw
+    .replace(/###\s*Product Description/gi, '')
+    .replace(/###\s*[^\n]+/g, '')
+    .replace(/\*\*([^\*]+)\*\*/g, '$1')
+    .replace(/\*([^\*]+)\*/g, '$1')
+    .replace(/\n+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Strip initial redundant teaser if present
+  clean = clean.replace(/^A Journey of Flavor in Every Sprinkle\.?\s*/i, '');
+  if (clean.length > 150) {
+    clean = clean.substring(0, 147) + '...';
+  }
+  return clean || 'Authentic Silk Road spices crafted to bring bold, aromatic flavor to everyday cooking.';
+}
+
+function renderMarkdownDescription(raw) {
+  if (!raw) return '<p style="color: var(--gray-light); font-size: 15px; line-height: 1.7;">Authentic Afghan spices crafted for your home kitchen.</p>';
+  const blocks = raw.split(/\n\s*\n/);
+  return blocks.map(block => {
+    let trimmed = block.trim();
+    if (!trimmed) return '';
+    if (/^###\s*/.test(trimmed)) {
+      const headingText = trimmed.replace(/^###\s*/, '').replace(/\*\*/g, '').trim();
+      if (headingText.toLowerCase() === 'product description') return '';
+      return '<h3 style="font-family: \'Bricolage Grotesque\', sans-serif; font-size: 22px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 1px; margin: 24px 0 10px;">' + headingText + '</h3>';
+    }
+    if (/^\*\*([^\*]+)\*\*\.?$/.test(trimmed)) {
+      const subtitle = trimmed.replace(/\*\*/g, '').trim();
+      return '<p style="font-family: \'Bricolage Grotesque\', sans-serif; font-size: 20px; font-weight: 700; color: var(--white); text-transform: uppercase; letter-spacing: 0.5px; margin: 0 0 12px;">' + subtitle + '</p>';
+    }
+    const parsedText = trimmed
+      .replace(/\*\*([^\*]+)\*\*/g, '<strong style="color: var(--white); font-weight: 600;">$1</strong>')
+      .replace(/\*([^\*]+)\*/g, '<em>$1</em>');
+    return '<p style="color: var(--gray-light, #d1d1d1); font-size: 15px; line-height: 1.7; margin: 0 0 16px;">' + parsedText + '</p>';
+  }).filter(Boolean).join('');
+}
+
+let currentDetailItem = null;
+let currentDetailQty = 1;
+
+window.changeDetailQty = (delta) => {
+  currentDetailQty = Math.max(1, currentDetailQty + delta);
+  const qtyEl = document.getElementById('detail-qty');
+  if (qtyEl) qtyEl.textContent = currentDetailQty;
+  const priceEl = document.getElementById('detail-add-price');
+  if (priceEl && currentDetailItem) {
+    priceEl.textContent = '$' + (currentDetailItem.price * currentDetailQty).toFixed(2);
+  }
+};
+
+window.addCurrentDetailItemToCart = () => {
+  if (currentDetailItem) {
+    window.addShopItemToCart(currentDetailItem.id, currentDetailQty);
+  }
+};
+
+window.viewShopItem = (idOrSlug) => {
+  const item = retailItems.find(i => i.id === idOrSlug || (i.slug && i.slug.toLowerCase() === String(idOrSlug).toLowerCase()));
+  if (item) {
+    const slug = item.slug || item.id;
+    try {
+      history.pushState({ itemId: item.id }, '', '/shop/item/' + slug);
+    } catch(e) {}
+    renderProductDetail(item);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+};
+
+window.showShopCatalog = (e) => {
+  if (e) e.preventDefault();
+  try {
+    history.pushState(null, '', '/shop');
+  } catch(e) {}
+  const catalogHeader = document.querySelector('.page-header');
+  const trustSection = document.getElementById('shop-trust-badges');
+  const menuSection = document.getElementById('menu');
+  const detailContainer = document.getElementById('product-detail-view');
+
+  if (catalogHeader) catalogHeader.style.display = '';
+  if (trustSection) trustSection.style.display = '';
+  if (menuSection) menuSection.style.display = '';
+  if (detailContainer) detailContainer.style.display = 'none';
+
+  document.title = 'Bigi Spices & Retail | Nationwide Shipping | Bigi Awasaana';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+};
+
+window.onpopstate = () => {
+  checkRouteAndRender();
+};
+
+function renderProductDetail(item) {
+  currentDetailItem = item;
+  currentDetailQty = 1;
+
+  document.title = item.name + ' | Nationwide Shipping | Bigi Awasaana';
+
+  const catalogHeader = document.querySelector('.page-header');
+  const trustSection = document.getElementById('shop-trust-badges');
+  const menuSection = document.getElementById('menu');
+
+  if (catalogHeader) catalogHeader.style.display = 'none';
+  if (trustSection) trustSection.style.display = 'none';
+  if (menuSection) menuSection.style.display = 'none';
+
+  let detailContainer = document.getElementById('product-detail-view');
+  if (!detailContainer) {
+    detailContainer = document.createElement('div');
+    detailContainer.id = 'product-detail-view';
+    const mainEl = document.getElementById('main-content');
+    if (mainEl) mainEl.appendChild(detailContainer);
+  }
+  detailContainer.style.display = 'block';
+
+  const formattedDesc = renderMarkdownDescription(item.description);
+  const itemImg = item.image || '/logo.webp';
+
+  detailContainer.innerHTML = `
+    <section class="retail-pdp-section" style="padding-top: clamp(120px, 15vw, 160px); padding-bottom: 80px; background: var(--bg); min-height: 85vh;">
+      <div class="container" style="max-width: 1100px; margin: 0 auto; padding: 0 20px;">
+        
+        <!-- Breadcrumb & Back -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 32px; flex-wrap: wrap; gap: 16px;">
+          <a href="/shop" onclick="window.showShopCatalog(event)" style="display: inline-flex; align-items: center; gap: 8px; color: var(--gray); text-decoration: none; font-family: 'Bricolage Grotesque', sans-serif; font-size: 14px; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; transition: color 0.2s;" onmouseover="this.style.color='var(--accent)'" onmouseout="this.style.color='var(--gray)'">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
+            Back to All Spices
+          </a>
+          <nav aria-label="Breadcrumb" style="font-size: 13px; color: var(--gray);">
+            <a href="/" style="color: var(--gray); text-decoration: none;">Home</a> / 
+            <a href="/shop" onclick="window.showShopCatalog(event)" style="color: var(--gray); text-decoration: none;">Shop</a> / 
+            <span style="color: var(--accent);">${item.name}</span>
+          </nav>
+        </div>
+
+        <!-- Two Column Grid -->
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: clamp(32px, 5vw, 64px); align-items: start;">
+          
+          <!-- Left Column: Image -->
+          <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; padding: 32px; text-align: center;">
+            <img src="${itemImg}" alt="${item.name}" style="max-width: 100%; height: auto; max-height: 440px; object-fit: contain; margin: 0 auto; display: block;" width="400" height="400">
+            <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); display: flex; justify-content: space-around; font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; color: var(--gray); text-transform: uppercase; letter-spacing: 1px;">
+              <span>Net Wt: <strong style="color: var(--white);">${item.weight || 4} oz (113g)</strong></span>
+              <span>&bull;</span>
+              <span>Packaging: <strong style="color: var(--white);">Sealed Shaker Bottle</strong></span>
+            </div>
+          </div>
+
+          <!-- Right Column: Details & Ordering -->
+          <div>
+            <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 8px;">
+              100% Zabiha Halal &bull; Silk Road Specialty Blend
+            </div>
+            
+            <h1 class="font-lalezar" style="font-size: clamp(32px, 5vw, 44px); color: var(--white); margin: 0 0 12px; line-height: 1.15;">
+              ${item.name}
+            </h1>
+
+            <div style="display: flex; align-items: baseline; gap: 16px; margin-bottom: 24px; flex-wrap: wrap;">
+              <span style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 36px; font-weight: 700; color: var(--accent); line-height: 1;">
+                $${item.price.toFixed(2)}
+              </span>
+              <span style="display: inline-flex; align-items: center; gap: 6px; background: rgba(74, 222, 128, 0.1); border: 1px solid rgba(74, 222, 128, 0.3); border-radius: 4px; padding: 4px 10px; font-size: 12px; font-weight: 600; color: #4ade80; text-transform: uppercase; letter-spacing: 0.5px;">
+                In Stock &bull; Ships Nationwide
+              </span>
+            </div>
+
+            <!-- Quantity & Add to Bag -->
+            <div style="display: flex; gap: 16px; align-items: center; margin-bottom: 32px; flex-wrap: wrap;">
+              <div style="display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface); height: 50px;">
+                <button type="button" onclick="window.changeDetailQty(-1)" style="background: none; border: none; color: var(--white); width: 44px; height: 100%; font-size: 18px; font-weight: bold; cursor: pointer;">-</button>
+                <span id="detail-qty" style="width: 44px; height: 100%; display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 700; color: var(--white);">1</span>
+                <button type="button" onclick="window.changeDetailQty(1)" style="background: none; border: none; color: var(--white); width: 44px; height: 100%; font-size: 18px; font-weight: bold; cursor: pointer;">+</button>
+              </div>
+              
+              <button type="button" onclick="window.addCurrentDetailItemToCart()" class="btn-primary" style="flex: 1; min-width: 200px; height: 50px; font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; display: inline-flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; border: none; border-radius: 6px;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+                Add to Bag &bull; <span id="detail-add-price">$${item.price.toFixed(2)}</span>
+              </button>
+            </div>
+
+            <!-- Formatted Description -->
+            <div class="product-description-content" style="border-top: 1px solid var(--border); padding-top: 24px; margin-bottom: 32px;">
+              ${formattedDesc}
+            </div>
+
+            <!-- Trust Specs -->
+            <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px;">
+              <div style="display: flex; gap: 12px; align-items: center;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <div>
+                  <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; font-weight: 700; text-transform: uppercase; color: var(--white);">100% Pure Spices</div>
+                  <div style="font-size: 12px; color: var(--gray);">Zero fillers, preservatives or artificial MSG</div>
+                </div>
+              </div>
+              <div style="display: flex; gap: 12px; align-items: center;">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+                <div>
+                  <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; font-weight: 700; text-transform: uppercase; color: var(--white);">Fast Nationwide Dispatch</div>
+                  <div style="font-size: 12px; color: var(--gray);">Orders ship within 48 hours across the US</div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+        </div>
+
+      </div>
+    </section>
+  `;
+}
+
+function checkRouteAndRender() {
+  const path = window.location.pathname;
+  if (path.includes('/shop/item/')) {
+    const targetSlug = path.split('/shop/item/')[1].replace(/\/$/, '').trim();
+    if (targetSlug) {
+      const match = retailItems.find(i => 
+        (i.slug && i.slug.toLowerCase() === targetSlug.toLowerCase()) || 
+        i.id.toLowerCase() === targetSlug.toLowerCase() ||
+        i.id.toLowerCase().replace(/j/g, 'l') === targetSlug.toLowerCase().replace(/j/g, 'l') ||
+        (i.name && i.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') === targetSlug.toLowerCase())
+      );
+      if (match) {
+        renderProductDetail(match);
+        return;
+      }
+    }
+  }
+  window.showShopCatalog();
+}
+
 import './style.css';
 import { db, app } from './firebase.js';
 import { collection, getDocs } from 'firebase/firestore';
@@ -6,7 +245,7 @@ import { iconShoppingBag } from './icons.js';
 
 let retailItems = [];
 let shopCart = JSON.parse(localStorage.getItem('shopCart')) || [];
-let selectedShippingCents = 500; // Default flat rate fallback
+let selectedShippingCents = null; // Calculated dynamically in checkout via Shippo
 
 // ─────────────────────────────────────────────────────────────────
 // INITIALIZATION
@@ -18,6 +257,7 @@ async function initShop() {
     renderShopItems();
     updateCartIcon();
     renderCart();
+    checkRouteAndRender();
   } catch (error) {
     console.error("Error loading shop items:", error);
   }
@@ -48,7 +288,7 @@ function renderShopItems() {
       flex-direction: column; 
       transition: all 0.3s ease; 
       cursor: pointer;
-      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+      
       animation: fadeIn 0.5s ease forwards;
       animation-delay: ${index * 0.05}s;
       opacity: 0;
@@ -67,25 +307,25 @@ function renderShopItems() {
       document.head.appendChild(style);
     }
     
-    const hrefSlug = item.slug || item.id;
-    card.onclick = () => window.location.href = '/shop/item/' + hrefSlug;
+        const hrefSlug = item.slug || item.id;
+    card.onclick = () => window.viewShopItem(hrefSlug);
     card.onmouseenter = () => {
       card.style.borderColor = 'var(--accent)';
       card.style.transform = 'translateY(-4px)';
-      card.style.boxShadow = '0 8px 24px rgba(230, 81, 0, 0.2)';
     };
     card.onmouseleave = () => {
       card.style.borderColor = 'var(--border)';
       card.style.transform = 'translateY(0)';
-      card.style.boxShadow = '0 4px 12px rgba(0,0,0,0.15)';
     };
+
+    const cleanDesc = cleanProductExcerpt(item.description);
 
     card.innerHTML = `
       <div style="background-image: url('${item.image || '/logo.webp'}'); background-position: center; background-size: cover; background-color: #000; height: 260px; border-bottom: 1px solid var(--border); position: relative;">
       </div>
       <div style="padding: 24px; display: flex; flex-direction: column; flex: 1;">
-        <h3 style="font-family: 'Barlow Condensed'; font-size: 26px; font-weight: 700; margin: 0 0 10px 0; color: var(--white); text-transform: uppercase; letter-spacing: 1px;">${item.name}</h3>
-        <p style="color: var(--gray); font-size: 14px; line-height: 1.6; margin: 0 0 20px 0; flex: 1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">${item.description || 'Authentic Afghan spices for your home cooking.'}</p>
+        <h3 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 24px; font-weight: 700; margin: 0 0 10px 0; color: var(--white); text-transform: uppercase; letter-spacing: 1px; line-height: 1.2;">${item.name}</h3>
+        <p style="color: var(--gray-light, #a1a1aa); font-size: 14px; line-height: 1.6; margin: 0 0 20px 0; flex: 1; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;">${cleanDesc}</p>
         <div style="display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 20px; border-top: 1px solid rgba(255,255,255,0.05); padding-top: 16px;">
             <div>
               <p style="color: var(--gray); font-size: 12px; margin: 0 0 4px 0; text-transform: uppercase; letter-spacing: 1px;">Size / SKU</p>
@@ -93,7 +333,7 @@ function renderShopItems() {
             </div>
             <p style="color: var(--accent); font-weight: 700; font-size: 26px; margin: 0; line-height: 1;">$${item.price.toFixed(2)}</p>
         </div>
-        <button type="button" onclick="event.stopPropagation(); window.addShopItemToCart('${item.id}')" style="background: transparent; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 14px; font-family: 'Barlow Condensed'; font-size: 18px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; cursor: pointer; width: 100%; transition: background 0.2s, color 0.2s, transform 0.1s;" onmouseover="this.style.background='var(--accent)'; this.style.color='var(--white)'" onmouseout="this.style.background='transparent'; this.style.color='var(--accent)'" onmousedown="this.style.transform='scale(0.98)'" onmouseup="this.style.transform='scale(1)'" onmouseleave="this.style.transform='scale(1)'">
+        <button type="button" onclick="event.stopPropagation(); window.addShopItemToCart('${item.id}')" style="background: transparent; color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 14px; font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; font-weight: 700; letter-spacing: 1px; text-transform: uppercase; cursor: pointer; width: 100%; transition: background 0.2s, color 0.2s, transform 0.1s;" onmouseover="this.style.background='var(--accent)'; this.style.color='var(--white)'" onmouseout="this.style.background='transparent'; this.style.color='var(--accent)'" onmousedown="this.style.transform='scale(0.98)'" onmouseup="this.style.transform='scale(1)'" onmouseleave="this.style.transform='scale(1)'">
           Add to Cart
         </button>
       </div>
@@ -212,7 +452,7 @@ function renderCart() {
       <div style="display: flex; gap: 16px; margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--border); align-items: center;">
         <img src="${item.image || '/logo.webp'}" alt="${item.name}" style="width: 70px; height: 70px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border);">
         <div style="flex: 1;">
-          <h4 style="margin: 0 0 4px 0; font-family: 'Barlow Condensed'; font-size: 18px; text-transform: uppercase;">${item.name}</h4>
+          <h4 style="margin: 0 0 4px 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; text-transform: uppercase;">${item.name}</h4>
           <p style="margin: 0 0 8px 0; color: var(--accent); font-weight: 700; font-size: 15px;">$${item.price.toFixed(2)}</p>
           <div style="display: flex; align-items: center; gap: 8px;">
             <div style="display: flex; border: 1px solid var(--border); border-radius: 4px; overflow: hidden; background: var(--surface);">
@@ -227,17 +467,14 @@ function renderCart() {
     `;
   }).join('');
 
-  const shipping = (selectedShippingCents / 100);
-  const total = subtotal + shipping;
-  
   const subtotalEl = document.getElementById('cart-subtotal');
   if (subtotalEl) subtotalEl.textContent = `$${subtotal.toFixed(2)}`;
   
   const shippingEl = document.getElementById('cart-shipping');
-  if (shippingEl) shippingEl.textContent = `$${shipping.toFixed(2)}`;
+  if (shippingEl) shippingEl.textContent = 'Calculated at checkout';
   
   const totalEl = document.getElementById('cart-total');
-  if (totalEl) totalEl.textContent = `$${total.toFixed(2)}`;
+  if (totalEl) totalEl.textContent = `$${subtotal.toFixed(2)}`;
 }
 
 window.updateShopCartQty = (index, delta) => {
@@ -270,13 +507,38 @@ let walletShippingCents = null;
 
 let isInitializingSquare = false;
 
+function loadGooglePlacesScript() {
+  const googleApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+  if (!googleApiKey || googleApiKey === 'your_actual_api_key_here') return;
+
+  if (window.google?.maps?.places) {
+    window.initAddressAutocomplete();
+    return;
+  }
+
+  if (!window.googleMapsLoading) {
+    window.googleMapsLoading = true;
+    const script = document.createElement('script');
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${googleApiKey}&libraries=places`;
+    script.async = true;
+    script.defer = true;
+    script.onload = () => {
+      window.initAddressAutocomplete();
+    };
+    script.onerror = (err) => {
+      console.error('Failed to load Google Maps Places script:', err);
+    };
+    document.head.appendChild(script);
+  }
+}
+
 window.initAddressAutocomplete = () => {
   if (window.addressAutocompleteInitialized) return;
   const input = document.getElementById('ship-address');
-  if (!input) return;
+  if (!input || !window.google?.maps?.places) return;
 
   const autocomplete = new window.google.maps.places.Autocomplete(input, {
-    fields: ['address_components'],
+    fields: ['address_components', 'formatted_address', 'name'],
     types: ['address']
   });
   window.addressAutocompleteInitialized = true;
@@ -292,31 +554,66 @@ window.initAddressAutocomplete = () => {
     });
   }
 
+  // Prevent form submission on Enter when navigating address suggestions
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const pacContainer = document.querySelector('.pac-container');
+      if (pacContainer && window.getComputedStyle(pacContainer).display !== 'none') {
+        e.preventDefault();
+      }
+    }
+  });
+
   autocomplete.addListener('place_changed', () => {
     const place = autocomplete.getPlace();
-    if (!place.address_components) return;
+    if (!place || !place.address_components) return;
 
     let streetNumber = '';
     let route = '';
-    
-    document.getElementById('ship-city').value = '';
-    document.getElementById('ship-state').value = '';
-    document.getElementById('ship-zip').value = '';
+    let city = '';
+    let state = '';
+    let zip = '';
+    let countryCode = '';
 
     for (const component of place.address_components) {
-      const type = component.types[0];
-      if (type === 'street_number') streetNumber = component.long_name;
-      else if (type === 'route') route = component.long_name;
-      else if (type === 'locality' || type === 'postal_town') document.getElementById('ship-city').value = component.long_name;
-      else if (type === 'administrative_area_level_1') document.getElementById('ship-state').value = component.short_name;
-      else if (type === 'postal_code') document.getElementById('ship-zip').value = component.long_name;
-      else if (type === 'country') document.getElementById('ship-country').value = component.short_name;
+      const types = component.types || [];
+      if (types.includes('street_number')) {
+        streetNumber = component.long_name;
+      } else if (types.includes('route')) {
+        route = component.long_name;
+      } else if (types.includes('locality') || types.includes('postal_town') || types.includes('sublocality_level_1') || types.includes('sublocality')) {
+        if (!city) city = component.long_name;
+      } else if (types.includes('administrative_area_level_1')) {
+        state = component.short_name;
+      } else if (types.includes('postal_code')) {
+        zip = component.long_name;
+      } else if (types.includes('country')) {
+        countryCode = component.short_name;
+      }
     }
-    
-    input.value = `${streetNumber} ${route}`.trim();
-    
-    if (document.getElementById('ship-zip').value) {
-      window.window.fetchShippingRates();
+
+    const cityEl = document.getElementById('ship-city');
+    const stateEl = document.getElementById('ship-state');
+    const zipEl = document.getElementById('ship-zip');
+    const countryEl = document.getElementById('ship-country');
+
+    if (cityEl && city) cityEl.value = city;
+    if (stateEl && state) stateEl.value = state;
+    if (zipEl && zip) zipEl.value = zip;
+    if (countryEl && countryCode) countryEl.value = countryCode.toUpperCase();
+
+    // Set clean street address
+    if (streetNumber && route) {
+      input.value = `${streetNumber} ${route}`.trim();
+    } else if (place.name && !place.name.includes(city || '')) {
+      input.value = place.name;
+    } else if (place.formatted_address) {
+      input.value = place.formatted_address.split(',')[0].trim();
+    }
+
+    // Immediately trigger live shipping rates
+    if (zipEl && zipEl.value.trim().length >= 3) {
+      window.fetchShippingRates();
     }
   });
 };
@@ -330,31 +627,31 @@ window.showCheckoutModal = async () => {
   
   const modal = document.getElementById('checkout-modal');
   if (modal) modal.style.display = 'flex';
+
+  try {
+    const cust = JSON.parse(sessionStorage.getItem('bigi_auth_customer') || 'null');
+    if (cust) {
+      const nameEl = document.getElementById('ship-name');
+      const emailEl = document.getElementById('ship-email');
+      const phoneEl = document.getElementById('ship-phone');
+      if (nameEl && !nameEl.value.trim() && cust.name) nameEl.value = cust.name;
+      if (emailEl && !emailEl.value.trim() && cust.email) emailEl.value = cust.email;
+      if (phoneEl && !phoneEl.value.trim() && cust.phone) {
+        const rawDigits = String(cust.phone).replace(/\D/g, '');
+        const d10 = rawDigits.length === 11 && rawDigits.startsWith('1') ? rawDigits.slice(1) : rawDigits;
+        phoneEl.value = d10.length === 10 ? `(${d10.slice(0, 3)}) ${d10.slice(3, 6)}-${d10.slice(6)}` : cust.phone;
+      }
+    }
+  } catch (e) {}
   
   window.updateCartTotalWithShipping();
   
   const zipEl = document.getElementById('ship-zip');
   if (zipEl && zipEl.value.trim().length >= 5) {
-    window.window.fetchShippingRates();
+    window.fetchShippingRates();
   }
 
-  const googleApiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-  if (googleApiKey && googleApiKey !== 'your_actual_api_key_here') {
-    if (!window.google) {
-      if (!window.googleMapsLoading) {
-        window.googleMapsLoading = true;
-        const script = document.createElement('script');
-        script.src = `https://maps.googleapis.com/maps/api/js?key=${googleApiKey}&libraries=places`;
-        script.async = true;
-        script.defer = true;
-        script.onload = window.initAddressAutocomplete;
-        document.head.appendChild(script);
-      }
-    } else {
-      window.initAddressAutocomplete();
-    }
-  }
-  
+  loadGooglePlacesScript();
   await initSquare();
 };
 
@@ -635,7 +932,7 @@ async function submitRetailOrder(sourceId, overrideContact = null) {
     state: overrideContact?.state || document.getElementById('ship-state').value.trim(),
     zip: overrideContact?.zip || document.getElementById('ship-zip').value.trim(),
     country: document.getElementById('ship-country')?.value || 'US',
-    selectedShippingCents: typeof selectedShippingCents !== 'undefined' ? selectedShippingCents : 500
+    selectedShippingCents: typeof selectedShippingCents === 'number' && selectedShippingCents > 0 ? selectedShippingCents : 500
   };
 
   const response = await processRetailPayment(payload);
@@ -698,7 +995,7 @@ window.fetchShippingRates = async () => {
              <div style="font-size: 11px; color: var(--gray);">Estimated ${rate.days ? rate.days + ' days' : '3-5 business days'}</div>
            </div>
          </div>
-         <div style="font-family: 'Outfit'; font-weight: 700; color: var(--accent); font-size: 14px;">$${rate.amount}</div>
+         <div style="font-family: 'Plus Jakarta Sans', sans-serif; font-weight: 700; color: var(--accent); font-size: 14px;">$${rate.amount}</div>
        `;
        container.appendChild(label);
     });
@@ -722,23 +1019,47 @@ window.selectShippingRate = (cents) => {
 window.updateCartTotalWithShipping = () => {
   let subtotal = 0;
   shopCart.forEach(i => { subtotal += i.price * i.qty; });
-  const total = subtotal + (selectedShippingCents / 100);
+  
+  const hasRate = typeof selectedShippingCents === 'number' && selectedShippingCents > 0;
+  const shippingDollars = hasRate ? (selectedShippingCents / 100) : 0;
+  const total = subtotal + shippingDollars;
+  
+  // Checkout Modal summary breakdown
+  const checkoutSubtotalEl = document.getElementById('checkout-subtotal');
+  if (checkoutSubtotalEl) checkoutSubtotalEl.textContent = '$' + subtotal.toFixed(2);
+  
+  const checkoutShippingEl = document.getElementById('checkout-shipping');
+  if (checkoutShippingEl) {
+    checkoutShippingEl.textContent = hasRate 
+      ? '$' + shippingDollars.toFixed(2)
+      : 'Enter ZIP to calculate';
+  }
+  
+  const checkoutTotalEl = document.getElementById('checkout-total');
+  if (checkoutTotalEl) {
+    checkoutTotalEl.textContent = hasRate 
+      ? '$' + total.toFixed(2)
+      : '$' + subtotal.toFixed(2);
+  }
   
   const submitBtn = document.getElementById('card-button');
   if (submitBtn) {
-     submitBtn.textContent = `Pay $${total.toFixed(2)}`;
+    submitBtn.textContent = hasRate 
+      ? 'Pay $' + total.toFixed(2)
+      : 'Pay $' + subtotal.toFixed(2) + ' + Shipping';
   }
   
+  // Bag Drawer elements (clean standard e-commerce display)
   const cartSubtotalEl = document.getElementById('cart-subtotal');
-  if (cartSubtotalEl) cartSubtotalEl.textContent = `$${subtotal.toFixed(2)}`;
+  if (cartSubtotalEl) cartSubtotalEl.textContent = '$' + subtotal.toFixed(2);
   
   const cartShippingEl = document.getElementById('cart-shipping');
-  if (cartShippingEl) cartShippingEl.textContent = `$${(selectedShippingCents / 100).toFixed(2)}`;
+  if (cartShippingEl) cartShippingEl.textContent = 'Calculated at checkout';
   
   const cartTotalEl = document.getElementById('cart-total');
-  if (cartTotalEl) cartTotalEl.textContent = `$${total.toFixed(2)}`;
+  if (cartTotalEl) cartTotalEl.textContent = '$' + subtotal.toFixed(2);
 
-  if (squareReq) {
+  if (squareReq && hasRate) {
     try {
       squareReq.update({
         total: {
@@ -769,7 +1090,7 @@ function onPageReady() {
     zipInput.addEventListener('blur', fetchShippingRates);
     zipInput.addEventListener('input', () => {
       if (zipInput.value.trim().length >= 3) {
-        window.window.fetchShippingRates();
+        window.fetchShippingRates();
       }
     });
   }
@@ -779,7 +1100,7 @@ function onPageReady() {
     countrySelect.addEventListener('change', () => {
       const zipVal = document.getElementById('ship-zip')?.value.trim() || '';
       if (zipVal.length >= 3) {
-        window.window.fetchShippingRates();
+        window.fetchShippingRates();
       }
     });
   }

@@ -122,16 +122,16 @@ window.applyDealPreset = (presetKey) => {
     if (rewardQtyEl) rewardQtyEl.value = '1';
     showToast('Applied "15% Off Order" preset');
   } else if (presetKey === 'fixed_spend') {
-    if (titleEl) titleEl.value = '$5 Off Orders Over $35';
+    if (titleEl) titleEl.value = '$5 Off Orders Over $55';
     if (badgeEl) badgeEl.value = '$5 OFF DEAL';
-    if (descEl) descEl.value = 'Enjoy $5 off when your order total reaches $35 or more!';
+    if (descEl) descEl.value = 'Enjoy $5 off when your order total reaches $55 or more!';
     if (typeEl) typeEl.value = 'fixed_off';
     if (condOrderEl) condOrderEl.checked = true;
-    if (condQtyEl) condQtyEl.value = '35';
+    if (condQtyEl) condQtyEl.value = '55';
     if (rewardTypeEl) rewardTypeEl.value = 'fixed';
     if (rewardValEl) rewardValEl.value = '5';
     if (rewardQtyEl) rewardQtyEl.value = '1';
-    showToast('Applied "$5 Off Over $35" preset');
+    showToast('Applied "$5 Off Over $55" preset');
   } else if (presetKey === 'bogo_half') {
     if (titleEl) titleEl.value = 'Buy 1 Plate, Get 2nd 50% Off';
     if (badgeEl) badgeEl.value = 'BOGO 50% OFF';
@@ -452,8 +452,9 @@ window.editDeal = (id) => {
   document.getElementById('deal-end').value = formatDateForDatetimeLocal(deal.endDate);
 
   // Set Conditions
-  document.getElementById('deal-cond-order').checked = !!deal.conditions?.appliesToWholeOrder;
-  document.getElementById('deal-cond-qty').value = deal.conditions?.minQty || 0;
+  const isOrderDeal = !!deal.conditions?.appliesToWholeOrder || deal.type === 'fixed_off' || deal.type === 'percent_off';
+  document.getElementById('deal-cond-order').checked = isOrderDeal;
+  document.getElementById('deal-cond-qty').value = deal.conditions?.minSpend || deal.conditions?.minQty || 0;
 
   // Set checkbox lists
   const condItemCheckboxes = document.querySelectorAll('input[name="cond-item-checkbox"]');
@@ -569,8 +570,10 @@ if (dealForm) {
     const endDate = endVal ? Timestamp.fromDate(new Date(endVal)) : null;
 
     // Parse conditions
-    const appliesToWholeOrder = document.getElementById('deal-cond-order').checked;
-    const minQty = parseFloat(document.getElementById('deal-cond-qty').value) || 0;
+    const appliesToWholeOrder = document.getElementById('deal-cond-order').checked || type === 'fixed_off' || type === 'percent_off';
+    const minVal = parseFloat(document.getElementById('deal-cond-qty').value) || 0;
+    const minSpend = appliesToWholeOrder ? minVal : 0;
+    const minQty = minVal;
     
     const condItemIds = [];
     document.querySelectorAll('input[name="cond-item-checkbox"]:checked').forEach(cb => {
@@ -610,6 +613,7 @@ if (dealForm) {
       usageLimitPerOrder,
       conditions: {
         appliesToWholeOrder,
+        minSpend,
         minQty,
         itemIds: condItemIds,
         categoryIds: condCategoryIds

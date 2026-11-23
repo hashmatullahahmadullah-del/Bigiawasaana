@@ -32,12 +32,16 @@ function getSquareClient() {
 
 const ADMIN_EMAILS = [
   'bigiawasaana@gmail.com',
+  'bigiawasaanallc@gmail.com',
   'admin@bigiawasaana.com'
 ];
 
 function isAdminContext(context) {
-  const email = (context?.auth?.token?.email || '').toLowerCase().trim();
-  return ADMIN_EMAILS.includes(email);
+  if (!context?.auth) return false;
+  if (context.auth.token?.admin === true) return true;
+  const isVerified = context.auth.token?.email_verified === true;
+  const email = (context.auth.token?.email || '').toLowerCase().trim();
+  return isVerified && ADMIN_EMAILS.includes(email);
 }
 
 function getLocationId() {

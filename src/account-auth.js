@@ -100,7 +100,7 @@ function injectDomElements() {
       <div id="auth-step-signin">
         <div style="text-align: center; margin-bottom: 24px;">
           <img src="/logo.webp" alt="Bigi Awasaana" style="height: 48px; width: auto; margin-bottom: 12px;">
-          <h2 style="font-family: 'Barlow Condensed'; font-size: 26px; font-weight: 700; margin: 0 0 6px 0; letter-spacing: 0.5px;">WELCOME TO BIGI AWASAANA</h2>
+          <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 26px; font-weight: 700; margin: 0 0 6px 0; letter-spacing: 0.5px;">WELCOME TO BIGI AWASAANA</h2>
           <p style="font-size: 14px; color: var(--gray, #999); margin: 0; line-height: 1.4;">Sign in for 1-tap checkout, order tracking, and to earn loyalty rewards.</p>
         </div>
 
@@ -140,7 +140,7 @@ function injectDomElements() {
       <div id="auth-step-link-phone" style="display: none;">
         <div style="text-align: center; margin-bottom: 20px;">
           <div style="display: flex; justify-content: center; margin-bottom: 8px; color: var(--accent, #ff4500);">${iconSparkle(36)}</div>
-          <h2 style="font-family: 'Barlow Condensed'; font-size: 24px; font-weight: 700; margin: 0 0 6px 0; color: #ffffff;">ALMOST DONE!</h2>
+          <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 24px; font-weight: 700; margin: 0 0 6px 0; color: #ffffff;">ALMOST DONE!</h2>
           <p style="font-size: 14px; color: var(--gray, #999); margin: 0; line-height: 1.4;">
             Enter your mobile phone number to connect your order history and receive <strong style="color: var(--accent, #ff4500);">100 Welcome Points</strong>!
           </p>
@@ -188,10 +188,10 @@ function injectDomElements() {
         <div style="display: flex; justify-content: space-between; align-items: flex-start;">
           <div>
             <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: #ff4500; font-weight: 700; margin-bottom: 4px;">REWARDS MEMBERSHIP</div>
-            <div id="drawer-tier-name" style="font-size: 22px; font-weight: 800; font-family: 'Barlow Condensed'; letter-spacing: 1px;">BRONZE MEMBER</div>
+            <div id="drawer-tier-name" style="font-size: 22px; font-weight: 800; font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: 1px;">BRONZE MEMBER</div>
           </div>
           <div style="text-align: right;">
-            <div id="drawer-points-num" style="font-size: 28px; font-weight: 900; color: #fff; line-height: 1; font-family: 'Barlow Condensed';">0</div>
+            <div id="drawer-points-num" style="font-size: 28px; font-weight: 900; color: #fff; line-height: 1; font-family: 'Bricolage Grotesque', sans-serif;">0</div>
             <div style="font-size: 11px; color: #aaa; text-transform: uppercase;">Points</div>
           </div>
         </div>
@@ -208,7 +208,7 @@ function injectDomElements() {
         <div id="drawer-rewards-section" style="margin-top: 14px; background: rgba(255, 69, 0, 0.08); border: 1px solid rgba(255, 69, 0, 0.3); border-radius: 8px; padding: 12px 14px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
             <div style="font-size: 11px; text-transform: uppercase; font-weight: 700; color: #ff4500; letter-spacing: 0.5px; display: flex; align-items: center; gap: 5px;">
-              <span>🎁</span> <span>YOUR REWARDS</span>
+              <span>YOUR REWARDS</span>
             </div>
             <a href="/order-history.html" style="font-size: 11px; color: #fff; text-decoration: underline; font-weight: 600;">View All →</a>
           </div>
@@ -306,6 +306,25 @@ function bindModalAndDrawerEvents() {
     };
   }
 
+  // Single Escape key listener
+  if (!window.__authEscBound) {
+    window.__authEscBound = true;
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        closeAccountDrawer();
+        closeAuthModal();
+      }
+    });
+  }
+
+  // Phone Continue Button Elements & State
+  const phoneBtn = document.getElementById('btn-phone-continue');
+  const pinGroup = document.getElementById('auth-pin-group');
+  const pinInput = document.getElementById('auth-pin-input');
+  const pinLabel = pinGroup ? pinGroup.querySelector('label') : null;
+  let phoneLookupDone = false;
+  let isCreatingPin = false;
+
   // Phone input formatting
   const phoneInput = document.getElementById('auth-phone-input');
   if (phoneInput) {
@@ -320,6 +339,32 @@ function bindModalAndDrawerEvents() {
         } else {
           e.target.value = digits;
         }
+      }
+      if (phoneLookupDone) {
+        phoneLookupDone = false;
+        if (pinGroup) pinGroup.style.display = 'none';
+        if (pinInput) pinInput.value = '';
+        if (phoneBtn) {
+          phoneBtn.innerHTML = 'CONTINUE →';
+          phoneBtn.disabled = false;
+        }
+        hideAuthError();
+      }
+    };
+
+    phoneInput.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        phoneBtn?.click();
+      }
+    };
+  }
+
+  if (pinInput) {
+    pinInput.onkeydown = (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        phoneBtn?.click();
       }
     };
   }
@@ -398,13 +443,6 @@ function bindModalAndDrawerEvents() {
   }
 
   // Phone Continue Button
-  const phoneBtn = document.getElementById('btn-phone-continue');
-  const pinGroup = document.getElementById('auth-pin-group');
-  const pinInput = document.getElementById('auth-pin-input');
-  const pinLabel = pinGroup ? pinGroup.querySelector('label') : null;
-  let phoneLookupDone = false;
-  let isCreatingPin = false;
-
   if (phoneBtn) {
     phoneBtn.onclick = async () => {
       const phoneVal = phoneInput ? phoneInput.value.trim() : '';
@@ -560,7 +598,11 @@ function bindModalAndDrawerEvents() {
     quickReorderBtn.onclick = () => {
       if (recentOrders.length > 0) {
         const first = recentOrders[0];
-        window.location.href = `/menu?reorder=${encodeURIComponent(first.id)}`;
+        try {
+          sessionStorage.setItem('bigi_reorder_cart', JSON.stringify(first.items || []));
+        } catch (e) {}
+        const tokenParam = first.accessToken ? `&token=${encodeURIComponent(first.accessToken)}` : '';
+        window.location.href = `/menu?reorder=${encodeURIComponent(first.id)}${tokenParam}`;
       } else {
         window.location.href = '/menu';
       }
@@ -640,12 +682,6 @@ function showLinkError(msg) {
 
 export function openAuthModal() {
   injectDomElements();
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (typeof closeAccountDrawer === 'function') closeAccountDrawer();
-      if (typeof closeAuthModal === 'function') closeAuthModal();
-    }
-  });
   const modal = document.getElementById('auth-modal');
   const stepSignin = document.getElementById('auth-step-signin');
   const stepLink = document.getElementById('auth-step-link-phone');
@@ -655,6 +691,10 @@ export function openAuthModal() {
   hideAuthError();
 
   if (modal) modal.classList.add('active');
+  const phoneInput = document.getElementById('auth-phone-input');
+  if (phoneInput) {
+    phoneInput.focus();
+  }
 }
 
 export function closeAuthModal() {
@@ -731,10 +771,10 @@ function populateAccountDrawer() {
   const drawerRewardsStatusEl = document.getElementById('drawer-rewards-status');
   if (drawerRewardsStatusEl) {
     if (points >= 50) {
-      drawerRewardsStatusEl.innerHTML = `<span style="color: #4caf50; font-weight: 700;">🎉 Rewards Unlocked!</span> You have <strong>${points} pts</strong> available to claim free items. <a href="/order-history.html" style="color: var(--accent); font-weight: 700; text-decoration: underline;">Claim in Rewards &rarr;</a>`;
+      drawerRewardsStatusEl.innerHTML = `<span style="color: #4caf50; font-weight: 700;">Rewards Unlocked!</span> You have <strong>${points} pts</strong> available to claim free items. <a href="/order-history.html" style="color: var(--accent); font-weight: 700; text-decoration: underline;">Claim in Rewards &rarr;</a>`;
     } else {
       const needed = 50 - points;
-      drawerRewardsStatusEl.innerHTML = `<span style="color: #ff9800; font-weight: 700;">🔒 ${needed} pts to next reward!</span> Earn 10 pts per $1 spent to unlock your first treat.`;
+      drawerRewardsStatusEl.innerHTML = `<span style="color: #ff9800; font-weight: 700;">${needed} pts to next reward!</span> Earn 10 pts per $1 spent to unlock your first treat.`;
     }
   }
 
@@ -1039,7 +1079,26 @@ export function initAccountAuth() {
               return;
             }
           }
-        } catch (e) {}
+        } catch (e) {
+          const errCode = e?.code || '';
+          const errMsg = e?.message || '';
+          if (errCode === 'functions/permission-denied' || errMsg.toLowerCase().includes('permission-denied') || errMsg.toLowerCase().includes('invalid phone or pin')) {
+            activeCustomer = null;
+            recentOrders = [];
+            try {
+              sessionStorage.removeItem('bigi_order_auth');
+              sessionStorage.removeItem('bigi_auth_customer');
+            } catch (err) {}
+            updateNavbarPills();
+            notifyAuthChanged();
+            return;
+          }
+          if (activeCustomer) {
+            updateNavbarPills();
+            notifyAuthChanged();
+            return;
+          }
+        }
       }
       activeCustomer = null;
       recentOrders = [];

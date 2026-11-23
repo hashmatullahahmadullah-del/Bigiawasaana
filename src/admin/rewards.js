@@ -118,11 +118,11 @@ export function renderRewardsCatalog() {
     const desc = escapeHtml(r.description || 'No description provided.');
     const rewardType = r.rewardType || 'free_menu_item';
 
-    let typeBadge = '<span style="font-size: 11px; padding: 2px 8px; border-radius: 4px; background: rgba(76, 175, 80, 0.15); color: #4caf50; font-weight: 700;">FREE MENU ITEM</span>';
+    let typeBadge = '<span style="font-size: 10px; padding: 2px 7px; border-radius: 2px; background: transparent; color: var(--text-muted); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;">FREE MENU ITEM</span>';
     if (rewardType === 'discount_fixed') {
-      typeBadge = `<span style="font-size: 11px; padding: 2px 8px; border-radius: 4px; background: rgba(255, 152, 0, 0.15); color: #ff9800; font-weight: 700;">$${Number(r.discountAmount || 0).toFixed(2)} OFF</span>`;
+      typeBadge = `<span style="font-size: 10px; padding: 2px 7px; border-radius: 2px; background: transparent; color: var(--text-muted); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;">$${Number(r.discountAmount || 0).toFixed(2)} OFF</span>`;
     } else if (rewardType === 'discount_percent') {
-      typeBadge = `<span style="font-size: 11px; padding: 2px 8px; border-radius: 4px; background: rgba(156, 39, 176, 0.15); color: #ba68c8; font-weight: 700;">${r.discountAmount || 0}% OFF</span>`;
+      typeBadge = `<span style="font-size: 10px; padding: 2px 7px; border-radius: 2px; background: transparent; color: var(--text-muted); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;">${r.discountAmount || 0}% OFF</span>`;
     }
 
     const cardOpacity = isActive ? '1' : '0.55';
@@ -135,9 +135,9 @@ export function renderRewardsCatalog() {
         <div>
           <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 12px; gap: 8px;">
             <div style="display: flex; align-items: center; gap: 10px;">
-              <div style="width: 36px; height: 36px; border-radius: 4px; background: rgba(255,106,0,0.12); border: 1px solid rgba(255,106,0,0.3); color: var(--accent); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">${getRewardItemIcon(r, 20)}</div>
+              <div style="width: 36px; height: 36px; border-radius: 2px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">${getRewardItemIcon(r, 20)}</div>
               <div>
-                <h3 style="font-size: 16px; margin: 0; color: var(--white); font-weight: 700; line-height: 1.3;">${title}</h3>
+                <h3 style="font-size: 16px; margin: 0; color: var(--text-main); font-weight: 700; line-height: 1.3;">${title}</h3>
                 <div style="margin-top: 4px; display: flex; align-items: center; gap: 6px;">
                   ${typeBadge}
                   <span style="font-size: 11px; color: var(--gray);">#${r.sortOrder || 1}</span>
@@ -145,7 +145,7 @@ export function renderRewardsCatalog() {
               </div>
             </div>
             <div style="text-align: right; flex-shrink: 0;">
-              <div style="font-size: 18px; font-weight: 900; color: var(--accent); font-family: 'Barlow Condensed';">${pointsCost} PTS</div>
+              <div style="font-size: 18px; font-weight: 900; color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif;">${pointsCost} PTS</div>
             </div>
           </div>
 
@@ -198,8 +198,8 @@ export function renderRedemptionsList() {
     const status = red.status || 'active';
 
     const statusBadge = status === 'active'
-      ? '<span style="font-size: 11px; padding: 2px 8px; border-radius: 4px; background: rgba(76, 175, 80, 0.15); color: #4caf50; font-weight: 700;">ACTIVE</span>'
-      : '<span style="font-size: 11px; padding: 2px 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.1); color: #888; font-weight: 700;">USED</span>';
+      ? '<span style="font-size: 10px; padding: 2px 7px; border-radius: 2px; background: transparent; color: var(--text-main); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;"><span style="display:inline-block;width:5px;height:5px;border-radius:50%;background:#10b981;margin-right:4px;"></span>ACTIVE</span>'
+      : '<span style="font-size: 10px; padding: 2px 7px; border-radius: 2px; background: transparent; color: var(--text-muted); border: 1px solid var(--border-admin); font-weight: 700; text-transform: uppercase; letter-spacing: 0.3px;">USED</span>';
 
     return `
       <tr>
@@ -315,18 +315,27 @@ window.switchLoyaltyTab = (tab) => {
   const tabRewards = document.getElementById('loyalty-tab-rewards');
   const tabTiers = document.getElementById('loyalty-tab-tiers');
   const tabRedemptions = document.getElementById('loyalty-tab-redemptions');
+  const tabPromo = document.getElementById('loyalty-tab-promo');
 
   const btnRewards = document.getElementById('btn-loyalty-rewards-tab');
   const btnTiers = document.getElementById('btn-loyalty-tiers-tab');
   const btnRedemptions = document.getElementById('btn-loyalty-redemptions-tab');
+  const btnPromo = document.getElementById('btn-loyalty-promo-tab');
 
   if (tabRewards) tabRewards.style.display = tab === 'rewards' ? 'block' : 'none';
   if (tabTiers) tabTiers.style.display = tab === 'tiers' ? 'block' : 'none';
   if (tabRedemptions) tabRedemptions.style.display = tab === 'redemptions' ? 'block' : 'none';
+  if (tabPromo) tabPromo.style.display = tab === 'promo' ? 'block' : 'none';
 
   if (btnRewards) btnRewards.className = tab === 'rewards' ? 'btn-outline active' : 'btn-outline';
   if (btnTiers) btnTiers.className = tab === 'tiers' ? 'btn-outline active' : 'btn-outline';
   if (btnRedemptions) btnRedemptions.className = tab === 'redemptions' ? 'btn-outline active' : 'btn-outline';
+  if (btnPromo) btnPromo.className = tab === 'promo' ? 'btn-outline active' : 'btn-outline';
+
+  if (tab === 'promo') {
+    window.loadPromotionConfig();
+    window.loadPromotionAudits();
+  }
 };
 
 /**
@@ -464,3 +473,224 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+// ─── PHASE 5: POS PROMOTION MANAGER & REVIEW QR LOGS ───────────────
+
+function getPromotionApiBase() {
+  if (typeof window !== 'undefined' && window.POS_DEVICE_API_BASE) {
+    return window.POS_DEVICE_API_BASE;
+  }
+  return 'https://us-central1-bigi-awasaana-staging.cloudfunctions.net/posApi';
+}
+
+let promoAuditsUnsub = null;
+
+window.loadPromotionConfig = async () => {
+  try {
+    const apiBase = getPromotionApiBase();
+    const res = await fetch(`${apiBase}/promotion/config`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && data.config) {
+      const c = data.config;
+      const elEnabled = document.getElementById('promo-enabled');
+      const elDiscount = document.getElementById('promo-discount-amount');
+      const elReqPin = document.getElementById('promo-require-pin');
+      const elPin = document.getElementById('promo-manager-pin');
+      const elShowQr = document.getElementById('promo-show-qr');
+      const elQrUrl = document.getElementById('promo-qr-url');
+
+      if (elEnabled) elEnabled.checked = c.enabled !== false;
+      if (elDiscount && typeof c.discountAmount === 'number') elDiscount.value = c.discountAmount.toFixed(2);
+      if (elReqPin) elReqPin.checked = !!c.requireManagerPin;
+      if (elPin && c.managerPin) elPin.value = c.managerPin;
+      if (elShowQr) elShowQr.checked = c.showGoogleReviewQr !== false;
+      if (elQrUrl && c.googleReviewUrl) elQrUrl.value = c.googleReviewUrl;
+
+      const drinkBoxes = document.querySelectorAll('.promo-drink-checkbox');
+      const eligibleIds = Array.isArray(c.eligibleDrinkIds) ? c.eligibleDrinkIds : [];
+      drinkBoxes.forEach((cb) => {
+        cb.checked = eligibleIds.length === 0 || eligibleIds.includes(cb.value);
+      });
+    }
+  } catch (err) {
+    console.warn('[PromoManager] Error loading config:', err);
+  }
+};
+
+window.savePromotionConfig = async () => {
+  try {
+    const elEnabled = document.getElementById('promo-enabled');
+    const elDiscount = document.getElementById('promo-discount-amount');
+    const elReqPin = document.getElementById('promo-require-pin');
+    const elPin = document.getElementById('promo-manager-pin');
+    const elShowQr = document.getElementById('promo-show-qr');
+    const elQrUrl = document.getElementById('promo-qr-url');
+
+    const drinkBoxes = document.querySelectorAll('.promo-drink-checkbox:checked');
+    const eligibleDrinkIds = Array.from(drinkBoxes).map((cb) => cb.value);
+
+    const payload = {
+      enabled: elEnabled ? elEnabled.checked : true,
+      discountAmount: elDiscount ? parseFloat(elDiscount.value) || 2.00 : 2.00,
+      eligibleDrinkIds,
+      requireManagerPin: elReqPin ? elReqPin.checked : false,
+      managerPin: elPin ? elPin.value.trim() : '1234',
+      showGoogleReviewQr: elShowQr ? elShowQr.checked : true,
+      googleReviewUrl: elQrUrl ? elQrUrl.value.trim() : 'https://g.page/r/CXEcJzTgaJCvEBE/review',
+      updatedAt: Date.now()
+    };
+
+    const apiBase = getPromotionApiBase();
+    const res = await fetch(`${apiBase}/promotion/config`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (res.ok) {
+      showToast('POS Promotion settings saved successfully!');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      alert('Failed to save settings: ' + (err.error || res.statusText));
+    }
+  } catch (err) {
+    console.error('[PromoManager] Error saving config:', err);
+    alert('Error saving promotion settings: ' + err.message);
+  }
+};
+
+window.loadPromotionAudits = () => {
+  if (promoAuditsUnsub) promoAuditsUnsub();
+
+  const tbody = document.getElementById('promo-audits-table-body');
+  if (!tbody) return;
+
+  try {
+    const auditsQuery = query(collection(db, 'pos_promotion_audits'), orderBy('timestamp', 'desc'), limit(50));
+    promoAuditsUnsub = onSnapshot(auditsQuery, (snapshot) => {
+      if (snapshot.empty) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--gray); padding: 16px;">No promotion actions recorded yet.</td></tr>';
+        return;
+      }
+
+      let html = '';
+      snapshot.forEach((d) => {
+        const item = d.data();
+        const dateStr = item.timestamp ? new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', month: 'short', day: 'numeric' }) : '—';
+        const isApproved = item.action === 'APPROVE';
+        const badgeColor = isApproved ? '#10B981' : '#EF4444';
+        const badgeBg = isApproved ? '#ECFDF5' : '#FEF2F2';
+        const actionLabel = isApproved ? 'APPROVED' : 'REJECTED';
+        const rewardLabel = item.type === 'DISCOUNT' ? '$2.00 Discount' : (item.drinkName ? `Free ${item.drinkName}` : 'Free Drink');
+        const approvedBy = item.approvedBy || item.rejectedBy || 'Cashier';
+        const managerFlag = item.managerOverride ? '<span style="color: #F59E0B; font-weight: 600;">Yes (PIN)</span>' : '<span style="color: #6B7280;">No</span>';
+
+        html += `
+          <tr style="border-bottom: 1px solid #F3F4F6;">
+            <td style="font-size: 12px; color: #6B7280; white-space: nowrap;">${escapeHtml(dateStr)}</td>
+            <td style="font-family: monospace; font-size: 11px; color: #374151;">${escapeHtml((item.sessionId || '—').slice(-8))}</td>
+            <td style="font-size: 12px; color: #374151;">${escapeHtml(item.deviceId || 'pixel8a_terminal_01')}</td>
+            <td style="font-size: 13px; font-weight: 600; color: #111827;">${escapeHtml(rewardLabel)}</td>
+            <td>
+              <span style="display: inline-block; padding: 2px 8px; font-size: 11px; font-weight: 700; border-radius: 99px; background: ${badgeBg}; color: ${badgeColor}; border: 1px solid ${badgeColor}33;">
+                ${actionLabel}
+              </span>
+            </td>
+            <td style="font-size: 13px; color: #374151;">${escapeHtml(approvedBy)}</td>
+            <td style="font-size: 12px;">${managerFlag}</td>
+          </tr>
+        `;
+      });
+      tbody.innerHTML = html;
+    }, (err) => {
+      console.warn('[PromoManager] Audits listener error:', err);
+      tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--gray); padding: 16px;">Failed to load logs.</td></tr>';
+    });
+  } catch (err) {
+    console.warn('[PromoManager] Audits init error:', err);
+  }
+};
+
+window.previewPromotionScreenModal = () => {
+  const existingModal = document.getElementById('promo-preview-modal');
+  if (existingModal) existingModal.remove();
+
+  const qrUrl = (document.getElementById('promo-qr-url')?.value || 'https://g.page/r/CXEcJzTgaJCvEBE/review').trim();
+  const discountVal = (document.getElementById('promo-discount-amount')?.value || '2.00').trim();
+
+  const modal = document.createElement('div');
+  modal.id = 'promo-preview-modal';
+  modal.style.cssText = 'position: fixed; inset: 0; background: rgba(0, 0, 0, 0.7); display: flex; align-items: center; justify-content: center; z-index: 10000; padding: 16px;';
+  
+  modal.innerHTML = `
+    <div style="background: #FFFFFF; border-radius: 8px; max-width: 900px; width: 100%; max-height: 90vh; overflow-y: auto; border: 1px solid #E5E7EB;">
+      <div style="display: flex; justify-content: space-between; align-items: center; padding: 14px 20px; border-bottom: 1px solid #E5E7EB; background: #F9FAFB;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-weight: 700; font-size: 15px; color: #111827;">Pixel 8a Landscape Customer Display Preview</span>
+          <span style="background: #FFF7ED; color: #F97316; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; border: 1px solid #FFEDD5;">Dedicated Promotion State</span>
+        </div>
+        <button type="button" onclick="window.closePromotionPreviewModal()" style="border: none; background: transparent; font-size: 20px; font-weight: 700; color: #6B7280; cursor: pointer;">&times;</button>
+      </div>
+
+      <!-- Simulated Pixel 8a 2424x1080 display container (Landscape) -->
+      <div style="padding: 24px; background: #111827; display: flex; justify-content: center;">
+        <div style="background: #FFFFFF; border-radius: 8px; width: 100%; max-width: 800px; aspect-ratio: 2424 / 1080; display: flex; flex-direction: column; padding: 20px 24px; box-sizing: border-box; overflow: hidden; border: 2px solid #374151;">
+          <!-- Top Bar -->
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid #F3F4F6; padding-bottom: 8px;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <div style="width: 24px; height: 24px; background: #F97316; border-radius: 4px; display: flex; align-items: center; justify-content: center; color: #FFF; font-weight: 900; font-size: 13px;">B</div>
+              <span style="font-weight: 800; font-size: 14px; letter-spacing: 0.5px; color: #111827;">BIGI AWASAANA</span>
+            </div>
+            <span style="font-size: 12px; font-weight: 700; color: #F97316; letter-spacing: 1px;">A SPECIAL OFFER FOR YOU</span>
+          </div>
+
+          <!-- 2-Column Content -->
+          <div style="flex: 1; display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 16px; align-items: center;">
+            <!-- Left: Reward Options -->
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <div style="border: 2px solid #F97316; background: #FFF7ED; border-radius: 6px; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                  <div style="font-weight: 800; font-size: 14px; color: #111827;">$${discountVal} OFF YOUR ORDER</div>
+                  <div style="font-size: 11px; color: #4B5563;">Pre-tax discount applied instantly</div>
+                </div>
+                <span style="background: #F97316; color: #FFF; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 4px;">SELECTED</span>
+              </div>
+
+              <div style="border: 1px solid #E5E7EB; background: #FFFFFF; border-radius: 6px; padding: 10px 14px; display: flex; justify-content: space-between; align-items: center;">
+                <div>
+                  <div style="font-weight: 700; font-size: 14px; color: #111827;">FREE DRINK</div>
+                  <div style="font-size: 11px; color: #6B7280;">Choose Doogh, Chai, Soft Drink, Water</div>
+                </div>
+                <span style="border: 1px solid #D1D5DB; color: #374151; font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 4px;">CHOOSE</span>
+              </div>
+
+              <div style="border: 1px solid #E5E7EB; background: #F9FAFB; border-radius: 6px; padding: 8px 14px; text-align: center; color: #6B7280; font-weight: 600; font-size: 12px;">
+                NO THANKS (SKIP TO CHECKOUT)
+              </div>
+            </div>
+
+            <!-- Right: Google Maps QR Code Card -->
+            <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 6px; padding: 12px; display: flex; flex-direction: column; align-items: center; text-align: center;">
+              <span style="font-size: 11px; font-weight: 800; color: #111827; margin-bottom: 6px; letter-spacing: 0.5px;">SHARE YOUR EXPERIENCE</span>
+              <img src="https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=${encodeURIComponent(qrUrl)}" alt="Google Maps QR" style="width: 100px; height: 100px; background: #FFF; border: 1px solid #D1D5DB; padding: 4px; border-radius: 4px; margin-bottom: 6px;">
+              <span style="font-size: 10px; color: #6B7280; line-height: 1.2;">Scan with your phone to view Bigi Awasaana on Google Maps</span>
+              <span style="font-size: 9px; color: #9CA3AF; margin-top: 4px; font-style: italic;">Reviews are strictly optional &amp; not required for rewards.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="padding: 12px 20px; border-top: 1px solid #E5E7EB; display: flex; justify-content: flex-end;">
+        <button type="button" class="btn-primary" onclick="window.closePromotionPreviewModal()" style="padding: 8px 18px; font-size: 13px; font-weight: 600; background: #111827; color: #FFF; border: none; border-radius: 4px; cursor: pointer;">Close Preview</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(modal);
+};
+
+window.closePromotionPreviewModal = () => {
+  const m = document.getElementById('promo-preview-modal');
+  if (m) m.remove();
+};

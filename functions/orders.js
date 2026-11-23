@@ -1,6 +1,7 @@
 const { functions, admin, db, getSquareClient, getLocationId, corsHandler, isAdminContext } = require('./shared');
 const crypto = require('crypto');
-const { ApiError } = require('square');
+const { ApiError, WebhooksHelper } = require('square');
+const { calculateOrderFinancials, normalizeChannel, normalizeFulfillmentType } = require('./revenue-engine.cjs');
 
 // ─────────────────────────────────────────────────────────────────
 // syncSquareOrders
@@ -218,12 +219,57 @@ async function performSquareSync() {
 
     // ── HANDLE WEBSITE ORDERS SEPARATELY ──
     if (metadata.source === 'website') {
-      const fState = order.fulfillments && order.fulfillments.length > 0 ? order.fulfillments[0].state : 'NONE';
-      const status = resolveOrderStatus(order, fState, refundData);
-      
-      console.log(`[Sync] Website Order ${order.id} | Square State: ${order.state} | Fulfillment: ${fState} | Status: ${status} | Refunded: $${refundData.refundedAmount}`);
-      
       const docRef = db.collection('orders').doc(order.id);
+      const existingDoc = await docRef.get();
+      const fState = order.fulfillments && order.fulfillments.length > 0 ? order.fulfillments[0].state : 'NONE';
+      let status = resolveOrderStatus(order, fState, refundData);
+
+      if (existingDoc.exists) {
+        const prevData = existingDoc.data();
+        const prevRefundCents = prevData.refundedAmountCents || (prevData.refundedAmount ? Math.round(prevData.refundedAmount * 100) : 0);
+
+        // Never wipe a refund that is already in Firestore if Square order search returned 0 refund
+        if (prevRefundCents > refundData.refundedAmountCents) {
+          refundData.refundedAmountCents = prevRefundCents;
+          refundData.refundedAmount = prevData.refundedAmount || (prevRefundCents / 100);
+          refundData.refundStatus = prevData.refundStatus || 'partial';
+          if (prevData.status === 'cancelled' || prevData.status === 'partially_refunded') {
+            status = prevData.status;
+          }
+          if (prevData.refundReason && !refundData.refundReason) {
+            refundData.refundReason = prevData.refundReason;
+          }
+          if (prevData.cancellationReason && !refundData.cancellationReason) {
+            refundData.cancellationReason = prevData.cancellationReason;
+          }
+        }
+
+        // Skip writing to Firestore if status and refund amount have not changed
+        if (prevData.status === status && prevRefundCents === refundData.refundedAmountCents) {
+          syncedOrders.push({
+            id: order.id,
+            source: 'website',
+            customerName: metadata.customerName || 'Guest',
+            status,
+            itemCount: order.lineItems ? order.lineItems.length : 0,
+            refundedAmount: refundData.refundedAmount,
+            netTotal: refundData.netTotal,
+          });
+          continue;
+        }
+      }
+
+      console.log(`[Sync] Website Order ${order.id} | Square State: ${order.state} | Fulfillment: ${fState} | Status: ${status} | Refunded: ${refundData.refundedAmount}`);
+      const fin = calculateOrderFinancials({
+        source: 'website',
+        grossTotalCents: refundData.grossTotalCents,
+        refundedAmountCents: refundData.refundedAmountCents,
+        totalTaxMoney: order.totalTaxMoney || order.netAmounts?.taxMoney,
+        totalDiscountMoney: order.totalDiscountMoney || order.netAmounts?.discountMoney,
+        totalTipMoney: order.totalTipMoney || order.netAmounts?.tipMoney,
+        subtotalCents: order.netAmounts?.subtotalMoney ? Number(order.netAmounts.subtotalMoney.amount) : undefined,
+        fulfillments: order.fulfillments
+      });
       const updateData = {
         status,
         grossTotal: refundData.grossTotal,
@@ -232,6 +278,23 @@ async function performSquareSync() {
         refundedAmountCents: refundData.refundedAmountCents,
         netTotal: refundData.netTotal,
         netTotalCents: refundData.netTotalCents,
+        subtotal: fin.subtotal,
+        subtotalCents: fin.subtotalCents,
+        tax: fin.tax,
+        taxCents: fin.taxCents,
+        discount: fin.discount,
+        discountCents: fin.discountCents,
+        tip: fin.tip,
+        tipCents: fin.tipCents,
+        channel: 'cards',
+        fulfillmentType: fin.fulfillmentType,
+        commissionRate: 0,
+        commission: 0,
+        commissionCents: 0,
+        processingFee: fin.processingFee,
+        processingFeeCents: fin.processingFeeCents,
+        realNetPayout: fin.realNetPayout,
+        realNetPayoutCents: fin.realNetPayoutCents,
         refundStatus: refundData.refundStatus,
         syncedAt: admin.firestore.FieldValue.serverTimestamp()
       };
@@ -299,13 +362,33 @@ async function performSquareSync() {
 
     const existingDoc = await db.collection('orders').doc(order.id).get();
     const fulfillmentState = order.fulfillments && order.fulfillments.length > 0 ? order.fulfillments[0].state : 'NONE';
-    const status = resolveOrderStatus(order, fulfillmentState, refundData);
+    let status = resolveOrderStatus(order, fulfillmentState, refundData);
 
     if (existingDoc.exists) {
       const prevData = existingDoc.data();
-      const prevRefundCents = prevData.refundedAmountCents || 0;
-      // Skip ONLY if status hasn't changed and no new refund has occurred and was completed
-      if (prevData.status === status && prevRefundCents === refundData.refundedAmountCents && status === 'completed') {
+      const prevRefundCents = prevData.refundedAmountCents || (prevData.refundedAmount ? Math.round(prevData.refundedAmount * 100) : 0);
+
+      // CRITICAL FIX: If existing doc already has a refund recorded (e.g. from payment refunds or webhooks),
+      // do NOT overwrite or wipe it with 0!
+      if (prevRefundCents > refundData.refundedAmountCents) {
+        refundData.refundedAmountCents = prevRefundCents;
+        refundData.refundedAmount = prevData.refundedAmount || (prevRefundCents / 100);
+        refundData.refundStatus = prevData.refundStatus || 'partial';
+        if (prevData.status === 'cancelled' || prevData.status === 'partially_refunded') {
+          status = prevData.status;
+        }
+        if (prevData.refundReason && !refundData.refundReason) {
+          refundData.refundReason = prevData.refundReason;
+        }
+        if (prevData.cancellationReason && !refundData.cancellationReason) {
+          refundData.cancellationReason = prevData.cancellationReason;
+        }
+      }
+
+      // Skip if status and refund amount haven't changed!
+      // Previously, '&& status === "completed"' caused all cancelled and refunded orders to NEVER skip,
+      // creating an infinite 1-minute write loop!
+      if (prevData.status === status && prevRefundCents === refundData.refundedAmountCents) {
         continue;
       }
     }
@@ -331,9 +414,30 @@ async function performSquareSync() {
       price: li.basePriceMoney ? Number(li.basePriceMoney.amount) / 100 : 0,
     }));
 
+    const fin = calculateOrderFinancials({
+      ...order,
+      source,
+      sourceName,
+      ticketName: order.ticketName,
+      referenceId: order.referenceId,
+      customerName,
+      metadata,
+      tenders: order.tenders,
+      fulfillments: order.fulfillments,
+      grossTotalCents: refundData.grossTotalCents,
+      refundedAmountCents: refundData.refundedAmountCents,
+      totalTaxMoney: order.totalTaxMoney || order.netAmounts?.taxMoney,
+      totalDiscountMoney: order.totalDiscountMoney || order.netAmounts?.discountMoney,
+      totalTipMoney: order.totalTipMoney || order.netAmounts?.tipMoney,
+      subtotalCents: order.netAmounts?.subtotalMoney ? Number(order.netAmounts.subtotalMoney.amount) : undefined
+    });
+
     const orderData = {
       squareOrderId: order.id,
       source,
+      channel: fin.channel,
+      fulfillmentType: fin.fulfillmentType,
+      isDeliveryApp: fin.isDeliveryApp,
       customerName,
       customerPhone: metadata.customerPhone || '',
       items,
@@ -345,6 +449,21 @@ async function performSquareSync() {
       refundedAmountCents: refundData.refundedAmountCents,
       netTotal: refundData.netTotal,
       netTotalCents: refundData.netTotalCents,
+      subtotal: fin.subtotal,
+      subtotalCents: fin.subtotalCents,
+      tax: fin.tax,
+      taxCents: fin.taxCents,
+      discount: fin.discount,
+      discountCents: fin.discountCents,
+      tip: fin.tip,
+      tipCents: fin.tipCents,
+      commissionRate: fin.commissionRate,
+      commission: fin.commission,
+      commissionCents: fin.commissionCents,
+      processingFee: fin.processingFee,
+      processingFeeCents: fin.processingFeeCents,
+      realNetPayout: fin.realNetPayout,
+      realNetPayoutCents: fin.realNetPayoutCents,
       refundStatus: refundData.refundStatus,
       status,
       createdAt: admin.firestore.Timestamp.fromDate(new Date(order.createdAt)),
@@ -422,7 +541,11 @@ async function performSquareSync() {
         const netCents = Math.max(0, grossCents - newRefundCents);
         const newStatus = isFull ? 'cancelled' : (newRefundCents > 0 ? 'partially_refunded' : existing.status);
 
-        if (existing.status !== newStatus || prevRefundCents !== newRefundCents || existing.netTotalCents !== netCents) {
+        const existingNetCents = typeof existing.netTotalCents === 'number'
+          ? existing.netTotalCents
+          : (typeof existing.netTotal === 'number' ? Math.round(existing.netTotal * 100) : Math.max(0, grossCents - prevRefundCents));
+
+        if (existing.status !== newStatus || prevRefundCents !== newRefundCents || existingNetCents !== netCents) {
           console.log(`[Sync] Updating Order ${sourceOrderId} from Return Map: Refund=$${(newRefundCents / 100).toFixed(2)}, Status=${newStatus}, Reason=${retData.reason}`);
           await docRef.set({
             status: newStatus,
@@ -568,6 +691,14 @@ async function performSquareSync() {
     console.warn('[Sync] listPaymentRefunds warning (non-fatal):', refErr.message);
   }
 
+  // ── Step 4: Refresh Dynamic Wait Time Forecast from Square ──
+  try {
+    const { forecastWaitTime } = require('./waitTimeForecaster');
+    await forecastWaitTime({ squareClient, locationId, db, bypassCache: true });
+  } catch (forecastErr) {
+    console.warn('performSquareSync: forecastWaitTime notice:', forecastErr.message);
+  }
+
   return syncedOrders;
 }
 
@@ -607,6 +738,53 @@ exports.handleSquareWebhook = functions.https.onRequest(async (req, res) => {
     return res.status(405).send('Method not allowed');
   }
 
+  // Cryptographic Signature Verification against exact registered Square Notification URL
+  let squareConfig = {};
+  try { squareConfig = functions.config().square || {}; } catch(e) {}
+  const squareEnv = (process.env.SQUARE_ENV || squareConfig.env || 'sandbox').toLowerCase();
+
+  // Environment-specific signature key resolution (Staging/Sandbox isolated from Production)
+  const signatureKey = process.env.SQUARE_WEBHOOK_SIGNATURE_KEY ||
+    (squareEnv === 'production'
+      ? squareConfig.webhook_signature_key
+      : (squareConfig.webhook_signature_key_sandbox || squareConfig.webhook_signature_key));
+  const signatureHeader = req.headers['x-square-hmacsha256-signature'];
+
+  if (!signatureKey) {
+    console.error(`[Square Webhook] CRITICAL SECURITY REJECTION: Webhook signature key is not configured for environment '${squareEnv}'.`);
+    return res.status(500).send('Internal server error: Webhook signature key not configured');
+  }
+
+  if (!signatureHeader) {
+    console.warn('[Square Webhook] Missing x-square-hmacsha256-signature header');
+    return res.status(401).send('Unauthorized: Missing signature header');
+  }
+
+  // Environment-specific registered notification URL (Strict separation: staging never falls back to production URL)
+  const notificationUrl = process.env.SQUARE_WEBHOOK_NOTIFICATION_URL ||
+    (squareEnv === 'production'
+      ? (squareConfig.webhook_notification_url || 'https://us-central1-bigi-awasaana-7b3ce.cloudfunctions.net/handleSquareWebhook')
+      : (squareConfig.webhook_notification_url_sandbox || squareConfig.webhook_notification_url));
+
+  if (!notificationUrl) {
+    console.error(`[Square Webhook] CRITICAL SECURITY REJECTION: Notification URL not configured for staging/sandbox environment '${squareEnv}'. Staging must not fall back to production URL.`);
+    return res.status(500).send('Internal server error: Webhook notification URL not configured');
+  }
+
+  const rawBody = req.rawBody ? req.rawBody.toString('utf8') : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
+
+  let isValid = false;
+  try {
+    isValid = WebhooksHelper.isValidWebhookEventSignature(rawBody, signatureHeader, signatureKey, notificationUrl);
+  } catch (err) {
+    console.error('[Square Webhook] Error during signature calculation:', err.message);
+  }
+
+  if (!isValid) {
+    console.warn(`[Square Webhook] Signature verification failed against registered ${squareEnv} notification URL`);
+    return res.status(401).send('Unauthorized: Invalid webhook signature');
+  }
+
   try {
     const event = req.body;
 
@@ -615,7 +793,52 @@ exports.handleSquareWebhook = functions.https.onRequest(async (req, res) => {
     }
 
     const eventType = event.type;
-    console.log(`[Square Webhook] Received event: ${eventType}`);
+    const eventId = event.event_id || event.id;
+    console.log(`[Square Webhook] Received event: ${eventType} (id: ${eventId || 'none'})`);
+
+    // ── Distributed & Recoverable Webhook Deduplication (Zero duplicate orders) ──
+    if (eventId) {
+      const eventRef = db.collection('webhook_events').doc(eventId);
+      const lockResult = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(eventRef);
+        if (snap.exists) {
+          const d = snap.data();
+          if (d.status === 'COMPLETED') {
+            return { isDuplicate: true };
+          }
+          const ageMs = d.lockedAt?.toMillis ? Date.now() - d.lockedAt.toMillis() : 0;
+          if (d.status === 'PROCESSING' && ageMs < 60000) {
+            return { inFlight: true };
+          }
+        }
+        tx.set(eventRef, {
+          eventId,
+          eventType,
+          status: 'PROCESSING',
+          lockedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+        return { isDuplicate: false };
+      });
+
+      if (lockResult.isDuplicate) {
+        console.log(`[Square Webhook] Duplicate event ${eventId} already completed. Ignoring.`);
+        return res.status(200).send('OK (Duplicate event ignored)');
+      }
+      if (lockResult.inFlight) {
+        console.log(`[Square Webhook] Event ${eventId} in flight. Requesting retry.`);
+        return res.status(429).send('Retry later: Webhook in flight');
+      }
+    }
+
+    const markCompleted = async () => {
+      if (!eventId) return;
+      try {
+        await db.collection('webhook_events').doc(eventId).set({
+          status: 'COMPLETED',
+          completedAt: admin.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      } catch (e) {}
+    };
 
     // ── Handle refund events (refund.created, refund.updated) ──
     if (eventType === 'refund.created' || eventType === 'refund.updated') {
@@ -835,6 +1058,26 @@ exports.handleSquareWebhook = functions.https.onRequest(async (req, res) => {
 
     // ── HANDLE WEBSITE ORDERS SEPARATELY ──
     if (metadata.source === 'website') {
+      const docRef = db.collection('orders').doc(orderData.id);
+      const existingDoc = await docRef.get();
+      if (existingDoc.exists) {
+        const prevData = existingDoc.data();
+        const prevRefundCents = prevData.refundedAmountCents || (prevData.refundedAmount ? Math.round(prevData.refundedAmount * 100) : 0);
+        if (prevRefundCents > refundData.refundedAmountCents) {
+          refundData.refundedAmountCents = prevRefundCents;
+          refundData.refundedAmount = prevData.refundedAmount || (prevRefundCents / 100);
+          refundData.refundStatus = prevData.refundStatus || 'partial';
+          if (prevData.status === 'cancelled' || prevData.status === 'partially_refunded') {
+            status = prevData.status;
+          }
+          if (prevData.refundReason && !refundData.refundReason) {
+            refundData.refundReason = prevData.refundReason;
+          }
+          if (prevData.cancellationReason && !refundData.cancellationReason) {
+            refundData.cancellationReason = prevData.cancellationReason;
+          }
+        }
+      }
       const updateData = {
         status,
         grossTotal: refundData.grossTotal,
@@ -903,9 +1146,51 @@ exports.handleSquareWebhook = functions.https.onRequest(async (req, res) => {
       price: li.basePriceMoney ? Number(li.basePriceMoney.amount) / 100 : 0,
     }));
 
+    const fin = calculateOrderFinancials({
+      ...orderData,
+      source,
+      sourceName,
+      ticketName: orderData.ticketName,
+      referenceId: orderData.referenceId,
+      customerName,
+      metadata,
+      tenders: orderData.tenders,
+      fulfillments: orderData.fulfillments,
+      grossTotalCents: refundData.grossTotalCents,
+      refundedAmountCents: refundData.refundedAmountCents,
+      totalTaxMoney: orderData.totalTaxMoney || orderData.netAmounts?.taxMoney,
+      totalDiscountMoney: orderData.totalDiscountMoney || orderData.netAmounts?.discountMoney,
+      totalTipMoney: orderData.totalTipMoney || orderData.netAmounts?.tipMoney,
+      subtotalCents: orderData.netAmounts?.subtotalMoney ? Number(orderData.netAmounts.subtotalMoney.amount) : undefined
+    });
+
+    const targetDocRef = db.collection('orders').doc(orderData.id);
+    const existingDoc = await targetDocRef.get();
+    if (existingDoc.exists) {
+      const prevData = existingDoc.data();
+      const prevRefundCents = prevData.refundedAmountCents || (prevData.refundedAmount ? Math.round(prevData.refundedAmount * 100) : 0);
+      if (prevRefundCents > refundData.refundedAmountCents) {
+        refundData.refundedAmountCents = prevRefundCents;
+        refundData.refundedAmount = prevData.refundedAmount || (prevRefundCents / 100);
+        refundData.refundStatus = prevData.refundStatus || 'partial';
+        if (prevData.status === 'cancelled' || prevData.status === 'partially_refunded') {
+          status = prevData.status;
+        }
+        if (prevData.refundReason && !refundData.refundReason) {
+          refundData.refundReason = prevData.refundReason;
+        }
+        if (prevData.cancellationReason && !refundData.cancellationReason) {
+          refundData.cancellationReason = prevData.cancellationReason;
+        }
+      }
+    }
+
     const firestoreData = {
       squareOrderId: orderData.id,
       source,
+      channel: fin.channel,
+      fulfillmentType: fin.fulfillmentType,
+      isDeliveryApp: fin.isDeliveryApp,
       customerName,
       customerPhone: metadata.customerPhone || '',
       items,
@@ -917,6 +1202,21 @@ exports.handleSquareWebhook = functions.https.onRequest(async (req, res) => {
       refundedAmountCents: refundData.refundedAmountCents,
       netTotal: refundData.netTotal,
       netTotalCents: refundData.netTotalCents,
+      subtotal: fin.subtotal,
+      subtotalCents: fin.subtotalCents,
+      tax: fin.tax,
+      taxCents: fin.taxCents,
+      discount: fin.discount,
+      discountCents: fin.discountCents,
+      tip: fin.tip,
+      tipCents: fin.tipCents,
+      commissionRate: fin.commissionRate,
+      commission: fin.commission,
+      commissionCents: fin.commissionCents,
+      processingFee: fin.processingFee,
+      processingFeeCents: fin.processingFeeCents,
+      realNetPayout: fin.realNetPayout,
+      realNetPayoutCents: fin.realNetPayoutCents,
       refundStatus: refundData.refundStatus,
       status,
       createdAt: admin.firestore.Timestamp.fromDate(new Date(orderData.createdAt)),
@@ -946,8 +1246,17 @@ exports.handleSquareWebhook = functions.https.onRequest(async (req, res) => {
     }
 
     console.log(`Webhook processed: ${eventType} for order ${orderData.id} (source: ${source}, status: ${status}, refunded: $${refundData.refundedAmount})`);
+    await markCompleted();
     return res.status(200).send('OK');
   } catch (err) {
+    if (req.body && (req.body.event_id || req.body.id)) {
+      const errEventId = req.body.event_id || req.body.id;
+      await db.collection('webhook_events').doc(errEventId).set({
+        status: 'FAILED',
+        error: err.message,
+        failedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true }).catch(() => {});
+    }
     console.error('Webhook error:', err);
     return res.status(500).send('Internal error');
   }
@@ -960,8 +1269,9 @@ exports.handleSquareWebhook = functions.https.onRequest(async (req, res) => {
 // ─────────────────────────────────────────────────────────────────
 exports.updateSquareOrderStatus = functions.https.onCall(async (data, context) => {
   // Security Check: Only admins can update Square order status
-  if (!context.auth || !context.auth.token || context.auth.token.email !== 'bigiawasaana@gmail.com') {
-    throw new functions.https.HttpsError('permission-denied', 'Only admins can update Square orders.');
+  const isKds = context.auth?.token?.kds === true;
+  if (!isAdminContext(context) && !isKds) {
+    throw new functions.https.HttpsError('permission-denied', 'Only admins and kitchen screens can update Square orders.');
   }
 
   const { orderId, status } = data;
@@ -1234,7 +1544,7 @@ exports.releaseScheduledOrders = functions.pubsub
 // ─────────────────────────────────────────────────────────────────
 exports.refundSquarePayment = functions.https.onCall(async (data, context) => {
   // Security Check: Only admins can issue Square refunds
-  if (!context.auth || !context.auth.token || context.auth.token.email !== 'bigiawasaana@gmail.com') {
+  if (!isAdminContext(context)) {
     throw new functions.https.HttpsError('permission-denied', 'Only administrators can issue refunds.');
   }
 
@@ -1454,10 +1764,15 @@ exports.getOrderTracking = functions.https.onCall(async (data, context) => {
     cancellationReason: order.cancellationReason || '',
     refundReason: order.refundReason || '',
     estimatedReadyAt: order.estimatedReadyAt || null,
+    estimatedWaitMinutes: order.estimatedWaitMinutes || null,
+    waitRangeText: order.waitRangeText || null,
     pickup: {
-      pickupType: order.pickup?.pickupType || 'asap',
-      pickupTime: order.pickup?.pickupTime || null,
-      pickupDate: order.pickup?.pickupDate || null
+      pickupType: order.pickup?.pickupType || order.pickup?.type || (order.status === 'scheduled' ? 'scheduled' : 'asap'),
+      pickupTime: order.pickup?.pickupTime || order.pickup?.time || (order.pickup?.requestedTime?.toDate ? order.pickup.requestedTime.toDate().toISOString() : null),
+      pickupDate: order.pickup?.pickupDate || null,
+      formattedTime: order.pickup?.formattedTime || null,
+      estimatedWaitMinutes: order.estimatedWaitMinutes || null,
+      waitRangeText: order.waitRangeText || null,
     },
     items: Array.isArray(order.items) ? order.items.map(item => ({
       name: item.name || 'Item',
@@ -1512,7 +1827,46 @@ exports.getReorderItems = functions.https.onCall(async (data, context) => {
       selectedVariant: item.selectedVariant || '',
       selectedAddOns: Array.isArray(item.selectedAddOns) ? item.selectedAddOns : [],
       isMeal: Boolean(item.isMeal),
-      mealUpgradeId: item.mealUpgradeId || null
+      mealUpgradeId: item.mealUpgradeId || null,
+      spiceLevel: item.spiceLevel || '',
+      specialInstructions: item.specialInstructions || ''
     })) : []
   };
+});
+
+
+/**
+ * getWaitTimeForecast
+ * Callable Cloud Function — Returns live dynamic wait time based on Square POS orders & kitchen load
+ */
+exports.getWaitTimeForecast = functions.https.onCall(async (data, context) => {
+  const callerIp = context.rawRequest?.headers?.['x-forwarded-for']?.split(',')?.[0]?.trim() || context.rawRequest?.ip || 'unknown';
+  if (!checkTrackingRateLimit(callerIp)) {
+    throw new functions.https.HttpsError('resource-exhausted', 'Too many requests. Please slow down.');
+  }
+
+  const { getSquareClient, getLocationId } = require('./shared');
+  const { forecastWaitTime } = require('./waitTimeForecaster');
+  const squareClient = getSquareClient();
+  const locationId = getLocationId();
+
+  try {
+    const forecast = await forecastWaitTime({
+      squareClient,
+      locationId,
+      db,
+      currentOrderItems: Array.isArray(data?.items) ? data.items : [],
+      bypassCache: Boolean(data?.refresh)
+    });
+    return { success: true, ...forecast };
+  } catch (err) {
+    console.error('getWaitTimeForecast error:', err);
+    return {
+      success: true,
+      estimatedWaitMinutes: 20,
+      waitRangeText: '15–20 min',
+      activeQueueCount: 0,
+      kitchenLoad: 'light'
+    };
+  }
 });

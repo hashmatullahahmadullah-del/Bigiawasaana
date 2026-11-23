@@ -16,7 +16,8 @@ const nodemailer = require('nodemailer');
 const {
   generateOrderReceiptEmail,
   generateOrderCancelledRefundedEmail,
-  generateRestaurantOrderAlertEmail
+  generateRestaurantOrderAlertEmail,
+  formatPickupDetails
 } = require('./emailTemplate');
 
 /**
@@ -88,12 +89,23 @@ exports.onOrderCreatedEmail = functions.firestore
     }
 
     // 2. Send instant kitchen/manager alert to restaurant
-    const total = typeof order.total === 'number' ? `$${order.total.toFixed(2)}` : (order.totalCents ? `$${(order.totalCents / 100).toFixed(2)}` : '$0.00');
+    const total = typeof order.total === 'number' ? `${order.total.toFixed(2)}` : (order.totalCents ? `${(order.totalCents / 100).toFixed(2)}` : '$0.00');
+    
+    const isScheduled = (order.pickup?.type === 'scheduled' || order.pickup?.pickupType === 'scheduled' || order.status === 'scheduled');
+    let schedTag = '';
+    if (isScheduled) {
+      const pInfo = formatPickupDetails(order);
+      schedTag = ` [SCHEDULED: ${pInfo.timeFormatted}]`;
+    } else {
+      const waitStr = order.waitRangeText || (order.estimatedWaitMinutes ? `~${order.estimatedWaitMinutes}m` : '~15–20m');
+      schedTag = ` [ASAP: ${waitStr}]`;
+    }
+
     const adminMailOptions = {
       from: senderEmail,
       to: adminEmail,
       replyTo: customerEmail || adminEmail,
-      subject: `NEW ORDER #${shortId} - ${order.customerName || 'Customer'} (${total})`,
+      subject: `NEW ORDER #${shortId}${schedTag} - ${order.customerName || 'Customer'} (${total})`,
       html: generateRestaurantOrderAlertEmail({ ...order, id: orderId }),
     };
 
@@ -107,6 +119,7 @@ exports.onOrderCreatedEmail = functions.firestore
     return null;
   });
 
+
 // ─────────────────────────────────────────────────────────────────
 // Food Orders: onOrderStatusUpdatedEmail
 // Triggered when order status changes or a refund is recorded
@@ -118,6 +131,45 @@ exports.onOrderStatusUpdatedEmail = functions.firestore
     const before = change.before.data() || {};
     const after = change.after.data() || {};
 
+    const beforeStatus = before.status;
+    const afterStatus = after.status;
+
+    const beforeRefunded = before.refundedAmount || (before.refundedAmountCents ? before.refundedAmountCents / 100 : 0);
+    const afterRefunded = after.refundedAmount || (after.refundedAmountCents ? after.refundedAmountCents / 100 : 0);
+    const currentRefundCents = Math.round(afterRefunded * 100);
+    const beforeRefundCents = Math.round(beforeRefunded * 100);
+
+    // Guard 1: Ignore updates if status did NOT change to cancelled/partially_refunded and refund amount did NOT increase
+    const wasCancelled = beforeStatus === 'cancelled';
+    const isCancelledNow = afterStatus === 'cancelled';
+    const wasPartiallyRefunded = beforeStatus === 'partially_refunded';
+    const isPartiallyRefundedNow = afterStatus === 'partially_refunded';
+
+    const statusNewlyCancelledOrRefunded = (!wasCancelled && isCancelledNow) ||
+      (!wasPartiallyRefunded && isPartiallyRefundedNow);
+    const refundIncreased = currentRefundCents > beforeRefundCents && currentRefundCents > 0;
+
+    if (!statusNewlyCancelledOrRefunded && !refundIncreased) {
+      return null;
+    }
+
+    // Guard 2: Deduplication against previous alerts for this order
+    // Check if an alert was ALREADY sent or attempted for this exact refund amount or higher
+    const lastAlertedCents = typeof after.lastAlertedRefundCents === 'number'
+      ? after.lastAlertedRefundCents
+      : ((after.adminRefundAlertSentAt || after.adminRefundAlertAttemptedAt || after.refundEmailSentAt) ? currentRefundCents : 0);
+
+    const hasAdminAlertBeenSent = Boolean(after.adminRefundAlertSentAt || after.adminRefundAlertAttemptedAt);
+    const hasCustomerAlertBeenSent = Boolean(after.refundEmailSentAt);
+
+    // An alert should only be sent if it hasn't been sent before, OR if the refund amount genuinely increased
+    const shouldSendAdminAlert = !hasAdminAlertBeenSent || (currentRefundCents > lastAlertedCents);
+    const shouldSendCustomerAlert = !hasCustomerAlertBeenSent || (currentRefundCents > lastAlertedCents);
+
+    if (!shouldSendAdminAlert && !shouldSendCustomerAlert) {
+      return null;
+    }
+
     const transporter = getTransporter();
     if (!transporter) return null;
 
@@ -126,44 +178,32 @@ exports.onOrderStatusUpdatedEmail = functions.firestore
     const adminEmail = 'bigiawasaanallc@gmail.com';
     const senderEmail = `"Bigi Awasaana" <${adminEmail}>`;
 
-    const wasCancelled = before.status === 'cancelled';
-    const isCancelledNow = after.status === 'cancelled';
-    const wasPartiallyRefunded = before.status === 'partially_refunded';
-    const isPartiallyRefundedNow = after.status === 'partially_refunded';
+    const updateStamp = {
+      lastAlertedRefundCents: currentRefundCents,
+      adminRefundAlertAttemptedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
 
-    const beforeRefunded = before.refundedAmount || (before.refundedAmountCents ? before.refundedAmountCents / 100 : 0);
-    const afterRefunded = after.refundedAmount || (after.refundedAmountCents ? after.refundedAmountCents / 100 : 0);
-    const refundIncreased = afterRefunded > beforeRefunded && afterRefunded > 0;
+    // 1. Send refund notification to customer if eligible and customer has an email
+    if (shouldSendCustomerAlert && customerEmail && customerEmail.includes('@')) {
+      const mailOptions = {
+        from: senderEmail,
+        to: customerEmail,
+        replyTo: adminEmail,
+        subject: `Order #${shortId} Refund & Cancellation Notice - Bigi Awasaana`,
+        html: generateOrderCancelledRefundedEmail({ ...after, id: orderId }),
+      };
 
-    // Trigger if newly cancelled, newly partially refunded, or refund amount increased
-    const shouldSendRefundNotice = (!wasCancelled && isCancelledNow) ||
-      (!wasPartiallyRefunded && isPartiallyRefundedNow) ||
-      refundIncreased;
-
-    if (shouldSendRefundNotice && !after.refundEmailSentAt) {
-      // 1. Send refund notification to customer
-      if (customerEmail && customerEmail.includes('@')) {
-        const mailOptions = {
-          from: senderEmail,
-          to: customerEmail,
-          replyTo: adminEmail,
-          subject: `Order #${shortId} Refund & Cancellation Notice - Bigi Awasaana`,
-          html: generateOrderCancelledRefundedEmail({ ...after, id: orderId }),
-        };
-
-        try {
-          await transporter.sendMail(mailOptions);
-          console.log(`Refund notice email sent to customer (${maskEmail(customerEmail)}) for order ${orderId}`);
-          // Prevent duplicate sends
-          await change.after.ref.update({
-            refundEmailSentAt: admin.firestore.FieldValue.serverTimestamp(),
-          });
-        } catch (err) {
-          console.error(`Failed to send refund notice to customer ${maskEmail(customerEmail)}:`, err);
-        }
+      try {
+        await transporter.sendMail(mailOptions);
+        console.log(`Refund notice email sent to customer (${maskEmail(customerEmail)}) for order ${orderId}`);
+        updateStamp.refundEmailSentAt = admin.firestore.FieldValue.serverTimestamp();
+      } catch (err) {
+        console.error(`Failed to send refund notice to customer ${maskEmail(customerEmail)}:`, err);
       }
+    }
 
-      // 2. Alert restaurant
+    // 2. Alert restaurant owner if eligible
+    if (shouldSendAdminAlert) {
       const reason = after.cancellationReason || after.refundReason || 'Returned Goods';
       const adminMailOptions = {
         from: senderEmail,
@@ -182,13 +222,23 @@ exports.onOrderStatusUpdatedEmail = functions.firestore
 
       try {
         await transporter.sendMail(adminMailOptions);
+        console.log(`Admin refund notice email sent for order ${orderId}`);
+        updateStamp.adminRefundAlertSentAt = admin.firestore.FieldValue.serverTimestamp();
       } catch (adminErr) {
         console.error('Failed to send admin refund notice:', adminErr);
       }
     }
 
+    // CRITICAL DEDUPING FIX: Always persist deduplication flags to the document REGARDLESS of whether customerEmail exists!
+    try {
+      await change.after.ref.set(updateStamp, { merge: true });
+    } catch (saveErr) {
+      console.error(`Failed to save refund email tracking flags for order ${orderId}:`, saveErr);
+    }
+
     return null;
   });
+
 
 // ─────────────────────────────────────────────────────────────────
 // Retail Orders: onRetailOrderCreatedEmail
@@ -253,3 +303,7 @@ exports.onRetailOrderCreatedEmail = functions.firestore
 
     return null;
   });
+
+
+exports.getTransporter = getTransporter;
+exports.maskEmail = maskEmail;

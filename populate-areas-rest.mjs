@@ -47,7 +47,7 @@ async function run() {
         content: { stringValue: `
         <section class="section halal-bg" style="padding: clamp(60px, 10vw, 96px) 0; border-top: 1px solid var(--border);">
           <div class="container text-center-mobile">
-            <div style="font-family: 'Barlow Condensed'; font-size: 16px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; font-weight: 600;">NOW DELIVERING</div>
+            <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 16px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; font-weight: 600;">NOW DELIVERING</div>
             <h2 class="font-lalezar reveal" style="font-size: clamp(32px, 5vw, 48px); margin-bottom: 24px; line-height: 1.1;">FRESH AFGHAN FOOD IN ${area.name.toUpperCase()}</h2>
             <p class="reveal" style="color: var(--gray); font-size: 16px; margin-bottom: 32px; line-height: 1.6; max-width: 700px; margin-left: auto; margin-right: auto;">
               Craving authentic, coal-fired kabobs or fresh Afghan bakery items? Bigi Awasaana brings the bold flavors of the Silk Road directly to your door in ${area.name}. We are a 100% Zabiha Halal restaurant proudly serving the local community.

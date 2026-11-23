@@ -12,7 +12,8 @@ import { collection, query, orderBy, onSnapshot, doc, setDoc, serverTimestamp } 
 import { iconSun, iconMoon } from '../icons.js';
 import { initRewardsListener } from './rewards.js';
 import { calculateOrderFinancials } from './revenue-engine.js';
-import { initCareersAdmin } from './careers.js';
+import { initCareersAdmin, renderCareersView } from './careers.js';
+import { initInventoryManager, renderInventoryView } from './inventory.js';
 
 export function initCRMData() {
   // 0. Listen to Rewards & Redemptions Catalog
@@ -141,6 +142,7 @@ export function initCRMData() {
     syncCustomersAndDependentViews(snapshot);
   }, (err) => {
     console.warn('Orders listener notice:', err);
+    syncCustomersAndDependentViews(null);
   });
 
   function syncCustomersAndDependentViews(orderSnapshot) {
@@ -197,6 +199,7 @@ export function initCRMData() {
     renderDashboard();
   }, (err) => {
     console.warn('Catering inquiries listener notice:', err);
+    if (typeof window.renderCateringInquiries === 'function') window.renderCateringInquiries();
   });
 
   // 4b. Listen to Catering Quotes
@@ -215,6 +218,8 @@ export function initCRMData() {
     renderDashboard();
   }, (err) => {
     console.warn('Catering quotes listener notice:', err);
+    if (typeof window.renderCateringQuotes === 'function') window.renderCateringQuotes();
+    if (typeof window.renderConfirmedBookings === 'function') window.renderConfirmedBookings();
   });
 
   // 4c. Listen to Catering Package Requests
@@ -237,6 +242,7 @@ export function initCRMData() {
     }
   }, (err) => {
     console.warn('Catering package requests listener notice:', err);
+    if (typeof window.renderPackageRequests === 'function') window.renderPackageRequests();
   });
 
   // 4d. Listen to Catering Catalog (Real-time sync of catering dishes & options)
@@ -348,6 +354,11 @@ export function initCRMData() {
     initCareersAdmin();
   } catch (err) {
     console.error('Failed to init careers admin:', err);
+  }
+  try {
+    initInventoryManager();
+  } catch (err) {
+    console.warn('Failed to init inventory manager:', err);
   }
 }
 
@@ -564,6 +575,10 @@ export function normalizeAdminViewId(rawId) {
   if (['retail', 'retail-manage-view', 'spices'].includes(clean)) {
     return 'retail-manage-view';
   }
+  // Point of Sale (POS)
+  if (['pos', 'pos-view', 'point-of-sale', 'register'].includes(clean)) {
+    return 'pos-view';
+  }
   // Shipping
   if (['shipping', 'shipping-manage-view', 'retail-shipping'].includes(clean)) {
     return 'shipping-manage-view';
@@ -615,6 +630,10 @@ export function normalizeAdminViewId(rawId) {
   // Blog
   if (['blog', 'blog-management', 'blogs'].includes(clean)) {
     return 'blog-management';
+  }
+  // Careers / Job applicants
+  if (['careers', 'careers-view', 'job-applicants', 'applicants', 'jobs'].includes(clean)) {
+    return 'careers-view';
   }
   // Overview / Dashboard
   if (['dashboard', 'dashboard-view', 'overview'].includes(clean)) {
@@ -683,8 +702,19 @@ export function switchAdminView(targetId) {
 
   const targetView = document.getElementById(targetId);
   if (targetView) {
-    targetView.style.display = 'block';
+    targetView.style.display = targetId === 'pos-view' ? 'flex' : 'block';
     targetView.classList.add('active');
+  }
+
+  const crmMain = document.querySelector('.crm-main');
+  if (crmMain) {
+    if (targetId === 'pos-view') {
+      crmMain.classList.add('pos-active-main');
+      document.body.classList.add('pos-register-mode');
+    } else {
+      crmMain.classList.remove('pos-active-main');
+      document.body.classList.remove('pos-register-mode');
+    }
   }
 
   // Update mobile active view title
@@ -702,6 +732,10 @@ export function switchAdminView(targetId) {
     if (titleText) activeHeaderTitle.textContent = titleText;
   }
 
+  if (typeof window.initAllDefaultDateInputs === 'function') {
+    try { window.initAllDefaultDateInputs(); } catch (e) {}
+  }
+
   if (targetId === 'dashboard-view') {
     if (typeof window.renderDashboard === 'function') {
       try { window.renderDashboard(); } catch (e) { console.warn('renderDashboard error:', e); }
@@ -711,6 +745,12 @@ export function switchAdminView(targetId) {
   if (targetId === 'live-orders-view') {
     if (typeof window.renderLiveOrders === 'function') {
       try { window.renderLiveOrders(); } catch (e) { console.warn('renderLiveOrders error:', e); }
+    }
+  }
+
+  if (targetId === 'pos-view') {
+    if (typeof window.initPosInterface === 'function') {
+      try { window.initPosInterface(); } catch (e) { console.warn('initPosInterface error:', e); }
     }
   }
 
@@ -761,6 +801,75 @@ export function switchAdminView(targetId) {
   if (targetId === 'payroll-view') {
     if (typeof window.initPayrollModule === 'function') window.initPayrollModule();
   }
+
+  if (targetId === 'careers-view') {
+    if (typeof window.renderCareersView === 'function') {
+      try { window.renderCareersView(); } catch (e) { console.warn('renderCareersView error:', e); }
+    }
+  }
+
+  if (targetId === 'inventory-view') {
+    if (typeof window.renderInventoryView === 'function') {
+      try { window.renderInventoryView(); } catch (e) { console.warn('renderInventoryView error:', e); }
+    }
+  }
+
+  if (targetId === 'economics-view') {
+    if (typeof window.renderEconomics === 'function') {
+      try { window.renderEconomics(); } catch (e) { console.warn('renderEconomics error:', e); }
+    }
+  }
+
+  if (targetId === 'reviews-view') {
+    if (typeof window.renderReviews === 'function') {
+      try { window.renderReviews(); } catch (e) { console.warn('renderReviews error:', e); }
+    }
+  }
+
+  if (targetId === 'shipping-manage-view') {
+    if (typeof window.fetchRetailOrders === 'function') {
+      try { window.fetchRetailOrders(); } catch (e) { console.warn('fetchRetailOrders error:', e); }
+    }
+    if (typeof window.renderShippingOrders === 'function') {
+      try { window.renderShippingOrders(); } catch (e) { console.warn('renderShippingOrders error:', e); }
+    }
+  }
+
+  if (targetId === 'retail-manage-view') {
+    if (typeof window.renderRetailItems === 'function') {
+      try { window.renderRetailItems(); } catch (e) { console.warn('renderRetailItems error:', e); }
+    }
+  }
+
+  if (targetId === 'blog-management') {
+    if (typeof window.loadBlogPosts === 'function') {
+      try { window.loadBlogPosts(); } catch (e) { console.warn('loadBlogPosts error:', e); }
+    }
+  }
+
+  if (targetId === 'menu-manage-view') {
+    if (typeof window.loadMenuAdmin === 'function') {
+      try { window.loadMenuAdmin(); } catch (e) { console.warn('loadMenuAdmin error:', e); }
+    }
+  }
+
+  if (targetId === 'pickup-view') {
+    if (typeof window.loadPickupSettings === 'function') {
+      try { window.loadPickupSettings(); } catch (e) { console.warn('loadPickupSettings error:', e); }
+    }
+    if (typeof window.renderUpcomingScheduledOrders === 'function') {
+      try { window.renderUpcomingScheduledOrders(); } catch (e) { console.warn('renderUpcomingScheduledOrders error:', e); }
+    }
+  }
+
+  if (targetId === 'marketing-view') {
+    if (typeof window.populateDealSelects === 'function') {
+      try { window.populateDealSelects(); } catch (e) { console.warn('populateDealSelects error:', e); }
+    }
+    if (typeof window.renderDealsList === 'function') {
+      try { window.renderDealsList(); } catch (e) { console.warn('renderDealsList error:', e); }
+    }
+  }
 }
 window.switchAdminView = switchAdminView;
 
@@ -797,8 +906,8 @@ if (quickOrdersBtn) {
   });
 }
 
-// Theme Toggle Logic
-document.addEventListener('DOMContentLoaded', () => {
+// Theme Toggle & Initial View Logic
+function initThemeAndInitialView() {
   const themeToggle = document.getElementById('theme-toggle');
   const themeIcon = document.getElementById('theme-icon');
   const mobileThemeToggle = document.getElementById('mobile-theme-toggle');
@@ -816,9 +925,20 @@ document.addEventListener('DOMContentLoaded', () => {
   if (themeToggle) themeToggle.addEventListener('click', toggleTheme);
   if (mobileThemeToggle) mobileThemeToggle.addEventListener('click', toggleTheme);
 
+  // Initialize date inputs
+  if (typeof window.initAllDefaultDateInputs === 'function') {
+    try { window.initAllDefaultDateInputs(); } catch (e) {}
+  }
+
   // Sync active view from URL query (?view=...) or hash on initial load
   resolveInitialView();
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initThemeAndInitialView);
+} else {
+  initThemeAndInitialView();
+}
 
 // Auto-inject data-labels for mobile responsive tables
 function injectTableLabels() {
@@ -840,9 +960,15 @@ function injectTableLabels() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function initTableObservers() {
   injectTableLabels();
   // Also observe for dynamically injected tables
   const observer = new MutationObserver(() => injectTableLabels());
   observer.observe(document.body, { childList: true, subtree: true });
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initTableObservers);
+} else {
+  initTableObservers();
+}

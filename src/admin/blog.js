@@ -10,7 +10,12 @@ import { iconSparkle } from '../icons.js';
 import '../lib/button-utils.js';
 
 window.quill = null;
-document.addEventListener('DOMContentLoaded', () => {
+export let loadBlogPosts = () => {};
+
+export function initBlogAdmin() {
+  if (window._blogAdminInit) return;
+  window._blogAdminInit = true;
+
   // Wait for Quill to be available
   const initQuill = setInterval(() => {
     if (window.Quill) {
@@ -128,7 +133,7 @@ document.addEventListener('DOMContentLoaded', () => {
       document.getElementById('post-slug').value = ''; 
       document.getElementById('post-excerpt').value = data.excerpt || '';
       document.getElementById('post-keywords').value = data.keywords || '';
-      document.getElementById('post-published').checked = false;
+      document.getElementById('post-published').value = 'false';
       currentCoverUrl = '';
       document.getElementById('post-cover-preview').innerHTML = '';
       if(window.quill) window.quill.root.innerHTML = data.content || '';
@@ -235,36 +240,98 @@ document.addEventListener('DOMContentLoaded', () => {
     e.target.dataset.auto = 'false';
   });
 
-  function loadBlogPosts() {
+  let currentBlogFilter = 'live';
+  let cachedBlogPosts = [];
+
+  const filterTabsContainer = document.getElementById('blog-filter-tabs');
+  if (filterTabsContainer) {
+    filterTabsContainer.querySelectorAll('.blog-filter-tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        filterTabsContainer.querySelectorAll('.blog-filter-tab').forEach(t => {
+          t.classList.remove('active');
+          t.style.borderColor = 'var(--border-admin)';
+          t.style.background = 'transparent';
+          t.style.color = 'var(--text-muted)';
+        });
+        tab.classList.add('active');
+        tab.style.borderColor = 'var(--accent)';
+        tab.style.background = 'var(--surface-admin)';
+        tab.style.color = 'var(--text-main)';
+        currentBlogFilter = tab.dataset.filter || 'live';
+        renderFilteredBlogPosts();
+      });
+    });
+  }
+
+  function renderFilteredBlogPosts() {
     if (!blogList) return;
-    const q = query(collection(db, 'posts'), orderBy('updatedAt', 'desc'));
-    onSnapshot(q, (snapshot) => {
-      blogList.innerHTML = '';
-      snapshot.forEach(docSnap => {
-        const post = docSnap.data();
-        const id = docSnap.id;
-        
-        const card = document.createElement('div');
-        card.className = 'crm-card';
-        card.style.display = 'flex';
-        card.style.flexDirection = 'column';
-        card.innerHTML = `
-          ${post.coverImage ? `<img src="${post.coverImage}" style="width: 100%; height: 140px; object-fit: cover; border-radius: 4px; margin-bottom: 16px;">` : ''}
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
-            <h3 style="margin: 0; font-size: 1.2rem;">${post.title}</h3>
-            <span class="crm-badge ${post.isPublished ? 'status-success' : 'status-warning'}">${post.isPublished ? 'Live' : 'Draft'}</span>
-          </div>
-          <p style="color: var(--gray); font-size: 0.9rem; flex-grow: 1;">${post.excerpt || 'No excerpt'}</p>
-          <div style="display: flex; justify-content: space-between; margin-top: 16px; border-top: 1px solid var(--border); padding-top: 16px;">
-            <button class="btn-outline edit-post-btn" style="padding: 4px 12px; font-size: 0.9rem;">Edit</button>
-            <button class="btn-outline delete-post-btn" style="padding: 4px 12px; font-size: 0.9rem; border-color: #ff4d4d; color: #ff4d4d;">Delete</button>
+    blogList.innerHTML = '';
+
+    const livePosts = cachedBlogPosts.filter(p => p.data.isPublished && p.data.status !== 'redirected');
+    const draftPosts = cachedBlogPosts.filter(p => !p.data.isPublished && p.data.status !== 'redirected');
+    const redirectedPosts = cachedBlogPosts.filter(p => p.data.status === 'redirected');
+
+    const liveCountEl = document.getElementById('blog-count-live');
+    if (liveCountEl) liveCountEl.textContent = livePosts.length;
+    const draftCountEl = document.getElementById('blog-count-draft');
+    if (draftCountEl) draftCountEl.textContent = draftPosts.length;
+    const redCountEl = document.getElementById('blog-count-redirected');
+    if (redCountEl) redCountEl.textContent = redirectedPosts.length;
+
+    let displayPosts = livePosts;
+    if (currentBlogFilter === 'draft') displayPosts = draftPosts;
+    else if (currentBlogFilter === 'redirected') displayPosts = redirectedPosts;
+
+    if (displayPosts.length === 0) {
+      blogList.innerHTML = '<div style="grid-column: 1 / -1; padding: 40px; text-align: center; color: var(--text-muted); background: var(--surface-admin); border: 1px dashed var(--border-admin); border-radius: 4px;">No posts in this view.</div>';
+      return;
+    }
+
+    displayPosts.forEach(({ id, data: post }) => {
+      const isRedirected = post.status === 'redirected';
+      const card = document.createElement('div');
+      card.className = 'crm-card';
+      card.style.display = 'flex';
+      card.style.flexDirection = 'column';
+      card.style.border = isRedirected ? '1px dashed var(--border-admin)' : '1px solid var(--border-admin)';
+      card.style.opacity = isRedirected ? '0.85' : '1';
+
+      let redirectNotice = '';
+      if (isRedirected) {
+        redirectNotice = `
+          <div style="background: rgba(255, 170, 0, 0.08); border: 1px solid rgba(255, 170, 0, 0.25); border-radius: 4px; padding: 8px 12px; margin-bottom: 12px; font-size: 12px; color: var(--text-main);">
+            <div style="font-weight: 700; color: #ffaa00; text-transform: uppercase; font-size: 11px; margin-bottom: 2px;">301 Permanent Redirect (Merged)</div>
+            <div>Routes to: <strong style="color: var(--accent);">${post.redirectUrl || '/blog/' + (post.targetSlug || '')}</strong></div>
+            <div style="color: var(--text-muted); font-size: 11px; margin-top: 2px;">Preserves Google search rankings and prevents duplicate topic cannibalization.</div>
           </div>
         `;
+      }
 
-        card.querySelector('.edit-post-btn').addEventListener('click', () => {
+      card.innerHTML = `
+        ${post.coverImage ? `<img src="${post.coverImage}" alt="" style="width: 100%; height: 140px; object-fit: cover; border-radius: 4px; margin-bottom: 16px;">` : ''}
+        ${redirectNotice}
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px; gap: 8px;">
+          <h3 style="margin: 0; font-size: 1.15rem; color: var(--text-main);">${post.title}</h3>
+          <span class="crm-badge ${isRedirected ? 'status-neutral' : (post.isPublished ? 'status-success' : 'status-warning')}">
+            ${isRedirected ? '301 Redirect' : (post.isPublished ? 'Live' : 'Draft')}
+          </span>
+        </div>
+        <div style="font-size: 11px; font-family: monospace; color: var(--accent); margin-bottom: 8px;">/blog/${post.slug || id}</div>
+        <p style="color: var(--text-muted); font-size: 0.88rem; flex-grow: 1; line-height: 1.5;">${post.excerpt || 'No excerpt available.'}</p>
+        <div style="display: flex; justify-content: space-between; margin-top: 16px; border-top: 1px solid var(--border-admin); padding-top: 16px; align-items: center;">
+          <div style="display: flex; gap: 8px;">
+            ${!isRedirected ? '<button class="btn-outline btn-small edit-post-btn" style="padding: 4px 12px; font-size: 0.85rem;">Edit</button>' : ''}
+            <a href="/blog/${post.slug || id}" target="_blank" rel="noopener" class="btn-outline btn-small" style="padding: 4px 10px; font-size: 0.85rem; text-decoration: none;">View</a>
+          </div>
+          <button class="btn-outline btn-small delete-post-btn" style="padding: 4px 10px; font-size: 0.85rem; border-color: #ff4d4d; color: #ff4d4d;">Delete</button>
+        </div>
+      `;
+
+      if (!isRedirected) {
+        card.querySelector('.edit-post-btn')?.addEventListener('click', () => {
           document.getElementById('post-id').value = id;
-          document.getElementById('post-title').value = post.title;
-          document.getElementById('post-slug').value = post.slug;
+          document.getElementById('post-title').value = post.title || '';
+          document.getElementById('post-slug').value = post.slug || '';
           document.getElementById('post-excerpt').value = post.excerpt || '';
           document.getElementById('post-keywords').value = post.keywords || '';
           document.getElementById('post-published').value = post.isPublished ? 'true' : 'false';
@@ -274,25 +341,38 @@ document.addEventListener('DOMContentLoaded', () => {
           } else {
             document.getElementById('post-cover-preview').innerHTML = '';
           }
-          if(window.quill) window.quill.root.innerHTML = post.content || '';
+          if (window.quill) window.quill.root.innerHTML = post.content || '';
           
-          blogEditorSection.style.display = 'flex'; document.body.style.overflow = 'hidden';
-          
+          blogEditorSection.style.display = 'flex';
+          document.body.style.overflow = 'hidden';
         });
+      }
 
-        card.querySelector('.delete-post-btn').addEventListener('click', async () => {
-          if(confirm('Are you sure you want to delete this post?')) {
-            await deleteDoc(doc(db, 'posts', id));
-            showToast('Post deleted');
-          }
-        });
-
-        blogList.appendChild(card);
+      card.querySelector('.delete-post-btn').addEventListener('click', async () => {
+        if (confirm(`Are you sure you want to delete "${post.title}"?`)) {
+          await deleteDoc(doc(db, 'posts', id));
+          showToast('Post removed from database');
+        }
       });
+
+      blogList.appendChild(card);
+    });
+  }
+
+  loadBlogPosts = function() {
+    if (!blogList) return;
+    const q = query(collection(db, 'posts'), orderBy('updatedAt', 'desc'));
+    onSnapshot(q, (snapshot) => {
+      cachedBlogPosts = snapshot.docs.map(docSnap => ({
+        id: docSnap.id,
+        data: docSnap.data()
+      }));
+      renderFilteredBlogPosts();
     }, (err) => {
       console.warn('posts listener notice:', err);
     });
-  }
+  };
+  window.loadBlogPosts = loadBlogPosts;
 
   // Load blog posts when tab is clicked
   const blogTabBtn = document.querySelector('[data-target="blog-management"]');
@@ -301,6 +381,12 @@ document.addEventListener('DOMContentLoaded', () => {
       loadBlogPosts();
     });
   }
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', initBlogAdmin);
+} else {
+  initBlogAdmin();
+}
 
 

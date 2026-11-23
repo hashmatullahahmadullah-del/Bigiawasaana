@@ -2,7 +2,48 @@
   "framework": "vite",
   "outputDirectory": "dist",
   "cleanUrls": true,
+  "trailingSlash": false,
   "redirects": [
+    {
+      "source": "/item/bigi-s-smash-burger-with-fries",
+      "destination": "/item/bigi-s-smash-burger",
+      "permanent": true
+    },
+    {
+      "source": "/item/smash-burger-with-fries",
+      "destination": "/item/bigi-s-smash-burger",
+      "permanent": true
+    },
+    {
+      "source": "/item/bigi-s-qabuli-palou",
+      "destination": "/item/bigi-s-qabuli-palau-lamb-shank",
+      "permanent": true
+    },
+    {
+      "source": "/item/qabuli-palou",
+      "destination": "/item/bigi-s-qabuli-palau-lamb-shank",
+      "permanent": true
+    },
+    {
+      "source": "/item/bigi-s-shami-kabob",
+      "destination": "/item/bigi-s-kobideh-kabob-skewer",
+      "permanent": true
+    },
+    {
+      "source": "/item/shami-kabob",
+      "destination": "/item/bigi-s-kobideh-kabob-skewer",
+      "permanent": true
+    },
+    {
+      "source": "/item/bigi-s-afghan-burger",
+      "destination": "/item/bigi-s-silk-road-wrap-aka-afghan-burger",
+      "permanent": true
+    },
+    {
+      "source": "/blog/halal-smash-burger-los-angeles",
+      "destination": "/blog/halal-smash-burger-reseda-tarzana",
+      "permanent": true
+    },
     {
       "source": "/admin/orders.html",
       "destination": "/admin?view=live-orders#live-orders-view",

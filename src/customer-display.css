@@ -14,7 +14,7 @@ body {
   padding: 0;
   background-color: var(--cd-bg);
   color: var(--white);
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   overflow: hidden;
   height: 100vh;
   display: flex;
@@ -52,7 +52,9 @@ body {
 }
 
 .cd-logo {
-  font-family: 'Lalezar', cursive;
+  font-family: 'Bricolage Grotesque', sans-serif;
+  font-weight: 800;
+  text-transform: uppercase;
   font-size: 42px;
   color: var(--white);
   margin: 0;
@@ -65,7 +67,7 @@ body {
 }
 
 .cd-tagline {
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 14px;
   color: var(--gray);
   margin: 4px 0 0 0;
@@ -127,7 +129,7 @@ body {
 }
 
 .cd-col-header h2 {
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 48px;
   font-weight: 700;
   letter-spacing: 4px;
@@ -191,7 +193,7 @@ body {
 }
 
 .cd-card-number {
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 64px;
   font-weight: 700;
   color: var(--white);
@@ -199,7 +201,7 @@ body {
 }
 
 .cd-card-name {
-  font-family: 'Barlow Condensed', sans-serif;
+  font-family: 'Bricolage Grotesque', sans-serif;
   font-size: 56px;
   font-weight: 700;
   color: var(--gray);
@@ -248,7 +250,7 @@ body {
 }
 
 .cd-ticker-item {
-  font-family: 'Outfit', sans-serif;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 18px;
   color: var(--gray);
   letter-spacing: 2px;

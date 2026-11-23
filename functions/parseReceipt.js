@@ -1,7 +1,6 @@
 const functions = require("firebase-functions/v1");
 const admin = require("firebase-admin");
 const { defineSecret } = require("firebase-functions/params");
-const { GoogleGenAI } = require("@google/genai");
 const { isAdminContext } = require("./shared");
 
 if (!admin.apps.length) {
@@ -34,6 +33,7 @@ exports.parseReceipt = functions
       const [buffer] = await file.download();
 
       // 2. Initialize Gemini API
+      const { GoogleGenAI } = require("@google/genai");
       const apiKey = process.env.GEMINI_API_KEY || (geminiApiKey && typeof geminiApiKey.value === "function" ? geminiApiKey.value() : "");
       const ai = new GoogleGenAI({ apiKey });
 
@@ -43,56 +43,110 @@ exports.parseReceipt = functions
         properties: {
           vendor: { type: "string" },
           purchaseDate: { type: "string", description: "ISO 8601 date string, e.g. '2023-10-25'" },
-          category: { type: "string", enum: ["protein", "produce", "packaging", "dry goods", "other"] },
+          category: { type: "string" },
           subtotal: { type: "number" },
           tax: { type: "number" },
           total: { type: "number" },
           needsReview: { type: "boolean" },
+          rawOcrText: { type: "string", description: "All readable raw text lines from the receipt" },
           items: {
             type: "array",
             items: {
               type: "object",
               properties: {
-                rawText: { type: "string", description: "Raw name from the receipt" },
+                rawText: { type: "string", description: "Raw line text from the receipt" },
                 name: { type: "string", description: "Cleaned up name of the item" },
                 quantity: { type: "number" },
                 unitPrice: { type: "number" },
                 lineTotal: { type: "number" },
-                category: { type: "string", enum: ["protein", "produce", "packaging", "dry goods", "other"] }
+                category: { type: "string" }
               },
-              required: ["rawText", "name", "quantity", "unitPrice", "lineTotal", "category"]
+              required: ["rawText", "name", "quantity", "unitPrice", "lineTotal"]
             }
           }
         },
         required: ["vendor", "items"]
       };
 
-      // 4. Call Gemini to parse the image
-      const response = await ai.models.generateContent({
-        model: "gemini-2.5-flash",
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: "Extract the receipt details from this image. Categorize the items into protein, produce, packaging, dry goods, or other. If the receipt looks blurry or hard to read, set needsReview to true." },
-              {
-                inlineData: {
-                  data: buffer.toString("base64"),
-                  mimeType: mimeType,
+      const promptText = "Extract all receipt details accurately: vendor name, purchase date (YYYY-MM-DD), subtotal, sales tax, grand total, and a consolidated rawOcrText transcript. Itemize every purchase line with rawText, cleaned name, quantity (default 1), unitPrice, and lineTotal. Categorize items into: food_cogs (halal meat, poultry, produce, rice, flour, spices, oil, food ingredients), propane_utilities (propane tanks, fuel, gas), packaging_supplies (takeout containers, boxes, cups, bags, foil, cutlery), equipment_repairs (trailer/grill parts, tools, maintenance), or other. If the receipt is blurry, wrinkled or faded, set needsReview to true.";
+
+      // 4. Call Gemini to parse the image with model fallback
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: "gemini-2.5-flash",
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: promptText },
+                {
+                  inlineData: {
+                    data: buffer.toString("base64"),
+                    mimeType: mimeType,
+                  }
                 }
-              }
-            ]
+              ]
+            }
+          ],
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: schema,
+            temperature: 0.1,
           }
-        ],
-        config: {
-          responseMimeType: "application/json",
-          responseSchema: schema,
-          temperature: 0.1,
-        }
-      });
+        });
+      } catch (genErr) {
+        console.warn("Primary gemini-2.5-flash error, falling back to gemini-2.0-flash:", genErr);
+        response = await ai.models.generateContent({
+          model: "gemini-2.0-flash",
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: promptText },
+                {
+                  inlineData: {
+                    data: buffer.toString("base64"),
+                    mimeType: mimeType,
+                  }
+                }
+              ]
+            }
+          ],
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: schema,
+            temperature: 0.1,
+          }
+        });
+      }
 
       const parsed = JSON.parse(response.text);
 
+      const mapCategory = (cat) => {
+        if (!cat) return 'other';
+        const c = String(cat).toLowerCase().trim();
+        if (['food_cogs', 'protein', 'produce', 'dry goods', 'meat', 'food', 'cogs', 'groceries'].includes(c)) return 'food_cogs';
+        if (['propane_utilities', 'propane', 'gas', 'fuel', 'utilities'].includes(c)) return 'propane_utilities';
+        if (['packaging_supplies', 'packaging', 'supplies', 'disposables', 'boxes'].includes(c)) return 'packaging_supplies';
+        if (['equipment_repairs', 'equipment', 'repairs', 'maintenance'].includes(c)) return 'equipment_repairs';
+        if (['commissary_rent', 'commissary', 'rent'].includes(c)) return 'commissary_rent';
+        if (['vehicle_delivery', 'vehicle', 'delivery', 'hauling'].includes(c)) return 'vehicle_delivery';
+        if (['permits_licenses', 'permits', 'licenses', 'permit'].includes(c)) return 'permits_licenses';
+        if (['contract_labor', 'contractor', 'labor'].includes(c)) return 'contract_labor';
+        if (['marketing_software', 'marketing', 'software', 'pos'].includes(c)) return 'marketing_software';
+        return 'other';
+      };
+
+      const finalCategory = mapCategory(parsed.category);
+      const normalizedItems = (parsed.items || []).map(it => ({
+        rawText: it.rawText || it.name || '',
+        name: it.name || 'Item',
+        quantity: typeof it.quantity === 'number' && it.quantity > 0 ? it.quantity : 1,
+        unitPrice: typeof it.unitPrice === 'number' ? it.unitPrice : 0,
+        lineTotal: typeof it.lineTotal === 'number' ? it.lineTotal : ((it.quantity || 1) * (it.unitPrice || 0)),
+        category: mapCategory(it.category || finalCategory)
+      }));
 
       // 4.5. Smart Duplicate Detection
       if (parsed.total) {
@@ -121,7 +175,6 @@ exports.parseReceipt = functions
                  let date1 = parsed.purchaseDate;
                  let date2 = null;
                  if (data.purchaseDate && typeof data.purchaseDate.toDate === 'function') {
-                    // Adjust for local time representation or just grab the date part
                     const d2 = data.purchaseDate.toDate();
                     date2 = d2.getFullYear() + '-' + String(d2.getMonth() + 1).padStart(2, '0') + '-' + String(d2.getDate()).padStart(2, '0');
                  }
@@ -143,27 +196,46 @@ exports.parseReceipt = functions
 
       // 5. Store in Firestore
       let purchaseTimestamp = null;
+      let dateISO = new Date().toISOString().split('T')[0];
 
       if (parsed.purchaseDate) {
         const d = new Date(parsed.purchaseDate);
-        if (!isNaN(d.getTime())) purchaseTimestamp = admin.firestore.Timestamp.fromDate(d);
+        if (!isNaN(d.getTime())) {
+          purchaseTimestamp = admin.firestore.Timestamp.fromDate(d);
+          dateISO = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        }
       }
 
+      const parsedTotal = typeof parsed.total === 'number' ? parsed.total : (parseFloat(parsed.total) || 0);
+
       const docRef = await admin.firestore().collection("expenses").add({
-        vendor: parsed.vendor || "Unknown",
+        vendor: parsed.vendor || "Unknown Vendor",
         purchaseDate: purchaseTimestamp,
-        category: parsed.category || "other",
-        items: parsed.items || [],
-        subtotal: parsed.subtotal || null,
-        tax: parsed.tax || null,
-        total: parsed.total || null,
+        date: dateISO,
+        category: finalCategory,
+        items: normalizedItems,
+        subtotal: parsed.subtotal != null ? parsed.subtotal : null,
+        tax: parsed.tax != null ? parsed.tax : null,
+        total: parsedTotal,
+        amount: parsedTotal,
         rawImageUrl: storagePath,
-        rawOcrText: "Parsed via Gemini Vision API",
+        receiptUrl: storagePath,
+        storagePath: storagePath,
+        rawOcrText: parsed.rawOcrText || "Parsed via Gemini Vision AI",
         status: "draft",
+        isDeductible: true,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
       });
 
-      return { id: docRef.id, ...parsed };
+      return {
+        id: docRef.id,
+        storagePath,
+        rawImageUrl: storagePath,
+        receiptUrl: storagePath,
+        ...parsed,
+        category: finalCategory,
+        items: normalizedItems
+      };
     } catch (err) {
       console.error("parseReceipt error:", err);
       throw new functions.https.HttpsError("internal", "Failed to parse receipt: " + err.message);

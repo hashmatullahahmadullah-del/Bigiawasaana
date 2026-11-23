@@ -483,3 +483,63 @@ export const OPTIONAL_CATERING_SERVICES = [
     requiresApproval: true
   }
 ];
+
+export const DEFAULT_POPULAR_PACKAGES = [
+  {
+    id: 'the-kabul-feast',
+    title: 'The Kabul Feast',
+    pricePerGuest: 22,
+    defaultGuests: 30,
+    isPopular: false,
+    popularBadgeText: '',
+    description: 'Our most requested celebration menu. Generous portions perfect for weddings and family gatherings.',
+    items: [
+      'Hand-Crafted Chapli Kabobs',
+      'Charcoal-Grilled Chicken Tikka Skewers',
+      'Fragrant Qabuli Pulao with sweet carrots & raisins',
+      'Crispy Afghan Salata & Fresh Herb Chutney',
+      'Freshly Baked Tandoori Naan'
+    ],
+    buttonText: 'Select The Kabul Feast',
+    sortOrder: 1,
+    active: true
+  },
+  {
+    id: 'charcoal-kabob-grill-party',
+    title: 'Charcoal Kabob Grill Party',
+    pricePerGuest: 19,
+    defaultGuests: 25,
+    isPopular: true,
+    popularBadgeText: 'Most Popular',
+    description: 'High-protein charcoal kabob spread designed for backyard celebrations, sports watch parties, and corporate lunches.',
+    items: [
+      'Charred Beef Kobideh Kabob Skewers',
+      'Spiced Ground Shami Kabobs',
+      'Aromatic Golden Basmati Saffron Rice',
+      'Blistered Tomatoes & Grilled Jalapeños',
+      'Mast-o-Khiar (Mint Garlic Yogurt) & Naan'
+    ],
+    buttonText: 'Select Kabob Grill Party',
+    sortOrder: 2,
+    active: true
+  },
+  {
+    id: 'silk-road-grand-buffet',
+    title: 'Silk Road Grand Buffet',
+    pricePerGuest: 27,
+    defaultGuests: 50,
+    isPopular: false,
+    popularBadgeText: '',
+    description: 'The ultimate VIP banquet spread featuring premium lamb chops, traditional appetizers, and dessert.',
+    items: [
+      'Charcoal-Grilled Marinated Lamb Chops',
+      'Chicken Tikka & Chapli Kabob Assortment',
+      'Crispy Leek & Potato Bolani Platters',
+      'Mantu (Steamed Beef Dumplings with split peas)',
+      'Traditional Cardamom Rosewater Firni Dessert'
+    ],
+    buttonText: 'Select Silk Road Buffet',
+    sortOrder: 3,
+    active: true
+  }
+];

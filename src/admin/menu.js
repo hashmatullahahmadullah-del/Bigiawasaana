@@ -129,8 +129,8 @@ export function createOptionRow(prefix, type, name = '', price = '') {
   const div = document.createElement('div');
   div.className = 'option-row';
   div.innerHTML = `
-    <input type="text" class="opt-name" placeholder="${type} Name" value="${name}" style="flex: 2; min-width: 0; padding: 9px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px; font-size: 14px;">
-    <input type="number" step="0.01" class="opt-price" placeholder="Price ($)" value="${price}" style="flex: 1; min-width: 75px; max-width: 100px; padding: 9px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px; font-size: 14px;">
+    <input type="text" class="opt-name" placeholder="${type} Name" value="${name}" style="flex: 2; min-width: 0; padding: 9px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px; font-size: 14px;">
+    <input type="number" step="0.01" class="opt-price" placeholder="Price ($)" value="${price}" style="flex: 1; min-width: 75px; max-width: 100px; padding: 9px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px; font-size: 14px;">
     <button type="button" class="btn-outline" onclick="this.parentElement.remove()" style="width: 36px; height: 36px; min-width: 36px; padding: 0; display: inline-flex; align-items: center; justify-content: center; color: #f87171; border-color: rgba(239,68,68,0.4); border-radius: 4px; font-size: 18px; cursor: pointer;">×</button>
   `;
   container.appendChild(div);
@@ -293,14 +293,17 @@ export async function loadMenuAdmin() {
       if (cat) uniqueCats.add(cat);
       const descText = data.desc || data.description || '';
       const imgHtml = data.img 
-        ? `<img src="${data.img}" alt="${escapeHtml(data.name || '')}" class="admin-menu-item-thumb">` 
+        ? `<img src="${data.img}" alt="${escapeHtml(data.name || '')}" class="admin-menu-item-thumb" onerror="this.onerror=null;this.parentElement.innerHTML='<div class=\\'admin-menu-item-thumb admin-menu-item-noimg\\'>No Pic</div>';">` 
         : `<div class="admin-menu-item-thumb admin-menu-item-noimg">No Pic</div>`;
       const updatedAtHtml = data.updatedAt ? `<div class="admin-menu-item-updated">Updated: ${new Date(data.updatedAt).toLocaleDateString()}</div>` : '';
       const tvBadge = data.tvScreen ? `<span class="crm-badge badge-tv" style="background: rgba(56,189,248,0.15); color: #38bdf8; border-color: rgba(56,189,248,0.3); font-size: 10px; padding: 2px 6px;">${data.tvScreen === 'TV1' ? 'TV 1' : 'TV 2'}</span>` : '';
       const variantsCount = (data.variants && data.variants.length) ? `<span class="crm-badge" style="background: rgba(255,255,255,0.08); color: var(--text-muted); font-size: 10px; padding: 2px 6px;">${data.variants.length} Var</span>` : '';
       
+      const isSoldOut = Boolean(data.soldOut || data.isSoldOut);
+      const soldOutBadge = isSoldOut ? `<span class="crm-badge" style="background: rgba(239,68,68,0.15); color: #ef4444; border-color: rgba(239,68,68,0.3); font-size: 10px; padding: 2px 6px; font-weight: 800;">86 SOLD OUT</span>` : '';
+      
       html += `
-        <div class="admin-menu-item-card" data-id="${itemId}" data-category="${escapeHtml(cat)}">
+        <div class="admin-menu-item-card ${isSoldOut ? 'admin-menu-item-soldout' : ''}" data-id="${itemId}" data-category="${escapeHtml(cat)}">
           <div class="admin-menu-item-top">
             <div class="admin-menu-item-media">
               ${imgHtml}
@@ -309,6 +312,7 @@ export async function loadMenuAdmin() {
               <div class="admin-menu-item-header">
                 <strong class="admin-menu-item-title">${escapeHtml(data.name || '')}</strong>
                 <div class="admin-menu-item-badges">
+                  ${soldOutBadge}
                   ${data.featured ? '<span class="crm-badge" style="background: rgba(255,215,0,0.15); color: #FFD700; border-color: rgba(255,215,0,0.3); font-size: 10px; padding: 2px 6px;">Featured</span>' : ''}
                   ${tvBadge}
                   ${variantsCount}
@@ -327,6 +331,9 @@ export async function loadMenuAdmin() {
             </div>
           </div>
           <div class="admin-menu-item-actions">
+            <button type="button" class="btn-outline btn-small" onclick="toggleMenuItemSoldOut('${itemId}')" style="${isSoldOut ? 'border-color: #ef4444; color: #ef4444; font-weight: 700;' : 'border-color: #10b981; color: #10b981;'}" title="Toggle 86 Sold-Out Status">
+              ${isSoldOut ? 'Mark Available' : '86 Dish'}
+            </button>
             <button type="button" class="btn-primary btn-small btn-edit-dish" onclick="openEditMenuModal('${itemId}')" style="display: inline-flex; align-items: center; gap: 6px;">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg> <span>Edit Dish</span>
             </button>
@@ -368,6 +375,15 @@ window.openEditMenuModal = (id) => {
   document.getElementById("edit-menu-desc_fa").value = data.desc_fa || "";
   document.getElementById("edit-menu-featured").checked = !!data.featured;
   document.getElementById("edit-menu-hidden").checked = !!data.hidden;
+
+  const soldOutEl = document.getElementById("edit-menu-soldout");
+  if (soldOutEl) soldOutEl.checked = Boolean(data.soldOut || data.isSoldOut);
+
+  const channels = Array.isArray(data.channels) ? data.channels : ['pos', 'web', 'delivery'];
+  if (document.getElementById("edit-channel-pos")) document.getElementById("edit-channel-pos").checked = channels.includes('pos');
+  if (document.getElementById("edit-channel-web")) document.getElementById("edit-channel-web").checked = channels.includes('web');
+  if (document.getElementById("edit-channel-delivery")) document.getElementById("edit-channel-delivery").checked = channels.includes('delivery');
+  if (document.getElementById("edit-channel-catering")) document.getElementById("edit-channel-catering").checked = channels.includes('catering');
   
   const vContainer = document.getElementById('edit-variants-container');
   if (vContainer) {
@@ -387,6 +403,25 @@ window.openEditMenuModal = (id) => {
 window.closeEditMenuModal = () => {
   if (editMenuModal) {
     editMenuModal.classList.remove("open");
+  }
+};
+
+window.toggleMenuItemSoldOut = async (id) => {
+  const data = window.adminMenuData[id];
+  if (!data) return;
+  const currentSoldOut = Boolean(data.soldOut || data.isSoldOut);
+  const newSoldOut = !currentSoldOut;
+  try {
+    await updateDoc(doc(db, "menu", id), {
+      soldOut: newSoldOut,
+      isSoldOut: newSoldOut,
+      updatedAt: new Date().toISOString()
+    });
+    showToast(`"${data.name}" marked as ${newSoldOut ? 'SOLD OUT (86)' : 'AVAILABLE'}.`);
+    loadMenuAdmin();
+  } catch (err) {
+    console.error("Error toggling sold out status: ", err);
+    alert("Failed to update item availability.");
   }
 };
 
@@ -423,6 +458,13 @@ if (editMenuForm) {
     const desc_fa = document.getElementById("edit-menu-desc_fa").value;
     const featured = document.getElementById("edit-menu-featured").checked;
     const hidden = document.getElementById("edit-menu-hidden").checked;
+
+    const soldOut = Boolean(document.getElementById("edit-menu-soldout")?.checked);
+    const channels = [];
+    if (document.getElementById("edit-channel-pos")?.checked) channels.push('pos');
+    if (document.getElementById("edit-channel-web")?.checked) channels.push('web');
+    if (document.getElementById("edit-channel-delivery")?.checked) channels.push('delivery');
+    if (document.getElementById("edit-channel-catering")?.checked) channels.push('catering');
     
     try {
       const fileInput = document.getElementById('edit-menu-img-upload');
@@ -445,6 +487,9 @@ if (editMenuForm) {
         desc_fa,
         featured: !!featured,
         hidden: !!hidden,
+        soldOut,
+        isSoldOut: soldOut,
+        channels: channels.length > 0 ? channels : ['pos', 'web', 'delivery'],
         variants,
         addOns,
         updatedAt: new Date().toISOString()

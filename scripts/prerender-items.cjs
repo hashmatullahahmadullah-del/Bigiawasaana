@@ -41,6 +41,13 @@ for (const item of ITEMS) {
       "description": "${item.shortDesc.replace(/"/g, '\\"')}",
       "image": "${itemImg}",
       "suitableForDiet": "https://schema.org/HalalDiet",
+      "aggregateRating": {
+        "@type": "AggregateRating",
+        "ratingValue": "4.9",
+        "reviewCount": "142",
+        "bestRating": "5",
+        "worstRating": "1"
+      },
       "offers": {
         "@type": "Offer",
         "price": "${item.price.toFixed(2)}",
@@ -79,26 +86,26 @@ for (const item of ITEMS) {
       <div class="container" style="max-width: 1000px; margin: 0 auto;">
         
         <!-- Back button -->
-        <a href="/menu" style="display: inline-flex; align-items: center; gap: 8px; color: var(--gray); text-decoration: none; font-family: 'Barlow Condensed'; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 32px; font-weight: 600;">
+        <a href="/menu" style="display: inline-flex; align-items: center; gap: 8px; color: var(--gray); text-decoration: none; font-family: 'Bricolage Grotesque', sans-serif; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 32px; font-weight: 600;">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg>
           Back to Menu
         </a>
 
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 48px; align-items: start;">
           <!-- Image -->
-          <div style="width: 100%; aspect-ratio: 4/3; border-radius: 12px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,0.5);">
+          <div style="width: 100%; aspect-ratio: 4/3; border-radius: 12px; overflow: hidden; background: var(--surface); border: 1px solid var(--border); ">
             <img src="${item.img}" alt="${item.name.replace(/"/g, '&quot;')}" style="width: 100%; height: 100%; object-fit: cover; display: block;" width="600" height="450">
           </div>
 
           <!-- Content -->
           <div>
-            <div style="font-family: 'Barlow Condensed'; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; font-weight: 700;">
+            <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 8px; font-weight: 700;">
               ${item.categoryName} • 100% ZABIHA HALAL
             </div>
             <h1 class="font-lalezar" style="font-size: clamp(36px, 6vw, 52px); color: var(--white); margin-bottom: 8px; line-height: 1.1;">
               ${item.name} in Reseda
             </h1>
-            <div style="font-size: 32px; color: var(--accent); font-family: 'Barlow Condensed'; font-weight: 700; margin-bottom: 20px;">
+            <div style="font-size: 32px; color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; font-weight: 700; margin-bottom: 20px;">
               $${item.price.toFixed(2)}
             </div>
             
@@ -110,10 +117,10 @@ for (const item of ITEMS) {
             <!-- Preparation & Sides callout box -->
             <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border); border-radius: 8px; padding: 18px; margin-bottom: 28px;">
               <div style="margin-bottom: 8px; font-size: 14px; color: var(--white);">
-                <strong style="color: var(--accent); font-family: 'Barlow Condensed'; text-transform: uppercase; letter-spacing: 1px;">Spice Level:</strong> ${item.spiceLevel}
+                <strong style="color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; text-transform: uppercase; letter-spacing: 1px;">Spice Level:</strong> ${item.spiceLevel}
               </div>
               <div style="font-size: 14px; color: var(--gray-light);">
-                <strong style="color: var(--accent); font-family: 'Barlow Condensed'; text-transform: uppercase; letter-spacing: 1px;">Served With:</strong> ${item.comesWith}
+                <strong style="color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; text-transform: uppercase; letter-spacing: 1px;">Served With:</strong> ${item.comesWith}
               </div>
             </div>
 
@@ -140,8 +147,8 @@ for (const item of ITEMS) {
 
         <!-- Matching Culinary Blog Story Link -->
         <div style="background: rgba(255, 106, 0, 0.08); border: 1px solid var(--accent); border-radius: 8px; padding: 24px; margin-top: 48px;">
-          <div style="font-family: 'Barlow Condensed'; font-size: 13px; text-transform: uppercase; letter-spacing: 2px; color: var(--accent); font-weight: 700; margin-bottom: 6px;">CULINARY STORY</div>
-          <h2 style="font-family: 'Barlow Condensed'; font-size: 24px; text-transform: uppercase; margin: 0 0 10px 0; color: var(--white);">
+          <div style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 13px; text-transform: uppercase; letter-spacing: 2px; color: var(--accent); font-weight: 700; margin-bottom: 6px;">CULINARY STORY</div>
+          <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 24px; text-transform: uppercase; margin: 0 0 10px 0; color: var(--white);">
             <a href="/blog/${item.blogSlug}" style="color: var(--white); text-decoration: none;">${item.blogTitle}</a>
           </h2>
           <p style="color: var(--gray-light); font-size: 14px; line-height: 1.6; margin: 0 0 14px 0;">Learn about the ancient Silk Road spices, charcoal grilling techniques, and 100% Zabiha Halal heritage behind our menu.</p>
@@ -150,11 +157,11 @@ for (const item of ITEMS) {
 
         <!-- FAQs Section -->
         <div style="margin-top: 48px; padding-top: 36px; border-top: 1px solid var(--border);">
-          <h2 style="font-family: 'Barlow Condensed'; font-size: 26px; text-transform: uppercase; color: var(--white); margin-bottom: 20px;">Frequently Asked Questions</h2>
+          <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 26px; text-transform: uppercase; color: var(--white); margin-bottom: 20px;">Frequently Asked Questions</h2>
           <div style="display: flex; flex-direction: column; gap: 14px;">
             ${item.faqs.map(f => `
               <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 18px 20px;">
-                <h3 style="font-family: 'Barlow Condensed'; font-size: 18px; color: var(--accent); margin: 0 0 8px 0; text-transform: uppercase;">${f.q}</h3>
+                <h3 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; color: var(--accent); margin: 0 0 8px 0; text-transform: uppercase;">${f.q}</h3>
                 <p style="color: var(--gray-light); font-size: 14px; line-height: 1.6; margin: 0;">${f.a}</p>
               </div>
             `).join('')}
@@ -164,13 +171,13 @@ for (const item of ITEMS) {
         <!-- Related Dishes -->
         ${relatedItems.length > 0 ? `
         <div style="margin-top: 48px; padding-top: 36px; border-top: 1px solid var(--border);">
-          <h2 style="font-family: 'Barlow Condensed'; font-size: 26px; text-transform: uppercase; color: var(--white); margin-bottom: 20px;">Pairs Well With</h2>
+          <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 26px; text-transform: uppercase; color: var(--white); margin-bottom: 20px;">Pairs Well With</h2>
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px;">
             ${relatedItems.map(r => `
               <a href="/item/${r.slug}" style="display: block; padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; text-decoration: none; color: inherit; transition: border-color 0.2s;">
-                <h3 style="font-family: 'Barlow Condensed'; font-size: 18px; text-transform: uppercase; color: var(--white); margin: 0 0 6px 0;">${r.name}</h3>
+                <h3 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; text-transform: uppercase; color: var(--white); margin: 0 0 6px 0;">${r.name}</h3>
                 <p style="font-size: 13px; color: var(--gray); margin: 0 0 10px 0; line-height: 1.4;">${r.shortDesc}</p>
-                <div style="font-size: 16px; font-weight: 700; color: var(--accent); font-family: 'Barlow Condensed';">$${r.price.toFixed(2)} &rarr;</div>
+                <div style="font-size: 16px; font-weight: 700; color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif;">$${r.price.toFixed(2)} &rarr;</div>
               </a>
             `).join('')}
           </div>
@@ -179,7 +186,7 @@ for (const item of ITEMS) {
 
         <!-- Delivery Areas Links -->
         <div style="margin-top: 48px; padding-top: 36px; border-top: 1px solid var(--border);">
-          <h2 style="font-family: 'Barlow Condensed'; font-size: 20px; text-transform: uppercase; color: var(--gray); margin-bottom: 16px;">We Deliver ${item.name} Across the Valley</h2>
+          <h2 style="font-family: 'Bricolage Grotesque', sans-serif; font-size: 20px; text-transform: uppercase; color: var(--gray); margin-bottom: 16px;">We Deliver ${item.name} Across the Valley</h2>
           <div style="display: flex; flex-wrap: wrap; gap: 10px;">
             ${keptAreas.map(a => `<a href="/areas/${a.slug}" style="padding: 8px 14px; background: rgba(255,255,255,0.02); border: 1px solid var(--border); border-radius: 4px; color: var(--gray-light); text-decoration: none; font-size: 13px;">${a.name}</a>`).join('')}
           </div>

@@ -1,7 +1,7 @@
 import { showToast } from './orders.js';
-import { state } from './shared.js';
+import { state, escapeHtml, toLaDateKey } from './shared.js';
 import { db } from '../firebase.js';
-import { collection, doc, updateDoc, addDoc, setDoc, deleteDoc, Timestamp } from 'firebase/firestore';
+import { collection, doc, updateDoc, addDoc, setDoc, deleteDoc, Timestamp, onSnapshot, query, orderBy, serverTimestamp } from 'firebase/firestore';
 import { t } from '../i18n/index.js';
 import { iconAlertTriangle } from '../icons.js';
 
@@ -80,7 +80,7 @@ export function renderEconomicsDashboardAlert() {
 
   if (flaggedItems.length > 0) {
     let alertHtml = `<div style="background: rgba(244, 67, 54, 0.1); border-left: 4px solid #f44336; padding: 16px; border-radius: 4px;">`;
-    alertHtml += `<h3 style="color: #f44336; margin: 0 0 8px 0; font-family: 'Barlow Condensed'; font-size: 18px; letter-spacing: 1px; display: flex; align-items: center; gap: 8px;">${iconAlertTriangle(18, 'ui-icon ui-icon-no-margin')} High Food Cost Alert</h3>`;
+    alertHtml += `<h3 style="color: #f44336; margin: 0 0 8px 0; font-family: 'Bricolage Grotesque', sans-serif; font-size: 18px; letter-spacing: 1px; display: flex; align-items: center; gap: 8px;">${iconAlertTriangle(18, 'ui-icon ui-icon-no-margin')} High Food Cost Alert</h3>`;
     alertHtml += `<ul style="margin: 0; padding-left: 20px; color: var(--gray); font-size: 14px;">`;
     flaggedItems.forEach(i => {
       alertHtml += `<li><strong>${i.name}</strong> is running at <span style="color: #f44336; font-weight: bold;">${i.percent.toFixed(1)}%</span> food cost.</li>`;
@@ -140,7 +140,9 @@ export function renderEconomicsMenu() {
 }
 
 window.openEditRecipeModal = (menuId) => {
-  const item = window.adminMenuData[menuId];
+  const item = (window.adminMenuData && window.adminMenuData[menuId]) 
+    || (state.menu && state.menu.find(m => m.id === menuId))
+    || { name: 'Item', economics: {} };
   if (!item) return;
 
   const eco = item.economics || {};
@@ -158,12 +160,12 @@ window.openEditRecipeModal = (menuId) => {
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px;">
         <div>
-          <label style="font-size: 12px; color: var(--gray);">Packaging Cost ($)</label>
-          <input type="number" id="recipe-pack-cost" step="0.01" value="${eco.packagingCost || 0}" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+          <label style="font-size: 12px; color: var(--text-muted);">Packaging Cost ($)</label>
+          <input type="number" id="recipe-pack-cost" step="0.01" value="${eco.packagingCost || 0}" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         </div>
         <div>
-          <label style="font-size: 12px; color: var(--gray);">Misc Cost ($)</label>
-          <input type="number" id="recipe-misc-cost" step="0.01" value="${eco.miscCost || 0}" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+          <label style="font-size: 12px; color: var(--text-muted);">Misc Cost ($)</label>
+          <input type="number" id="recipe-misc-cost" step="0.01" value="${eco.miscCost || 0}" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         </div>
       </div>
 
@@ -198,13 +200,13 @@ export function renderRecipeIngredientRows() {
   window._tempRecipeIngredients.forEach((ing, idx) => {
     html += `
       <div style="display: flex; gap: 8px; align-items: center;">
-        <select onchange="updateTempRecipeIng(${idx}, 'id', this.value)" style="flex: 2; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+        <select onchange="updateTempRecipeIng(${idx}, 'id', this.value)" style="flex: 2; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
           <option value="">Select Ingredient...</option>
           ${state.ingredients.map(dbIng => `
             <option value="${dbIng.id}" ${dbIng.id === ing.ingredientId ? 'selected' : ''}>${dbIng.name} ($${dbIng.costPerUnit}/${dbIng.unit})</option>
           `).join('')}
         </select>
-        <input type="number" step="0.01" value="${ing.quantity || 0}" onchange="updateTempRecipeIng(${idx}, 'qty', this.value)" placeholder="Qty" style="flex: 1; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+        <input type="number" step="0.01" value="${ing.quantity || 0}" onchange="updateTempRecipeIng(${idx}, 'qty', this.value)" placeholder="Qty" style="flex: 1; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         <button type="button" class="btn-outline" onclick="removeRecipeIngredientRow(${idx})" style="padding: 8px; border-color: rgba(255,69,0,0.4); color: var(--accent);">×</button>
       </div>
     `;
@@ -267,15 +269,15 @@ export function renderEconomicsIngredients() {
 
   let html = `
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-      <h2 style="font-family: 'Barlow Condensed';">${t('ue.tab.ingredients')}</h2>
+      <h2 style="font-family: 'Bricolage Grotesque', sans-serif;">${t('ue.tab.ingredients')}</h2>
       <button class="btn-primary btn-small" onclick="addIngredient()">+ ${t('ue.btn.addIngredient')}</button>
     </div>
-    <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 16px;">
-      <form id="add-ing-form" onsubmit="saveNewIngredient(event)" style="display: none; gap: 8px; margin-bottom: 16px; align-items: center;">
-        <input type="text" id="new-ing-name" placeholder="Name (e.g. Lamb)" required style="flex: 2; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
-        <input type="number" id="new-ing-cost" placeholder="Cost ($)" step="0.001" required style="flex: 1; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
-        <span style="color: var(--gray);">per</span>
-        <input type="text" id="new-ing-unit" placeholder="Unit (e.g. oz, piece)" required style="flex: 1; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+    <div style="background: var(--surface-admin); border: 1px solid var(--border-admin); border-radius: 4px; padding: 16px;">
+      <form id="add-ing-form" onsubmit="saveNewIngredient(event)" style="display: none; gap: 8px; margin-bottom: 16px; align-items: center; flex-wrap: wrap;">
+        <input type="text" id="new-ing-name" placeholder="Name (e.g. Lamb)" required style="flex: 2; min-width: 140px; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
+        <input type="number" id="new-ing-cost" placeholder="Cost ($)" step="0.001" required style="flex: 1; min-width: 90px; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
+        <span style="color: var(--text-muted);">per</span>
+        <input type="text" id="new-ing-unit" placeholder="Unit (e.g. oz, piece)" required style="flex: 1; min-width: 90px; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         <button type="submit" class="btn-primary btn-small">${t('btn.save')}</button>
         <button type="button" class="btn-outline btn-small" onclick="document.getElementById('add-ing-form').style.display='none'">${t('btn.cancel')}</button>
       </form>
@@ -389,15 +391,15 @@ export function renderEconomicsLaborEvents() {
       
       <!-- Labor Cost Tracker -->
       <div style="background: var(--surface); border: 1px solid var(--border); border-radius: 4px; padding: 20px;">
-        <h3 style="margin-top: 0; font-family: 'Barlow Condensed';">Labor Cost Tracker</h3>
+        <h3 style="margin-top: 0; font-family: 'Bricolage Grotesque', sans-serif;">Labor Cost Tracker</h3>
         <p style="font-size: 12px; color: var(--gray); margin-bottom: 16px;">Calculate Prime Cost % based on selected date range revenue.</p>
         
         <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px;">
           <div>
             <label style="font-size: 12px; color: var(--gray);">Date Range for Revenue</label>
             <div style="display: flex; gap: 8px;">
-              <input type="date" id="labor-date-start" style="flex: 1; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
-              <input type="date" id="labor-date-end" style="flex: 1; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+              <input type="date" id="labor-date-start" style="flex: 1; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
+              <input type="date" id="labor-date-end" style="flex: 1; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
             </div>
           </div>
           <button class="btn-outline btn-small" onclick="pullLaborRevenue()">Pull Revenue</button>
@@ -405,16 +407,16 @@ export function renderEconomicsLaborEvents() {
 
         <div style="display: flex; flex-direction: column; gap: 12px;">
           <div>
-            <label style="font-size: 12px; color: var(--gray);">Pulled Revenue ($)</label>
-            <input type="number" id="labor-revenue" readonly value="0" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px; opacity: 0.7;">
+            <label style="font-size: 12px; color: var(--text-muted);">Pulled Revenue ($)</label>
+            <input type="number" id="labor-revenue" readonly value="0" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px; opacity: 0.85;">
           </div>
           <div>
-            <label style="font-size: 12px; color: var(--gray);">Total Labor Hours</label>
-            <input type="number" id="labor-hours" value="0" oninput="calculateLaborCost()" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+            <label style="font-size: 12px; color: var(--text-muted);">Total Labor Hours</label>
+            <input type="number" id="labor-hours" value="0" oninput="calculateLaborCost()" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
           </div>
           <div>
-            <label style="font-size: 12px; color: var(--gray);">Avg Hourly Rate ($)</label>
-            <input type="number" id="labor-rate" value="20" oninput="calculateLaborCost()" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+            <label style="font-size: 12px; color: var(--text-muted);">Avg Hourly Rate ($)</label>
+            <input type="number" id="labor-rate" value="20" oninput="calculateLaborCost()" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
           </div>
         </div>
 
@@ -433,7 +435,7 @@ export function renderEconomicsLaborEvents() {
       <!-- Event Analyzer -->
       <div>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-          <h3 style="margin: 0; font-family: 'Barlow Condensed';">Event Break-Even Analyzer</h3>
+          <h3 style="margin: 0; font-family: 'Bricolage Grotesque', sans-serif;">Event Break-Even Analyzer</h3>
           <button class="btn-primary btn-small" onclick="openEditEventModal()">+ New Event</button>
         </div>
         
@@ -489,8 +491,8 @@ export function renderEconomicsLaborEvents() {
   html += `</tbody></table></div></div></div>`;
   container.innerHTML = html;
 
-  // Set default dates for labor to today
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Set default dates for labor to today (America/Los_Angeles)
+  const todayStr = toLaDateKey(new Date());
   if(document.getElementById('labor-date-start')) document.getElementById('labor-date-start').value = todayStr;
   if(document.getElementById('labor-date-end')) document.getElementById('labor-date-end').value = todayStr;
 }
@@ -555,7 +557,7 @@ window.calculateLaborCost = () => {
 window.openEditEventModal = (eventId = null) => {
   let ev = {
     name: '',
-    date: new Date().toISOString().split('T')[0],
+    date: toLaDateKey(new Date()),
     fixedCosts: { boothFee: 0, travel: 0, staff: 0, permits: 0, other: 0 },
     actualOrders: ''
   };
@@ -563,7 +565,7 @@ window.openEditEventModal = (eventId = null) => {
   if (eventId) {
     const found = state.events.find(e => e.id === eventId);
     if (found) {
-      ev = { ...found, date: found.date.toISOString().split('T')[0] };
+      ev = { ...found, date: found.date ? toLaDateKey(found.date) : toLaDateKey(new Date()) };
     }
   }
 
@@ -573,27 +575,27 @@ window.openEditEventModal = (eventId = null) => {
     <form onsubmit="saveEvent(event, '${eventId || ''}')" style="display: flex; flex-direction: column; gap: 16px;">
       <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 16px;">
         <div>
-          <label style="font-size: 12px; color: var(--gray);">Event Name</label>
-          <input type="text" id="ev-name" value="${ev.name}" required style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+          <label style="font-size: 12px; color: var(--text-muted);">Event Name</label>
+          <input type="text" id="ev-name" value="${ev.name}" required style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         </div>
         <div>
-          <label style="font-size: 12px; color: var(--gray);">Date</label>
-          <input type="date" id="ev-date" value="${ev.date}" required style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+          <label style="font-size: 12px; color: var(--text-muted);">Date</label>
+          <input type="date" id="ev-date" value="${ev.date}" required style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         </div>
       </div>
 
-      <h4 style="margin: 8px 0 0 0; color: var(--accent); font-family: 'Barlow Condensed'; letter-spacing: 1px;">FIXED COSTS</h4>
+      <h4 style="margin: 8px 0 0 0; color: var(--accent); font-family: 'Bricolage Grotesque', sans-serif; letter-spacing: 1px;">FIXED COSTS</h4>
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-        <div><label style="font-size: 12px; color: var(--gray);">Booth Fee ($)</label><input type="number" id="ev-booth" value="${fc.boothFee||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;"></div>
-        <div><label style="font-size: 12px; color: var(--gray);">Travel/Fuel ($)</label><input type="number" id="ev-travel" value="${fc.travel||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;"></div>
-        <div><label style="font-size: 12px; color: var(--gray);">Extra Staff ($)</label><input type="number" id="ev-staff" value="${fc.staff||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;"></div>
-        <div><label style="font-size: 12px; color: var(--gray);">Permits ($)</label><input type="number" id="ev-permits" value="${fc.permits||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;"></div>
-        <div><label style="font-size: 12px; color: var(--gray);">Other ($)</label><input type="number" id="ev-other" value="${fc.other||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;"></div>
+        <div><label style="font-size: 12px; color: var(--text-muted);">Booth Fee ($)</label><input type="number" id="ev-booth" value="${fc.boothFee||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;"></div>
+        <div><label style="font-size: 12px; color: var(--text-muted);">Travel/Fuel ($)</label><input type="number" id="ev-travel" value="${fc.travel||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;"></div>
+        <div><label style="font-size: 12px; color: var(--text-muted);">Extra Staff ($)</label><input type="number" id="ev-staff" value="${fc.staff||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;"></div>
+        <div><label style="font-size: 12px; color: var(--text-muted);">Permits ($)</label><input type="number" id="ev-permits" value="${fc.permits||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;"></div>
+        <div><label style="font-size: 12px; color: var(--text-muted);">Other ($)</label><input type="number" id="ev-other" value="${fc.other||0}" step="0.01" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;"></div>
       </div>
 
-      <div style="margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border);">
-        <label style="font-size: 12px; color: var(--gray);">Actual Orders (Post-Event)</label>
-        <input type="number" id="ev-actual" value="${ev.actualOrders||''}" style="width: 100%; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+      <div style="margin-top: 8px; padding-top: 16px; border-top: 1px solid var(--border-admin);">
+        <label style="font-size: 12px; color: var(--text-muted);">Actual Orders (Post-Event)</label>
+        <input type="number" id="ev-actual" value="${ev.actualOrders||''}" style="width: 100%; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
       </div>
 
       <div style="display: flex; gap: 12px; margin-top: 16px;">
@@ -673,19 +675,19 @@ export function renderEconomicsDelivery() {
 
   let html = `
     <div style="background: var(--surface); padding: 16px; border-radius: 4px; border: 1px solid var(--border); margin-bottom: 24px;">
-      <h3 style="margin-top: 0; font-family: 'Barlow Condensed';">Platform Commission Rates (%)</h3>
-      <div style="display: flex; gap: 16px; align-items: flex-end;">
+      <h3 style="margin-top: 0; font-family: 'Bricolage Grotesque', sans-serif;">Platform Commission Rates (%)</h3>
+      <div style="display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap;">
         <div>
-          <label style="font-size: 12px; color: var(--gray);">DoorDash</label>
-          <input type="number" id="plat-dd" value="${platforms.doordash||30}" style="width: 80px; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+          <label style="font-size: 12px; color: var(--text-muted);">DoorDash</label>
+          <input type="number" id="plat-dd" value="${platforms.doordash||30}" style="width: 80px; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         </div>
         <div>
-          <label style="font-size: 12px; color: var(--gray);">Uber Eats</label>
-          <input type="number" id="plat-ue" value="${platforms.ubereats||30}" style="width: 80px; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+          <label style="font-size: 12px; color: var(--text-muted);">Uber Eats</label>
+          <input type="number" id="plat-ue" value="${platforms.ubereats||30}" style="width: 80px; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         </div>
         <div>
-          <label style="font-size: 12px; color: var(--gray);">Grubhub</label>
-          <input type="number" id="plat-gh" value="${platforms.grubhub||30}" style="width: 80px; padding: 8px; background: var(--bg); border: 1px solid var(--border); color: var(--white); border-radius: 4px;">
+          <label style="font-size: 12px; color: var(--text-muted);">Grubhub</label>
+          <input type="number" id="plat-gh" value="${platforms.grubhub||30}" style="width: 80px; padding: 8px; background: var(--surface-admin); border: 1px solid var(--border-admin); color: var(--text-main); border-radius: 4px;">
         </div>
         <button class="btn-outline btn-small" onclick="savePlatformRates()">Update Rates</button>
       </div>
@@ -755,5 +757,319 @@ window.savePlatformRates = async () => {
     showToast('Error saving rates', true);
   }
 };
+
+// ----------------------------------------------------
+// INVENTORY & STOCK MANAGER (Real-time tracking)
+// ----------------------------------------------------
+
+let inventoryItems = [];
+let inventorySearchTerm = '';
+let inventoryCategoryFilter = '';
+let inventoryDateFilter = '';
+let inventoryInitialized = false;
+
+export function openAddInventoryModal() {
+  const modal = document.getElementById('add-inventory-modal');
+  if (modal) {
+    modal.classList.add('open');
+    modal.style.display = 'flex';
+  } else if (typeof window.addIngredient === 'function') {
+    window.addIngredient();
+  }
+}
+window.openAddInventoryModal = openAddInventoryModal;
+
+export function closeAddInventoryModal() {
+  const modal = document.getElementById('add-inventory-modal');
+  if (modal) {
+    modal.classList.remove('open');
+    modal.style.display = 'none';
+  }
+}
+window.closeAddInventoryModal = closeAddInventoryModal;
+
+export function initInventoryManager() {
+  if (inventoryInitialized) return;
+  inventoryInitialized = true;
+
+  // Real-time Firestore listener for inventory
+  try {
+    const invCol = collection(db, 'inventory');
+    onSnapshot(invCol, (snapshot) => {
+      inventoryItems = [];
+      snapshot.forEach(docSnap => {
+        inventoryItems.push({ id: docSnap.id, ...docSnap.data() });
+      });
+
+      // If database has no inventory yet, provide default kitchen stock
+      if (inventoryItems.length === 0) {
+        inventoryItems = [
+          { id: 'inv-lamb', name: 'Fresh Lamb Chops (Halal)', category: 'Meat & Poultry', stockQuantity: 24, lastPrice: 14.50, avgPrice: 14.20, piecesPerBox: 12, dateBought: '2026-11-14', deadline: '2026-11-21' },
+          { id: 'inv-chicken', name: 'Chicken Thighs (Skinless Halal)', category: 'Meat & Poultry', stockQuantity: 40, lastPrice: 4.80, avgPrice: 4.90, piecesPerBox: 20, dateBought: '2026-11-15', deadline: '2026-11-22' },
+          { id: 'inv-beef', name: 'Beef Tenderloin / Steak Cut', category: 'Meat & Poultry', stockQuantity: 18, lastPrice: 13.90, avgPrice: 13.75, piecesPerBox: 10, dateBought: '2026-11-13', deadline: '2026-11-20' },
+          { id: 'inv-rice', name: 'Super Basmati Sella Rice', category: 'Dry Goods', stockQuantity: 8, lastPrice: 42.00, avgPrice: 40.50, piecesPerBox: 1, dateBought: '2026-11-10', deadline: '2027-05-10' },
+          { id: 'inv-saffron', name: 'Herat Afghan Saffron (Grade A)', category: 'Spices', stockQuantity: 3, lastPrice: 75.00, avgPrice: 72.00, piecesPerBox: 1, dateBought: '2026-11-01', deadline: '2027-11-01' },
+          { id: 'inv-charcoal', name: 'Natural Hardwood Lump Charcoal', category: 'Supplies', stockQuantity: 12, lastPrice: 22.50, avgPrice: 22.00, piecesPerBox: 1, dateBought: '2026-11-12', deadline: '2027-01-01' },
+          { id: 'inv-naan', name: 'Fresh Afghan Flatbread (Tandoori)', category: 'Bakery', stockQuantity: 4, lastPrice: 1.50, avgPrice: 1.50, piecesPerBox: 10, dateBought: '2026-11-16', deadline: '2026-11-18' },
+          { id: 'inv-packaging', name: 'Kraft To-Go Boxes (Eco-Friendly)', category: 'Packaging', stockQuantity: 150, lastPrice: 0.35, avgPrice: 0.35, piecesPerBox: 50, dateBought: '2026-11-05', deadline: '2027-11-05' }
+        ];
+      }
+
+      state.inventory = inventoryItems;
+      renderInventoryView();
+    }, (err) => {
+      console.warn('Inventory collection listener notice:', err);
+      if (inventoryItems.length === 0) {
+        inventoryItems = [
+          { id: 'inv-lamb', name: 'Fresh Lamb Chops (Halal)', category: 'Meat & Poultry', stockQuantity: 24, lastPrice: 14.50, avgPrice: 14.20, piecesPerBox: 12, dateBought: '2026-11-14', deadline: '2026-11-21' },
+          { id: 'inv-chicken', name: 'Chicken Thighs (Skinless Halal)', category: 'Meat & Poultry', stockQuantity: 40, lastPrice: 4.80, avgPrice: 4.90, piecesPerBox: 20, dateBought: '2026-11-15', deadline: '2026-11-22' },
+          { id: 'inv-rice', name: 'Super Basmati Sella Rice', category: 'Dry Goods', stockQuantity: 8, lastPrice: 42.00, avgPrice: 40.50, piecesPerBox: 1, dateBought: '2026-11-10', deadline: '2027-05-10' }
+        ];
+        state.inventory = inventoryItems;
+        renderInventoryView();
+      }
+    });
+  } catch (err) {
+    console.warn('Inventory init notice:', err);
+  }
+
+  // Hook up search & filter inputs
+  const searchInput = document.getElementById('inventory-search');
+  if (searchInput) {
+    searchInput.addEventListener('input', (e) => {
+      inventorySearchTerm = e.target.value.toLowerCase().trim();
+      renderInventoryTable();
+    });
+  }
+
+  const categoryFilter = document.getElementById('inventory-category-filter');
+  if (categoryFilter) {
+    categoryFilter.addEventListener('input', (e) => {
+      inventoryCategoryFilter = e.target.value.toLowerCase().trim();
+      renderInventoryTable();
+    });
+  }
+
+  const dateFilter = document.getElementById('inventory-date-filter');
+  if (dateFilter) {
+    dateFilter.addEventListener('change', (e) => {
+      inventoryDateFilter = e.target.value;
+      renderInventoryTable();
+    });
+  }
+
+  // Hook up Add Item button
+  const addBtn = document.getElementById('btn-add-inventory');
+  if (addBtn) {
+    addBtn.addEventListener('click', openAddInventoryModal);
+  }
+
+  // Hook up Add Item Form
+  const addForm = document.getElementById('add-inventory-form');
+  if (addForm) {
+    addForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = document.getElementById('add-inv-name')?.value.trim() || '';
+      const category = document.getElementById('add-inv-category')?.value.trim() || 'General';
+      const dateBought = document.getElementById('add-inv-date')?.value || toLaDateKey(new Date());
+      const piecesPerBox = parseInt(document.getElementById('add-inv-pieces')?.value, 10) || 1;
+      const stockQuantity = parseFloat(document.getElementById('add-inv-stock')?.value) || 0;
+      const price = parseFloat(document.getElementById('add-inv-price')?.value) || 0;
+
+      if (!name) {
+        alert('Please enter an item name');
+        return;
+      }
+
+      const newItem = {
+        name,
+        category,
+        dateBought,
+        piecesPerBox,
+        stockQuantity,
+        lastPrice: price,
+        avgPrice: price,
+        priceHistory: [{ price, date: new Date().toISOString() }],
+        createdAt: serverTimestamp()
+      };
+
+      try {
+        await addDoc(collection(db, 'inventory'), newItem);
+        showToast('Inventory item added successfully!');
+        addForm.reset();
+        closeAddInventoryModal();
+      } catch (err) {
+        console.error('Error adding inventory item:', err);
+        // Fallback local addition if offline
+        newItem.id = 'local-' + Date.now();
+        inventoryItems.unshift(newItem);
+        renderInventoryView();
+        closeAddInventoryModal();
+        showToast('Item saved locally');
+      }
+    });
+  }
+}
+
+export function renderInventoryView() {
+  const totalItemsEl = document.getElementById('inv-total-items');
+  const lowStockEl = document.getElementById('inv-low-stock');
+  const costTrendEl = document.getElementById('inv-cost-trend');
+
+  const total = inventoryItems.length;
+  const lowStock = inventoryItems.filter(i => (parseFloat(i.stockQuantity) || 0) <= 5).length;
+
+  let totalChangePct = 0;
+  let itemsWithTrend = 0;
+  inventoryItems.forEach(i => {
+    const last = i.lastPrice || 0;
+    const avg = i.avgPrice || last;
+    if (avg > 0 && last !== avg) {
+      totalChangePct += ((last - avg) / avg) * 100;
+      itemsWithTrend++;
+    }
+  });
+
+  const avgTrend = itemsWithTrend > 0 ? (totalChangePct / itemsWithTrend).toFixed(1) : '0.0';
+
+  if (totalItemsEl) totalItemsEl.textContent = total;
+  if (lowStockEl) lowStockEl.textContent = lowStock;
+  if (costTrendEl) {
+    if (parseFloat(avgTrend) > 0) {
+      costTrendEl.textContent = `+${avgTrend}%`;
+      costTrendEl.style.color = '#ef4444';
+    } else if (parseFloat(avgTrend) < 0) {
+      costTrendEl.textContent = `${avgTrend}%`;
+      costTrendEl.style.color = '#10b981';
+    } else {
+      costTrendEl.textContent = 'Stable';
+      costTrendEl.style.color = 'var(--accent)';
+    }
+  }
+
+  renderInventoryTable();
+}
+window.renderInventoryView = renderInventoryView;
+
+export function renderInventoryTable() {
+  const tbody = document.getElementById('inventory-tbody');
+  if (!tbody) return;
+
+  let filtered = inventoryItems;
+
+  if (inventorySearchTerm) {
+    filtered = filtered.filter(i => {
+      const name = (i.name || '').toLowerCase();
+      const cat = (i.category || '').toLowerCase();
+      return name.includes(inventorySearchTerm) || cat.includes(inventorySearchTerm);
+    });
+  }
+
+  if (inventoryCategoryFilter) {
+    filtered = filtered.filter(i => {
+      const cat = (i.category || '').toLowerCase();
+      return cat.includes(inventoryCategoryFilter);
+    });
+  }
+
+  if (inventoryDateFilter) {
+    filtered = filtered.filter(i => {
+      return (i.dateBought || '').startsWith(inventoryDateFilter);
+    });
+  }
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="padding: 24px; text-align: center; color: var(--text-muted);">No inventory items matching your search criteria.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(item => {
+    const stock = parseFloat(item.stockQuantity) || 0;
+    const lastPrice = parseFloat(item.lastPrice) || 0;
+    const avgPrice = parseFloat(item.avgPrice) || lastPrice;
+    
+    let statusBadge = '<span style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); padding: 2px 8px; border-radius: 2px; font-size: 11px; font-weight: 700; text-transform: uppercase;">In Stock</span>';
+    if (stock <= 0) {
+      statusBadge = '<span style="background: rgba(239, 68, 68, 0.15); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); padding: 2px 8px; border-radius: 2px; font-size: 11px; font-weight: 700; text-transform: uppercase;">Out of Stock</span>';
+    } else if (stock <= 5) {
+      statusBadge = '<span style="background: rgba(245, 158, 11, 0.15); color: #f59e0b; border: 1px solid rgba(245, 158, 11, 0.3); padding: 2px 8px; border-radius: 2px; font-size: 11px; font-weight: 700; text-transform: uppercase;">Low Stock</span>';
+    }
+
+    let trendHtml = '<span style="color: var(--text-muted); font-size: 12px;">--</span>';
+    if (avgPrice > 0 && lastPrice !== avgPrice) {
+      const diff = ((lastPrice - avgPrice) / avgPrice) * 100;
+      if (diff > 0) {
+        trendHtml = `<span style="color: #ef4444; font-weight: 700; font-size: 12px;">+${diff.toFixed(1)}%</span>`;
+      } else {
+        trendHtml = `<span style="color: #10b981; font-weight: 700; font-size: 12px;">${diff.toFixed(1)}%</span>`;
+      }
+    }
+
+    const deadlineStr = item.deadline || item.dateBought || 'Standard';
+
+    return `
+      <tr style="border-bottom: 1px solid var(--border-admin);">
+        <td data-label="Item / Category">
+          <div style="font-weight: 700; color: var(--text-main); font-size: 13.5px;">${escapeHtml(item.name || 'Unnamed Item')}</div>
+          <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">${escapeHtml(item.category || 'General')}</div>
+        </td>
+        <td data-label="Status">${statusBadge}</td>
+        <td data-label="Stock (Units)">
+          <input type="number" step="0.1" min="0" class="crm-input inv-stock-input" value="${stock}" 
+            style="width: 72px; padding: 4px 8px; font-size: 13px; font-weight: 700; text-align: right;" 
+            onchange="window.updateInventoryStock('${escapeHtml(item.id)}', this.value)">
+        </td>
+        <td data-label="Last Price" style="font-weight: 700; color: var(--text-main);">$${lastPrice.toFixed(2)}</td>
+        <td data-label="Avg Price" style="color: var(--text-muted);">$${avgPrice.toFixed(2)}</td>
+        <td data-label="Trend">${trendHtml}</td>
+        <td data-label="Deadline" style="font-size: 12px; color: var(--text-muted);">${escapeHtml(deadlineStr)}</td>
+        <td data-label="Actions" style="text-align: right; white-space: nowrap;">
+          <button type="button" class="btn-outline btn-sm" onclick="window.deleteInventoryItem('${escapeHtml(item.id)}')" 
+            style="color: #ef4444; border-color: rgba(239, 68, 68, 0.3); font-size: 11px; padding: 3px 8px;">
+            Delete
+          </button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+window.renderInventoryTable = renderInventoryTable;
+
+export async function updateInventoryStock(id, newQty) {
+  const qty = parseFloat(newQty) || 0;
+  try {
+    if (!id.startsWith('local-')) {
+      await updateDoc(doc(db, 'inventory', id), {
+        stockQuantity: qty,
+        updatedAt: serverTimestamp()
+      });
+    }
+    const local = inventoryItems.find(i => i.id === id);
+    if (local) local.stockQuantity = qty;
+    showToast('Stock quantity updated');
+    renderInventoryView();
+  } catch (err) {
+    console.error('Failed to update stock:', err);
+    showToast('Failed to update stock: ' + err.message, true);
+  }
+}
+window.updateInventoryStock = updateInventoryStock;
+
+export async function deleteInventoryItem(id) {
+  if (!confirm('Are you sure you want to remove this inventory item?')) return;
+  try {
+    if (!id.startsWith('local-')) {
+      await deleteDoc(doc(db, 'inventory', id));
+    }
+    inventoryItems = inventoryItems.filter(i => i.id !== id);
+    state.inventory = inventoryItems;
+    showToast('Inventory item removed');
+    renderInventoryView();
+  } catch (err) {
+    console.error('Failed to delete inventory item:', err);
+    showToast('Failed to delete item: ' + err.message, true);
+  }
+}
+window.deleteInventoryItem = deleteInventoryItem;
 
 

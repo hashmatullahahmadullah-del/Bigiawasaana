@@ -2,6 +2,7 @@ import { ordersList, escapeHtml, state } from './shared.js';
 import { db, app } from '../firebase.js';
 import { doc, updateDoc } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
+import { normalizeChannel, normalizeFulfillmentType } from './revenue-engine.js';
 
 
 
@@ -68,13 +69,31 @@ export function initFloorSoundControls() {
   });
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function setupFloorSoundControls() {
   setTimeout(initFloorSoundControls, 300);
-});
+}
+
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', setupFloorSoundControls);
+} else {
+  setupFloorSoundControls();
+}
 
 export function renderLiveOrders(snapshot) {
-  let pendingCount = 0;
-  snapshot.forEach(d => { if (d.data().status === 'pending') pendingCount++; });
+  let pendingOrders = [];
+
+  if (snapshot && typeof snapshot.forEach === 'function') {
+    snapshot.forEach(d => {
+      const data = d.data();
+      if (data.status === 'pending') {
+        pendingOrders.push({ id: d.id, ...data });
+      }
+    });
+  } else if (state && Array.isArray(state.orders)) {
+    pendingOrders = state.orders.filter(o => o.status === 'pending');
+  }
+
+  const pendingCount = pendingOrders.length;
 
   // Update pending badge on desktop sidebar and mobile floor bottom nav
   const badge = document.getElementById('pending-orders-badge');
@@ -96,8 +115,9 @@ export function renderLiveOrders(snapshot) {
   }
   lastKnownPendingCount = pendingCount;
   
+  if (!ordersList) return;
   ordersList.innerHTML = '';
-  if (snapshot.empty || pendingCount === 0) {
+  if (pendingCount === 0) {
     ordersList.innerHTML = `
       <div style="text-align: center; padding: 48px 24px; background: var(--surface-admin); border: 1px dashed var(--border-admin); border-radius: 4px;">
         <div style="display: flex; justify-content: center; margin-bottom: 12px; color: var(--accent-admin);"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div>
@@ -108,10 +128,8 @@ export function renderLiveOrders(snapshot) {
     return;
   }
   
-  snapshot.forEach((docSnap) => {
-    const order = docSnap.data();
-    if (order.status !== 'pending') return;
-    const orderId = docSnap.id;
+  pendingOrders.forEach((order) => {
+    const orderId = order.id;
     const date = (order.createdAt && typeof order.createdAt.toDate === 'function') 
                  ? order.createdAt.toDate().toLocaleString() 
                  : (order.createdAt ? new Date(order.createdAt).toLocaleString() : 'Just now');
@@ -127,21 +145,34 @@ export function renderLiveOrders(snapshot) {
       let optionsHtml = '';
       if (item.selectedOptions && Object.keys(item.selectedOptions).length > 0) {
         const optLines = Object.entries(item.selectedOptions).map(([, val]) => 
-          `<span style="display: inline-block; background: rgba(255,255,255,0.08); padding: 1px 6px; border-radius: 3px; font-size: 11px; margin-right: 4px;">${val}</span>`
+          `<span style="display: inline-block; background: rgba(255,255,255,0.08); padding: 1px 6px; border-radius: 3px; font-size: 11px; margin-right: 4px;">${escapeHtml(val)}</span>`
         ).join('');
-        optionsHtml = `<div style="margin-top: 2px;">${optLines}</div>`;
+        optionsHtml += `<div style="margin-top: 2px;">${optLines}</div>`;
       }
-      if (item.addOns && item.addOns.length > 0) {
-        const addOnLines = item.addOns.map(a => `+ ${a.name || a}`).join(', ');
+      if (item.selectedVariant) {
+        optionsHtml += `<div style="font-size: 11px; color: #ff9966; margin-top: 2px;">Option: ${escapeHtml(item.selectedVariant)}</div>`;
+      }
+      const addOnsList = Array.isArray(item.selectedAddOns) && item.selectedAddOns.length > 0 ? item.selectedAddOns : (Array.isArray(item.addOns) ? item.addOns : []);
+      if (addOnsList.length > 0) {
+        const addOnLines = addOnsList.map(a => `+ ${escapeHtml(a.name || a)}`).join(', ');
         optionsHtml += `<div style="font-size: 11px; color: #90caf9; margin-top: 2px;">${addOnLines}</div>`;
+      }
+      if (item.isMeal) {
+        optionsHtml += `<div style="font-size: 11px; font-weight: 700; color: #f9a825; margin-top: 2px;">[COMBO MEAL - Fries & Drink]</div>`;
+      }
+      if (item.spiceLevel) {
+        optionsHtml += `<div style="font-size: 11px; font-weight: 700; color: #ef4444; margin-top: 2px;">Spice: ${escapeHtml(item.spiceLevel)}</div>`;
+      }
+      if (item.specialInstructions || item.note) {
+        optionsHtml += `<div style="font-size: 11px; color: #fde047; margin-top: 2px; font-style: italic;">Note: ${escapeHtml(item.specialInstructions || item.note)}</div>`;
       }
       return `
         <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px dashed rgba(255,255,255,0.06);">
           <div>
-            <span style="font-weight: 600; font-size: 15px;"><strong style="color: var(--accent-admin);">${item.qty || item.quantity || 1}x</strong> ${item.name}</span>
+            <span style="font-weight: 600; font-size: 15px;"><strong style="color: var(--accent-admin);">${item.qty || item.quantity || 1}x</strong> ${escapeHtml(item.name)}</span>
             ${optionsHtml}
           </div>
-          <span style="font-weight: 600; font-size: 14px;">$${((item.price || 0) * (item.qty || item.quantity || 1)).toFixed(2)}</span>
+          <span style="font-weight: 600; font-size: 14px;">${((item.price || 0) * (item.qty || item.quantity || 1)).toFixed(2)}</span>
         </div>
       `;
     }).join('');
@@ -150,13 +181,56 @@ export function renderLiveOrders(snapshot) {
     const specialInstr = order.specialInstructions || order.notes || '';
     const instrHtml = specialInstr ? `<div class="order-special-notes"><strong>Notes:</strong> ${escapeHtml(specialInstr)}</div>` : '';
 
-    // Pickup info
-    let pickupHtml = '';
-    if (order.pickup) {
-      const pType = order.pickup.type === 'scheduled' ? 'Scheduled' : 'ASAP';
-      const readyTime = order.pickup.estimatedReadyTime?.toDate ? order.pickup.estimatedReadyTime.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : 
-                        order.estimatedReadyAt?.toDate ? order.estimatedReadyAt.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '';
-      pickupHtml = `<div style="font-size: 12px; color: var(--accent-admin); font-weight: 600; margin-top: 4px;">${pType}${readyTime ? ' · Ready by ' + readyTime : ''}</div>`;
+    // Channel & Fulfillment normalization (Detects DoorDash, Uber Eats, Grubhub across all metadata & signals)
+    const channel = normalizeChannel(order);
+    const fulfillmentType = normalizeFulfillmentType(order);
+    const isDelivery = fulfillmentType === 'delivery';
+
+    const channelLabels = {
+      doordash: 'DoorDash',
+      ubereats: 'Uber Eats',
+      grubhub: 'Grubhub',
+      cards: 'Direct Cards',
+      cash: 'Direct Cash',
+      other: 'Direct Order'
+    };
+    const channelName = channelLabels[channel] || (order.source || order.method || 'Direct');
+
+    // Fulfillment Banner (Strict separation: Delivery vs Pickup)
+    let fulfillmentBannerHtml = '';
+    const pType = order.pickup?.type === 'scheduled' ? 'Scheduled' : 'ASAP';
+    const readyTime = order.pickup?.estimatedReadyTime?.toDate ? order.pickup.estimatedReadyTime.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : 
+                      order.estimatedReadyAt?.toDate ? order.estimatedReadyAt.toDate().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'}) : '';
+    const readyTimeHtml = readyTime ? `<span style="font-size: 11px; font-weight: 700; opacity: 0.95;">Ready by ${readyTime}</span>` : '';
+    const deliveryAddress = order.deliveryAddress || order.address || (order.fulfillments?.[0]?.deliveryDetails?.recipient?.address?.addressLine1) || '';
+    const driverNote = order.driverNote || order.courierNote || '';
+
+    if (isDelivery) {
+      fulfillmentBannerHtml = `
+        <div class="order-fulfillment-banner banner-delivery" style="background: rgba(239, 68, 68, 0.12); border: 1px solid #ef4444; border-left: 4px solid #ef4444; padding: 8px 10px; border-radius: 2px; margin-top: 8px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;">
+            <span style="color: #ef4444; font-weight: 800; font-size: 11.5px; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 5px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+              DELIVERY &middot; DRIVER COLLECTS (${escapeHtml(channelName)})
+            </span>
+            ${readyTimeHtml}
+          </div>
+          ${deliveryAddress ? `<div style="font-size: 12px; color: var(--text-main); margin-top: 4px;"><strong>Deliver to:</strong> ${escapeHtml(deliveryAddress)}</div>` : ''}
+          ${driverNote ? `<div style="font-size: 11.5px; color: var(--text-muted); margin-top: 2px;"><strong>Courier Note:</strong> ${escapeHtml(driverNote)}</div>` : ''}
+        </div>
+      `;
+    } else {
+      fulfillmentBannerHtml = `
+        <div class="order-fulfillment-banner banner-pickup" style="background: rgba(16, 185, 129, 0.1); border: 1px solid #10b981; border-left: 4px solid #10b981; padding: 8px 10px; border-radius: 2px; margin-top: 8px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;">
+            <span style="color: #10b981; font-weight: 800; font-size: 11.5px; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 5px;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+              TRAILER PICKUP &middot; CUSTOMER AT TRAILER (${escapeHtml(pType)})
+            </span>
+            ${readyTimeHtml}
+          </div>
+        </div>
+      `;
     }
 
     // Phone Link for floor dialing
@@ -180,18 +254,21 @@ export function renderLiveOrders(snapshot) {
       <div class="order-header">
         <div style="flex: 1; min-width: 0;">
           <div class="order-title">
-            <span>${order.customerName || 'Walk-in / Guest'}</span>
+            <span>${escapeHtml(order.customerName || 'Walk-in / Guest')}</span>
             ${phoneHtml}
           </div>
-          <div class="order-meta">
-            <span>${date} &middot; via ${order.method || 'Web'}</span>
-            <span class="order-timer-badge" style="background: ${timerColor}22; color: ${timerColor}; border: 1px solid ${timerColor}55;">
-              ⏱️ ${mins} min ago
+          <div class="order-meta" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px;">
+            <span>${date}</span>
+            <span class="order-channel-badge badge-${channel}">${escapeHtml(channelName)}</span>
+            <span class="badge-fulfillment ${isDelivery ? 'badge-delivery' : 'badge-pickup'}">${isDelivery ? 'Delivery' : 'Pickup'}</span>
+            <span class="order-timer-badge" style="background: ${timerColor}22; color: ${timerColor}; border: 1px solid ${timerColor}55; display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 2px; font-size: 11px; font-weight: 600;">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="ui-icon ui-icon-no-margin"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+              ${mins} min ago
             </span>
           </div>
-          ${pickupHtml}
+          ${fulfillmentBannerHtml}
         </div>
-        <div class="status-badge ${statusClass}">${order.status}</div>
+        <div class="status-badge ${escapeHtml(statusClass)}">${escapeHtml(order.status || "")}</div>
       </div>
       <div class="order-items">
         ${itemsHtml}
@@ -284,10 +361,10 @@ if (totalEl) {
     
     tr.innerHTML = `
       <td data-label="Added">${inquiry.createdAt.toLocaleDateString()}</td>
-      <td data-label="Customer"><strong>${inquiry.name}</strong><br><small style="color: var(--gray);">${inquiry.phone}</small></td>
-      <td data-label="Event Date">${inquiry.date}</td>
-      <td data-label="Guests">${inquiry.guests}</td>
-      <td data-label="Status"><span class="status-badge" style="${inquiry.status === 'new' ? 'background: rgba(255,152,0,0.15); color: #ff9800; border: 1px solid rgba(255,152,0,0.3);' : inquiry.status === 'contacted' ? 'background: rgba(33,150,243,0.15); color: #2196f3; border: 1px solid rgba(33,150,243,0.3);' : 'background: rgba(76,175,80,0.15); color: #4caf50; border: 1px solid rgba(76,175,80,0.3);'} padding: 4px 12px; border-radius: 4px; font-size: 12px; font-weight: 700; text-transform: uppercase;">${inquiry.status}</span></td>
+      <td data-label="Customer"><strong>${escapeHtml(inquiry.name)}</strong><br><small style="color: var(--gray);">${escapeHtml(inquiry.phone)}</small></td>
+      <td data-label="Event Date">${escapeHtml(inquiry.date)}</td>
+      <td data-label="Guests">${escapeHtml(String(inquiry.guests || ""))}</td>
+      <td data-label="Status"><span class="status-badge" style="${inquiry.status === 'new' ? 'background: rgba(255,152,0,0.15); color: #ff9800; border: 1px solid rgba(255,152,0,0.3);' : inquiry.status === 'contacted' ? 'background: rgba(33,150,243,0.15); color: #2196f3; border: 1px solid rgba(33,150,243,0.3);' : 'background: rgba(76,175,80,0.15); color: #4caf50; border: 1px solid rgba(76,175,80,0.3);'} padding: 4px 12px; border-radius: 4px; font-size: 12px; font-weight: 700; text-transform: uppercase;">${escapeHtml(inquiry.status)}</span></td>
     `;
     tbody.appendChild(tr);
   });

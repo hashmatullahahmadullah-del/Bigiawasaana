@@ -22,6 +22,7 @@ const filesToCopy = [
   { src: 'dist/item-template.html', dest: 'functions/item-template.html' },
   { src: 'dist/blog.html', dest: 'functions/blog.html' },
   { src: 'dist/area-template.html', dest: 'functions/area-template.html' },
+  { src: 'author/ahmadullah-hashmatullah.html', dest: 'dist/author/ahmadullah-hashmatullah.html' },
   { src: 'src/lib/deals-evaluator.js', dest: 'functions/deals-evaluator.js' }
 ];
 
@@ -29,7 +30,7 @@ function safeWrite(dest, content) {
   let attempts = 0;
   while (attempts < 5) {
     try {
-      safeWrite(dest, content);
+      fs.writeFileSync(dest, content);
       return;
     } catch (err) {
       attempts++;
@@ -74,7 +75,7 @@ filesToCopy.forEach(({ src, dest }) => {
       if (!content.includes('fonts.googleapis.com')) {
         content = content.replace(
           '</head>',
-          '  <link rel="preconnect" href="https://fonts.googleapis.com">\n  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700;900&family=Lalezar&family=Outfit:wght@300;400;600;700&family=Vazirmatn:wght@400;600;700&display=swap" rel="stylesheet">\n</head>'
+          '  <link rel="preconnect" href="https://fonts.googleapis.com">\n  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>\n  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Plus+Jakarta+Sans:wght@400..800&family=Vazirmatn:wght@400..800&display=swap" rel="stylesheet">\n</head>'
         );
       }
 
@@ -93,10 +94,10 @@ filesToCopy.forEach(({ src, dest }) => {
           '  <script type="module" src="/nav.bundle.js"></script>\n</body>'
         );
       }
-      fs.writeFileSync(dest, content);
+      safeWrite(dest, content);
       console.log(`Copied and processed ${src} to ${dest}`);
     } else {
-      fs.copyFileSync(src, dest);
+      safeCopy(src, dest);
       console.log(`Copied ${src} to ${dest}`);
     }
   }
