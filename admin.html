@@ -750,24 +750,28 @@
               </div>
             </div>
 
-            <!-- Right: Cart & Register Panel (35%) -->
+            <!-- Right: Cart & Register Panel (35-37%) -->
             <div class="pos-cart-panel">
-              <!-- Order Type Selector -->
-              <div class="pos-ordertype-bar">
-                <button type="button" class="pos-type-btn active" data-type="walk_in" onclick="window.setPosOrderType('walk_in')">Walk-in</button>
-                <button type="button" class="pos-type-btn" data-type="pickup" onclick="window.setPosOrderType('pickup')">Pickup</button>
-                <button type="button" class="pos-type-btn" data-type="phone" onclick="window.setPosOrderType('phone')">Phone</button>
-                <button type="button" class="pos-type-btn" data-type="delivery" onclick="window.setPosOrderType('delivery')">Delivery</button>
-                <button type="button" class="pos-type-btn" data-type="scheduled" onclick="window.setPosOrderType('scheduled')">Scheduled</button>
-                <button type="button" class="pos-type-btn" data-type="catering" onclick="window.setPosOrderType('catering')">Catering</button>
+              <!-- Compact Order Type & Customer Strip -->
+              <div class="pos-cart-header-strip">
+                <div class="pos-ordertype-select-wrap">
+                  <select id="pos-ordertype-select" class="pos-ordertype-select" onchange="window.setPosOrderType(this.value)">
+                    <option value="walk_in">Walk-in</option>
+                    <option value="pickup">Pickup</option>
+                    <option value="phone">Phone</option>
+                    <option value="delivery">Delivery</option>
+                    <option value="scheduled">Scheduled</option>
+                    <option value="catering">Catering</option>
+                  </select>
+                </div>
+                <div class="pos-cart-guest-wrap">
+                  <input type="text" class="pos-input-field pos-cart-guest-input" id="pos-customer-name" placeholder="Guest / Tab # (optional)" value="" oninput="window.updatePosOrderCustomer('customerName', this.value)">
+                  <button type="button" class="pos-btn-toggle-note" id="pos-note-toggle-btn" onclick="window.togglePosOrderNote()" title="Add order note">+ Note</button>
+                </div>
               </div>
 
-              <!-- Customer & Note Strip -->
-              <div class="pos-customer-strip">
-                <input type="text" class="pos-input-sm" id="pos-customer-name" placeholder="Guest Name / Tab #" oninput="window.posState.cart.customerName = this.value">
-                <input type="text" class="pos-input-sm" id="pos-order-note" placeholder="Order memo / note" oninput="window.posState.cart.notes = this.value">
-                <button type="button" class="pos-btn" style="min-height: 34px; padding: 4px 8px; font-size: 11px;" onclick="document.querySelector('.pos-cart-panel').classList.remove('mobile-open')">Close</button>
-              </div>
+              <!-- Dynamic Secondary Order Details (Pickup, Delivery, Note) -->
+              <div id="pos-order-details-container" class="pos-order-details-container" style="display: none;"></div>
 
               <!-- Cart Items List -->
               <div id="pos-cart-items-wrapper" class="pos-cart-items-wrapper"></div>

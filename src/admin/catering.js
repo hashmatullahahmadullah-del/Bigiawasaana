@@ -1,6 +1,5 @@
 import { DEFAULT_CATERING_CATALOG, DEFAULT_PACKAGE_TEMPLATES } from '../lib/catering-catalog-data.js';
 import { state } from './shared.js';
-window.state = state;
 import { db, app, functions } from '../firebase.js';
 import { collection, doc, addDoc, updateDoc, setDoc, deleteDoc, getDocs, serverTimestamp } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';

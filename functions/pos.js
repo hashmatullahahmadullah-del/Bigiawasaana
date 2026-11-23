@@ -1362,6 +1362,28 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       const curSnap = await sessRef.get();
       const curData = curSnap.exists ? curSnap.data() : {};
 
+      // Protection: If payment is actively processing, do not allow cart mutation
+      if (curData.status === 'PAYMENT_PROCESSING') {
+        return res.status(409).json({
+          error: 'CANNOT_MODIFY_CART_DURING_PAYMENT: Payment is actively processing.',
+          sessionId: curData.sessionId,
+          status: curData.status,
+          paymentStatus: curData.paymentStatus,
+          completedOrderId: curData.completedOrderId || null
+        });
+      }
+
+      // If client explicitly requests updating an existing session that is already paid, return 409
+      if (req.body.sessionId && req.body.sessionId === curData.sessionId && (curData.paymentStatus === 'PAID' || curData.status === 'PAYMENT_SUCCESS')) {
+        return res.status(409).json({
+          error: 'CANNOT_MODIFY_PAID_SESSION: Session is already paid.',
+          sessionId: curData.sessionId,
+          status: curData.status,
+          paymentStatus: curData.paymentStatus,
+          completedOrderId: curData.completedOrderId || null
+        });
+      }
+
       const isNewSession = !curData.sessionId || curData.status === 'WELCOME_IDLE' || curData.status === 'CANCELLED' || curData.status === 'PAYMENT_SUCCESS' || curData.status === 'COMPLETED' || Boolean(curData.completedOrderId);
       const sessionId = isNewSession ? `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}` : curData.sessionId;
 
@@ -1986,6 +2008,9 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           status: s.status || 'WELCOME_IDLE',
           paymentStatus: s.paymentStatus || (s.status === 'PAYMENT_SUCCESS' ? 'PAID' : 'UNPAID'),
           paymentDetails: s.paymentDetails || null,
+          orderType: s.orderType || 'walk_in',
+          customerName: s.customerName || 'Walk-in Guest',
+          lines: s.lines || [],
           linesCount: (s.lines || []).length,
           itemCount: (s.lines || []).reduce((acc, l) => acc + (l.quantity || 1), 0),
           financials: s.financials || {},

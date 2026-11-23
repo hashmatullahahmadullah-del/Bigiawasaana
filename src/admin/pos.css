@@ -271,11 +271,16 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 4px 8px;
   background: #FFFFFF;
+  border-bottom: 1px solid #E5E7EB;
   overflow-x: auto;
+  overflow-y: hidden;
   white-space: nowrap;
-  flex: 1;
+  flex: 0 0 40px;
+  height: 40px;
+  min-height: 40px;
+  max-height: 40px;
   scrollbar-width: thin;
   scroll-behavior: smooth;
   -webkit-overflow-scrolling: touch;
@@ -477,45 +482,66 @@
   flex-shrink: 0;
 }
 
-/* Order Type Switcher (Adaptive 2-row x 3-col grid: ZERO truncated labels) */
-.pos-ordertype-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  padding: 6px 8px;
-  background: #F9FAFB;
-  border-bottom: 1px solid #E5E7EB;
-  flex-shrink: 0;
+/* ─── Compact Order Type & Customer Header Strip (38px) ───────────────── */
+.pos-cart-header-strip {
+  display: flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 5px 8px !important;
+  background: #F9FAFB !important;
+  border-bottom: 1px solid #E5E7EB !important;
+  flex-shrink: 0 !important;
+  height: 40px !important;
+  box-sizing: border-box !important;
 }
 
-.pos-type-btn {
-  min-height: 34px;
-  padding: 6px 2px;
-  background: #FFFFFF;
-  border: 1px solid #E5E7EB;
-  border-radius: 4px;
-  color: #4B5563;
-  font-size: 11px;
-  font-weight: 700;
-  text-align: center;
-  cursor: pointer;
-  user-select: none;
-  transition: all 0.15s ease;
-  white-space: nowrap;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.pos-ordertype-select-wrap {
+  flex: 0 0 100px !important;
 }
 
-.pos-type-btn:hover {
-  color: #111827;
-  border-color: #D1D5DB;
+.pos-ordertype-select {
+  width: 100% !important;
+  height: 30px !important;
+  padding: 0 6px !important;
+  background: #FFFFFF !important;
+  border: 1px solid #D1D5DB !important;
+  border-radius: 4px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: #111827 !important;
+  cursor: pointer !important;
+  outline: none !important;
 }
 
-.pos-type-btn.active {
-  background: #F97316;
-  border-color: #F97316;
-  color: #FFFFFF;
+.pos-ordertype-select:focus {
+  border-color: #F97316 !important;
+}
+
+.pos-cart-guest-wrap {
+  flex: 1 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  min-width: 0 !important;
+}
+
+.pos-cart-guest-input {
+  flex: 1 !important;
+  min-width: 0 !important;
+  height: 30px !important;
+  background: #FFFFFF !important;
+  border: 1px solid #D1D5DB !important;
+  border-radius: 4px !important;
+  padding: 0 8px !important;
+  font-size: 11px !important;
+  font-weight: 600 !important;
+  color: #111827 !important;
+  box-sizing: border-box !important;
+}
+
+.pos-cart-guest-input:focus {
+  border-color: #F97316 !important;
+  outline: none !important;
 }
 
 /* Conditional Customer & Order Details Strip */
@@ -1194,29 +1220,40 @@ body.pos-register-mode .pos-main-container {
 body.pos-register-mode .pos-catalog-panel {
   display: flex !important;
   flex-direction: column !important;
-  flex: 1 !important;
+  flex: 1 1 64% !important;
   min-width: 0 !important;
+  min-height: 0 !important;
   overflow: hidden !important;
   border-right: 1px solid #E5E7EB !important;
   background: #F9FAFB !important;
 }
 
+body.pos-register-mode #pos-category-bar,
+body.pos-register-mode .pos-category-bar,
 body.pos-register-mode .pos-category-nav-wrapper {
-  height: 44px !important;
-  min-height: 44px !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
   display: flex !important;
   align-items: center !important;
+  gap: 6px !important;
+  padding: 4px 8px !important;
   background: #FFFFFF !important;
   border-bottom: 1px solid #E5E7EB !important;
+  flex: 0 0 40px !important;
   flex-shrink: 0 !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  white-space: nowrap !important;
+  scrollbar-width: thin !important;
 }
 
 body.pos-register-mode .pos-grid-container {
-  flex: 1 !important;
+  flex: 1 1 auto !important;
   min-height: 0 !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
-  padding: 10px 10px 80px 10px !important;
+  padding: 8px 8px 32px 8px !important;
   -webkit-overflow-scrolling: touch !important;
   touch-action: pan-y !important;
   overscroll-behavior: contain !important;
@@ -1224,18 +1261,31 @@ body.pos-register-mode .pos-grid-container {
 
 body.pos-register-mode .pos-product-grid {
   display: grid !important;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)) !important;
+  grid-template-columns: repeat(4, 1fr) !important;
   gap: 8px !important;
   width: 100% !important;
   box-sizing: border-box !important;
 }
 
+@media (max-width: 900px) {
+  body.pos-register-mode .pos-product-grid {
+    grid-template-columns: repeat(3, 1fr) !important;
+  }
+}
+
+@media (max-width: 650px) {
+  body.pos-register-mode .pos-product-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+  }
+}
+
 body.pos-register-mode .pos-cart-panel {
   display: flex !important;
   flex-direction: column !important;
-  width: 340px !important;
-  min-width: 310px !important;
-  max-width: 360px !important;
+  flex: 0 0 36% !important;
+  width: 36% !important;
+  min-width: 340px !important;
+  max-width: 420px !important;
   height: 100% !important;
   min-height: 0 !important;
   background: #FFFFFF !important;
@@ -1247,7 +1297,7 @@ body.pos-register-mode .pos-cart-panel {
 }
 
 body.pos-register-mode .pos-cart-items-wrapper {
-  flex: 1 !important;
+  flex: 1 1 auto !important;
   min-height: 0 !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;

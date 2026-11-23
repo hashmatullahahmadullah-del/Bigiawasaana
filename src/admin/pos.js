@@ -1,11 +1,16 @@
 
-window.showPosToast = (msg, isError = false) => {
-  if (typeof showToast === 'function') {
-    showToast(msg, isError);
-  } else {
-    console.log(`[POS Toast] ${msg}`);
-  }
-};
+if (typeof window === 'undefined') {
+  globalThis.window = globalThis;
+}
+if (typeof window !== 'undefined') {
+  window.showPosToast = (msg, isError = false) => {
+    if (typeof window.showToast === 'function') {
+      window.showToast(msg, isError);
+    } else {
+      console.log(`[POS Toast] ${msg}`);
+    }
+  };
+}
 /**
  * BIGI AWASAANA — POINT OF SALE (POS) FOUNDATION & ENGINE
  * Phase 1: High-Performance Touchscreen Register Interface for ChromeOS
@@ -20,7 +25,6 @@ window.showPosToast = (msg, isError = false) => {
 
 import { db, getPosDeviceApiBase, currentProjectId } from '../firebase.js';
 import { collection, getDocs, onSnapshot, doc, updateDoc, query, where, orderBy, limit } from 'firebase/firestore';
-import { showToast } from './orders.js';
 
 export function escapeHtml(str) {
   if (str == null) return '';
@@ -373,8 +377,8 @@ export async function initPosInterface() {
   startPosOrdersSubscription();
 
   if (!isLocked) {
+    await recoverActiveSessionFromServer();
     startPosCustomerDisplayPoller();
-    broadcastCartToCustomerDisplay();
   }
 }
 
@@ -780,6 +784,8 @@ export function clearPosCart(promptConfirm = false) {
 
 export function setPosOrderType(type) {
   posState.cart.orderType = type;
+  const sel = document.getElementById('pos-ordertype-select');
+  if (sel && sel.value !== type) sel.value = type;
   document.querySelectorAll('.pos-type-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.type === type);
   });
@@ -797,79 +803,71 @@ export function renderPosOrderDetailsFields() {
 
   if (type === 'walk_in') {
     const hasNote = Boolean(posState.cart.notes);
+    container.style.display = hasNote ? 'block' : 'none';
     container.innerHTML = `
       <div class="pos-details-form">
         <div class="pos-form-row">
-          <input type="text" class="pos-input-field" id="pos-cust-name-input" placeholder="Guest / Tab Name (optional)" value="${escapeHtml(posState.cart.customerName || '')}" oninput="window.updatePosOrderCustomer('customerName', this.value)">
-          <button type="button" class="pos-btn-toggle-note" onclick="window.togglePosOrderNote()">${hasNote ? 'Edit Note' : '+ Note'}</button>
-        </div>
-        <div id="pos-order-note-row" class="pos-form-row" style="display: ${hasNote ? 'flex' : 'none'}; margin-top: 4px;">
           <input type="text" class="pos-input-field" id="pos-order-note-input" placeholder="Order memo / kitchen instructions..." value="${escapeHtml(posState.cart.notes || '')}" oninput="window.updatePosOrderCustomer('notes', this.value)">
         </div>
       </div>
     `;
+    const noteBtn = document.getElementById('pos-note-toggle-btn');
+    if (noteBtn) noteBtn.textContent = hasNote ? 'Edit Note' : '+ Note';
   } else if (type === 'pickup') {
+    container.style.display = 'block';
     container.innerHTML = `
       <div class="pos-details-form">
         <div class="pos-form-row">
-          <input type="text" class="pos-input-field" id="pos-pickup-name" placeholder="Customer Name *" value="${escapeHtml(posState.cart.customerName || '')}" oninput="window.updatePosOrderCustomer('customerName', this.value)" required>
-          <input type="tel" class="pos-input-field" id="pos-pickup-phone" placeholder="Phone # *" style="max-width: 130px;" value="${escapeHtml(posState.cart.customerPhone || '')}" oninput="window.updatePosOrderCustomer('customerPhone', this.value)" required>
-        </div>
-        <div class="pos-form-row" style="margin-top: 4px;">
+          <input type="tel" class="pos-input-field" id="pos-pickup-phone" placeholder="Phone # *" style="max-width: 140px;" value="${escapeHtml(posState.cart.customerPhone || '')}" oninput="window.updatePosOrderCustomer('customerPhone', this.value)" required>
           <input type="text" class="pos-input-field" id="pos-pickup-time" placeholder="Pickup Time (e.g. ASAP or 6:30 PM)" value="${escapeHtml(posState.cart.pickupTime || 'ASAP')}" oninput="window.updatePosOrderCustomer('pickupTime', this.value)">
         </div>
       </div>
     `;
   } else if (type === 'phone') {
+    container.style.display = 'block';
     container.innerHTML = `
       <div class="pos-details-form">
         <div class="pos-form-row">
-          <input type="text" class="pos-input-field" id="pos-phone-name" placeholder="Customer Name *" value="${escapeHtml(posState.cart.customerName || '')}" oninput="window.updatePosOrderCustomer('customerName', this.value)" required>
-          <input type="tel" class="pos-input-field" id="pos-phone-phone" placeholder="Phone Number *" style="max-width: 130px;" value="${escapeHtml(posState.cart.customerPhone || '')}" oninput="window.updatePosOrderCustomer('customerPhone', this.value)" required>
-        </div>
-        <div class="pos-form-row" style="margin-top: 4px;">
+          <input type="tel" class="pos-input-field" id="pos-phone-phone" placeholder="Phone Number *" style="max-width: 140px;" value="${escapeHtml(posState.cart.customerPhone || '')}" oninput="window.updatePosOrderCustomer('customerPhone', this.value)" required>
           <input type="text" class="pos-input-field" id="pos-phone-note" placeholder="Call-in Notes / Special Instructions" value="${escapeHtml(posState.cart.notes || '')}" oninput="window.updatePosOrderCustomer('notes', this.value)">
         </div>
       </div>
     `;
   } else if (type === 'delivery') {
+    container.style.display = 'block';
     const plat = posState.cart.deliveryPlatform || 'doordash';
     container.innerHTML = `
       <div class="pos-details-form">
         <div class="pos-form-row">
-          <select class="pos-input-field" id="pos-deliv-platform" style="max-width: 120px;" onchange="window.updatePosOrderCustomer('deliveryPlatform', this.value)">
+          <select class="pos-input-field" id="pos-deliv-platform" style="max-width: 110px;" onchange="window.updatePosOrderCustomer('deliveryPlatform', this.value)">
             <option value="doordash" ${plat === 'doordash' ? 'selected' : ''}>DoorDash</option>
             <option value="ubereats" ${plat === 'ubereats' ? 'selected' : ''}>UberEats</option>
             <option value="grubhub" ${plat === 'grubhub' ? 'selected' : ''}>Grubhub</option>
-            <option value="direct" ${plat === 'direct' ? 'selected' : ''}>Direct Delivery</option>
+            <option value="direct" ${plat === 'direct' ? 'selected' : ''}>Direct</option>
           </select>
           <input type="text" class="pos-input-field" id="pos-deliv-ref" placeholder="Order / Courier ID" value="${escapeHtml(posState.cart.deliveryRef || '')}" oninput="window.updatePosOrderCustomer('deliveryRef', this.value)">
         </div>
         <div class="pos-form-row" style="margin-top: 4px;">
-          <input type="text" class="pos-input-field" id="pos-deliv-address" placeholder="Delivery Destination (Street, Reseda / SFV)" value="${escapeHtml(posState.cart.deliveryAddress || '')}" oninput="window.updatePosOrderCustomer('deliveryAddress', this.value)">
+          <input type="text" class="pos-input-field" id="pos-deliv-address" placeholder="Delivery Destination Address..." value="${escapeHtml(posState.cart.deliveryAddress || '')}" oninput="window.updatePosOrderCustomer('deliveryAddress', this.value)">
         </div>
       </div>
     `;
   } else if (type === 'scheduled') {
+    container.style.display = 'block';
     container.innerHTML = `
       <div class="pos-details-form">
         <div class="pos-form-row">
-          <input type="text" class="pos-input-field" id="pos-sched-name" placeholder="Customer Name *" value="${escapeHtml(posState.cart.customerName || '')}" oninput="window.updatePosOrderCustomer('customerName', this.value)" required>
-          <input type="tel" class="pos-input-field" id="pos-sched-phone" placeholder="Phone *" style="max-width: 130px;" value="${escapeHtml(posState.cart.customerPhone || '')}" oninput="window.updatePosOrderCustomer('customerPhone', this.value)">
-        </div>
-        <div class="pos-form-row" style="margin-top: 4px;">
+          <input type="tel" class="pos-input-field" id="pos-sched-phone" placeholder="Phone *" style="max-width: 140px;" value="${escapeHtml(posState.cart.customerPhone || '')}" oninput="window.updatePosOrderCustomer('customerPhone', this.value)">
           <input type="datetime-local" class="pos-input-field" id="pos-sched-time" value="${escapeHtml(posState.cart.scheduledTime || '')}" onchange="window.updatePosOrderCustomer('scheduledTime', this.value)" required>
         </div>
       </div>
     `;
   } else if (type === 'catering') {
+    container.style.display = 'block';
     container.innerHTML = `
       <div class="pos-details-form">
         <div class="pos-form-row">
-          <input type="text" class="pos-input-field" id="pos-cat-client" placeholder="Client / Company Name *" value="${escapeHtml(posState.cart.customerName || '')}" oninput="window.updatePosOrderCustomer('customerName', this.value)" required>
-          <input type="tel" class="pos-input-field" id="pos-cat-phone" placeholder="Phone *" style="max-width: 130px;" value="${escapeHtml(posState.cart.customerPhone || '')}" oninput="window.updatePosOrderCustomer('customerPhone', this.value)">
-        </div>
-        <div class="pos-form-row" style="margin-top: 4px;">
+          <input type="tel" class="pos-input-field" id="pos-cat-phone" placeholder="Phone *" style="max-width: 140px;" value="${escapeHtml(posState.cart.customerPhone || '')}" oninput="window.updatePosOrderCustomer('customerPhone', this.value)">
           <input type="number" class="pos-input-field" id="pos-cat-guests" placeholder="Guests" style="max-width: 80px;" value="${posState.cart.headcount || 20}" oninput="window.updatePosOrderCustomer('headcount', this.value)">
           <input type="datetime-local" class="pos-input-field" id="pos-cat-event-time" value="${escapeHtml(posState.cart.eventTime || '')}" onchange="window.updatePosOrderCustomer('eventTime', this.value)">
         </div>
@@ -883,14 +881,26 @@ window.updatePosOrderCustomer = (field, val) => {
 };
 
 window.togglePosOrderNote = () => {
-  const row = document.getElementById('pos-order-note-row');
-  if (row) {
-    const isHidden = row.style.display === 'none';
-    row.style.display = isHidden ? 'flex' : 'none';
-    if (isHidden) {
-      const input = document.getElementById('pos-order-note-input');
-      if (input) input.focus();
-    }
+  const container = document.getElementById('pos-order-details-container');
+  if (!container) return;
+  const isHidden = container.style.display === 'none' || !container.style.display;
+  if (isHidden) {
+    container.style.display = 'block';
+    container.innerHTML = `
+      <div class="pos-details-form">
+        <div class="pos-form-row">
+          <input type="text" class="pos-input-field" id="pos-order-note-input" placeholder="Order memo / kitchen instructions..." value="${escapeHtml(posState.cart.notes || '')}" oninput="window.updatePosOrderCustomer('notes', this.value)">
+        </div>
+      </div>
+    `;
+    const inp = document.getElementById('pos-order-note-input');
+    if (inp) inp.focus();
+    const btn = document.getElementById('pos-note-toggle-btn');
+    if (btn) btn.textContent = 'Hide Note';
+  } else {
+    container.style.display = 'none';
+    const btn = document.getElementById('pos-note-toggle-btn');
+    if (btn) btn.textContent = posState.cart.notes ? 'Edit Note' : '+ Note';
   }
 };
 
@@ -978,9 +988,22 @@ export function renderPosCart() {
     ? (posState.cart.tipPercent ? `${posState.cart.tipPercent}% ($${customerTipAmount.toFixed(2)})` : `$${customerTipAmount.toFixed(2)}`)
     : 'Pending';
 
+  const isPaid = posState.customerDisplay?.status === 'PAYMENT_SUCCESS' || posState.customerDisplay?.paymentStatus === 'PAID';
+  const isProcessing = posState.customerDisplay?.status === 'PAYMENT_PROCESSING';
+
+  // Synchronize top cart inputs with state
+  const ordSel = document.getElementById('pos-ordertype-select');
+  if (ordSel && ordSel.value !== posState.cart.orderType) {
+    ordSel.value = posState.cart.orderType || 'walk_in';
+  }
+  const custInp = document.getElementById('pos-customer-name');
+  if (custInp && document.activeElement !== custInp) {
+    custInp.value = posState.cart.customerName || '';
+  }
+
   summaryBox.innerHTML = `
     <!-- Customer-Facing Tip Status Row -->
-    <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 4px; margin-bottom: 6px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 4px 8px; background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 4px; margin-bottom: 4px;">
       <span style="font-size: 10px; font-weight: 700; color: #4B5563; text-transform: uppercase;">Customer Tip (Pre-Tax)</span>
       <span style="font-size: 11px; font-weight: 800; color: ${hasCustomerTip ? '#059669' : '#6B7280'};">${tipDescription}</span>
     </div>
@@ -1010,7 +1033,7 @@ export function renderPosCart() {
     </div>
 
     <!-- Customer Display & Pixel 8a Synchronized Terminal -->
-    <div class="pos-customer-display-section" style="margin-top: 6px; border: 1px solid #E5E7EB; background: #F9FAFB; padding: 8px; border-radius: 4px;">
+    <div class="pos-customer-display-section" style="margin-top: 6px; border: 1px solid #E5E7EB; background: #F9FAFB; padding: 6px 8px; border-radius: 4px;">
       <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
         <div style="display: flex; align-items: center; gap: 6px;">
           <span style="font-size: 10px; font-weight: 700; color: #4B5563; text-transform: uppercase;">Customer Display</span>
@@ -1018,40 +1041,45 @@ export function renderPosCart() {
             ${isPosProductionLocked() ? 'Locked (Prod)' : (posState.customerDisplay?.isPixelConnected ? 'Pixel Connected' : 'Pixel Offline')}
           </span>
         </div>
-        <button type="button" id="pos-pair-btn" class="pos-btn" style="min-height: 24px; padding: 2px 6px; font-size: 10px; ${isPosProductionLocked() ? 'opacity: 0.7;' : ''}" onclick="window.pairPixelTerminal()">
-          Pair Device
-        </button>
+        <div style="display: flex; gap: 4px;">
+          <button type="button" id="pos-diag-btn" class="pos-btn" style="min-height: 22px; padding: 2px 6px; font-size: 10px; color: #4B5563; border-color: #D1D5DB; background: #FFFFFF;" onclick="window.showPosDiagnosticsModal()">
+            Diagnostics
+          </button>
+          <button type="button" id="pos-pair-btn" class="pos-btn" style="min-height: 22px; padding: 2px 6px; font-size: 10px; ${isPosProductionLocked() ? 'opacity: 0.7;' : ''}" onclick="window.pairPixelTerminal()">
+            Pair Device
+          </button>
+        </div>
       </div>
 
       ${isPosProductionLocked() ? `
-        <button type="button" id="pos-charge-pixel-btn" class="pos-btn" disabled style="width: 100%; min-height: 38px; font-size: 13px; font-weight: 700; margin-bottom: 4px; opacity: 0.5; cursor: not-allowed; background: #F3F4F6; color: #6B7280; border: 1px dashed #EF4444;" onclick="window.showProductionPaymentsDisabledModal('checkout')">
+        <button type="button" id="pos-charge-pixel-btn" class="pos-btn" disabled style="width: 100%; min-height: 36px; font-size: 12px; font-weight: 700; margin-bottom: 4px; opacity: 0.5; cursor: not-allowed; background: #F3F4F6; color: #6B7280; border: 1px dashed #EF4444;" onclick="window.showProductionPaymentsDisabledModal('checkout')">
           Charge on Pixel 8a (Payments Not Activated)
         </button>
-        <button type="button" id="pos-charge-terminal-btn" class="pos-btn" disabled style="width: 100%; min-height: 30px; font-size: 11px; font-weight: 600; color: #9CA3AF; border-color: #E5E7EB; opacity: 0.5; cursor: not-allowed;" onclick="window.showProductionPaymentsDisabledModal('terminal')">
+        <button type="button" id="pos-charge-terminal-btn" class="pos-btn" disabled style="width: 100%; min-height: 28px; font-size: 11px; font-weight: 600; color: #9CA3AF; border-color: #E5E7EB; opacity: 0.5; cursor: not-allowed;" onclick="window.showProductionPaymentsDisabledModal('terminal')">
           Square Terminal Fallback (Not Activated)
         </button>
-      ` : (posState.customerDisplay?.status === 'PAYMENT_SUCCESS' || posState.customerDisplay?.paymentStatus === 'PAID') ? `
-        <div class="pos-paid-status-card" style="background: #F0FDF4; border: 1.5px solid #16A34A; border-radius: 6px; padding: 12px; margin-bottom: 8px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px;">
-            <span style="font-size: 13px; font-weight: 800; color: #15803D; letter-spacing: 0.5px;">✓ PAID — APPROVED</span>
-            <span style="font-size: 11px; font-weight: 700; background: #DCFCE7; color: #15803D; padding: 2px 6px; border-radius: 4px;">SQUARE</span>
+      ` : isPaid ? `
+        <div class="pos-paid-status-card" style="background: #F0FDF4; border: 1.5px solid #16A34A; border-radius: 4px; padding: 10px; margin-bottom: 4px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px;">
+            <span style="font-size: 12px; font-weight: 800; color: #15803D; letter-spacing: 0.5px;">✓ PAID — APPROVED</span>
+            <span style="font-size: 10px; font-weight: 700; background: #DCFCE7; color: #15803D; padding: 2px 6px; border-radius: 2px;">${posState.customerDisplay.paymentMethod || 'SQUARE'}</span>
           </div>
-          <div style="font-size: 22px; font-weight: 900; color: #14532D; margin-bottom: 4px;">
+          <div style="font-size: 20px; font-weight: 900; color: #14532D; margin-bottom: 2px;">
             $${((posState.customerDisplay.finalTotal || financials.grandTotal)).toFixed(2)}
           </div>
-          <div style="font-size: 11px; color: #166534; margin-bottom: 10px; line-height: 1.4;">
+          <div style="font-size: 11px; color: #166534; margin-bottom: 8px; line-height: 1.35;">
             Order #${escapeHtml(posState.customerDisplay.completedOrderId || 'pos_order')} • Released to Kitchen (KDS)<br>
             ${posState.customerDisplay.paymentDetails?.cardBrand ? `<strong>${posState.customerDisplay.paymentDetails.cardBrand}</strong> ending in <strong>${posState.customerDisplay.paymentDetails.last4 || '••••'}</strong>` : 'Square Verified Contactless Payment'}
           </div>
-          <button type="button" class="pos-btn pos-btn-success" style="width: 100%; min-height: 38px; font-weight: 800; font-size: 13px;" onclick="window.startNewOrderAfterPayment()">
+          <button type="button" class="pos-btn pos-btn-success" style="width: 100%; min-height: 36px; font-weight: 800; font-size: 12px;" onclick="window.startNewOrderAfterPayment()">
             Start New Ticket / Next Customer ➔
           </button>
         </div>
-      ` : (posState.customerDisplay?.status === 'PAYMENT_PROCESSING') ? `
-        <div style="background: #EFF6FF; border: 1.5px solid #3B82F6; border-radius: 6px; padding: 12px; text-align: center; margin-bottom: 8px;">
+      ` : isProcessing ? `
+        <div style="background: #EFF6FF; border: 1.5px solid #3B82F6; border-radius: 4px; padding: 10px; text-align: center; margin-bottom: 4px;">
           <div style="display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 4px;">
             <span style="display: inline-block; width: 8px; height: 8px; background: #3B82F6; border-radius: 50%; animation: pulse 1.5s infinite;"></span>
-            <span style="font-size: 13px; font-weight: 800; color: #1D4ED8;">Card Tapped • Processing...</span>
+            <span style="font-size: 12px; font-weight: 800; color: #1D4ED8;">Card Tapped • Processing...</span>
           </div>
           <div style="font-size: 11px; color: #2563EB;">
             Authorizing payment with Square Sandbox. Please do not refresh.
@@ -1066,15 +1094,15 @@ export function renderPosCart() {
                 ? 'Customer selected No Tip • Ready for Card Tap'
                 : 'Customer selecting tip on Pixel 8a')}
           </div>
-          <button type="button" class="pos-btn pos-btn-danger" style="width: 100%; min-height: 34px; font-weight: 700;" onclick="window.cancelPixelCheckout()">
+          <button type="button" class="pos-btn pos-btn-danger" style="width: 100%; min-height: 32px; font-weight: 700; font-size: 11px;" onclick="window.cancelPixelCheckout()">
             Cancel Customer Checkout
           </button>
         </div>
-        <button type="button" id="pos-charge-terminal-btn" class="pos-btn" style="width: 100%; min-height: 30px; font-size: 11px; font-weight: 600; color: #4B5563; border-color: #E5E7EB;" onclick="window.payWithSquareTerminalFallback()">
+        <button type="button" id="pos-charge-terminal-btn" class="pos-btn" style="width: 100%; min-height: 28px; font-size: 11px; font-weight: 600; color: #4B5563; border-color: #E5E7EB;" onclick="window.payWithSquareTerminalFallback()">
           Pay with Square Terminal (Fallback)
         </button>
       ` : `
-        <button type="button" id="pos-charge-pixel-btn" class="pos-btn pos-btn-primary" style="width: 100%; min-height: 40px; font-size: 14px; font-weight: 800; letter-spacing: 0.3px; margin-bottom: 4px;" onclick="window.chargeOnPixel8a()" ${posState.cart.lines.length === 0 ? 'disabled style="opacity: 0.5; width: 100%; min-height: 40px; font-size: 14px; font-weight: 800; margin-bottom: 4px;"' : ''}>
+        <button type="button" id="pos-charge-pixel-btn" class="pos-btn pos-btn-primary" style="width: 100%; min-height: 38px; font-size: 13px; font-weight: 800; letter-spacing: 0.3px; margin-bottom: 4px;" onclick="window.chargeOnPixel8a()" ${posState.cart.lines.length === 0 ? 'disabled style="opacity: 0.5; width: 100%; min-height: 38px; font-size: 13px; font-weight: 800; margin-bottom: 4px;"' : ''}>
           Charge on Pixel 8a ➔
         </button>
         <button type="button" id="pos-charge-terminal-btn" class="pos-btn" style="width: 100%; min-height: 28px; font-size: 11px; font-weight: 600; color: #4B5563; border-color: #E5E7EB; background: #FFFFFF;" onclick="window.payWithSquareTerminalFallback()">
@@ -1083,18 +1111,20 @@ export function renderPosCart() {
       `}
     </div>
 
-    <!-- Actions -->
-    <div class="pos-tender-actions" style="margin-top: 6px;">
-      <button type="button" class="pos-btn pos-btn-tender" style="min-height: 36px; font-size: 12px;" onclick="window.showPosTenderModal()">
-        Manual / Cash Tender • $${financials.grandTotal.toFixed(2)}
-      </button>
-      <button type="button" class="pos-btn" style="min-height: 30px; font-size: 11px;" onclick="window.holdPosOrder()">
-        Hold Order (F4)
-      </button>
-      <button type="button" class="pos-btn pos-btn-danger" style="min-height: 30px; font-size: 11px;" onclick="window.clearPosCart(true)">
-        Clear (F2)
-      </button>
-    </div>
+    <!-- Actions (Strictly hidden when order is PAID) -->
+    ${isPaid ? '' : `
+      <div class="pos-tender-actions" style="margin-top: 6px;">
+        <button type="button" class="pos-btn pos-btn-tender" style="min-height: 34px; font-size: 12px; font-weight: 700;" onclick="window.showPosTenderModal()" ${isProcessing ? 'disabled style="opacity: 0.5; pointer-events: none;"' : ''}>
+          Manual / Cash Tender • $${financials.grandTotal.toFixed(2)}
+        </button>
+        <button type="button" class="pos-btn" style="min-height: 28px; font-size: 11px;" onclick="window.holdPosOrder()" ${isProcessing ? 'disabled style="opacity: 0.5; pointer-events: none;"' : ''}>
+          Hold Order (F4)
+        </button>
+        <button type="button" class="pos-btn pos-btn-danger" style="min-height: 28px; font-size: 11px;" onclick="window.clearPosCart(true)" ${isProcessing ? 'disabled style="opacity: 0.5; pointer-events: none;"' : ''}>
+          Clear (F2)
+        </button>
+      </div>
+    `}
   `;
 
   // Update mobile bottom floating bar
@@ -1664,6 +1694,51 @@ if (typeof window !== 'undefined') {
 let pixelSyncPollingInterval = null;
 let customerDisplayPollerStarted = false;
 
+export async function recoverActiveSessionFromServer() {
+  if (typeof fetch === 'undefined' || isPosProductionLocked()) return;
+  try {
+    const deviceId = posState.pairedCustomerDeviceId || 'pixel8a_terminal_01';
+    const res = await fetch(`${POS_DEVICE_API_BASE}/status?deviceId=${encodeURIComponent(deviceId)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.success && data.liveSession) {
+      const s = data.liveSession;
+      if (s.status && s.status !== 'WELCOME_IDLE' && s.status !== 'CANCELLED') {
+        console.log('[POS Recovery] Reconstructed active session from backend:', s.sessionId, s.status);
+        if (typeof logPosDiagnosticEvent === 'function') {
+          logPosDiagnosticEvent('info', `Active checkout session restored from server: ${s.sessionId} (${s.status})`);
+        }
+        if (Array.isArray(s.lines) && s.lines.length > 0 && posState.cart.lines.length === 0) {
+          posState.cart.lines = s.lines;
+          posState.cart.orderType = s.orderType || 'walk_in';
+          posState.cart.customerName = s.customerName || '';
+          posState.cart.customTip = typeof s.tipAmount === 'number' ? s.tipAmount : 0;
+          posState.cart.tipPercent = null;
+          if (s.financials) {
+            posState.cart.discountAmount = s.financials.discountTotal || 0;
+          }
+          renderPosOrderDetailsFields();
+        }
+        if (!posState.customerDisplay) {
+          posState.customerDisplay = {};
+        }
+        posState.customerDisplay.status = s.status;
+        posState.customerDisplay.paymentStatus = s.paymentStatus || (s.status === 'PAYMENT_SUCCESS' ? 'PAID' : 'UNPAID');
+        posState.customerDisplay.completedOrderId = s.completedOrderId || null;
+        posState.customerDisplay.paymentDetails = s.paymentDetails || null;
+        posState.customerDisplay.finalTotal = s.finalTotal || 0;
+        posState.customerDisplay.tipAmount = s.tipAmount || 0;
+        posState.customerDisplay.tipRevision = s.tipRevision || 0;
+        renderPosCart();
+        return;
+      }
+    }
+  } catch (err) {
+    console.warn('[POS Recovery] Server session recovery warning:', err.message);
+  }
+  broadcastCartToCustomerDisplay();
+}
+
 export async function broadcastCartToCustomerDisplay() {
   if (typeof fetch === 'undefined' || isPosProductionLocked()) return;
   try {
@@ -1717,11 +1792,21 @@ export function startPosCustomerDisplayPoller() {
       const prevConnected = posState.customerDisplay.isPixelConnected;
 
       posState.customerDisplay.isPixelConnected = Boolean(data.isDeviceConnected);
+
+      // CRITICAL REQUIREMENT (PART 7): The paid order must remain paid on the cashier POS even if
+      // Pixel resets, customer taps Done, or Wi-Fi reconnects. Never replace a verified PAID order with
+      // an unpaid session because of a stale frontend event. Only cashier clicking 'Start New Ticket' resets it.
+      const isCurrentlyPaid = posState.customerDisplay.paymentStatus === 'PAID' || posState.customerDisplay.status === 'PAYMENT_SUCCESS';
+      if (isCurrentlyPaid && live?.paymentStatus !== 'PAID' && live?.status !== 'PAYMENT_SUCCESS' && posState.cart.lines.length > 0) {
+        // Retain verified PAID state on the Cashier POS until cashier explicitly starts new ticket
+        return;
+      }
+
       posState.customerDisplay.status = live?.status || 'IDLE';
       posState.customerDisplay.paymentStatus = live?.paymentStatus || (live?.status === 'PAYMENT_SUCCESS' ? 'PAID' : 'UNPAID');
-      posState.customerDisplay.completedOrderId = live?.completedOrderId || null;
-      posState.customerDisplay.paymentDetails = live?.paymentDetails || null;
-      posState.customerDisplay.finalTotal = live?.finalTotal || 0;
+      if (live?.completedOrderId) posState.customerDisplay.completedOrderId = live.completedOrderId;
+      if (live?.paymentDetails) posState.customerDisplay.paymentDetails = live.paymentDetails;
+      if (live?.finalTotal) posState.customerDisplay.finalTotal = live.finalTotal;
 
       let needsRender = false;
 
@@ -1843,7 +1928,7 @@ export function renderCashierPromotionApprovalModal(promoReq, liveSession) {
   const newTotal = isFreeDrink ? origTotal : Math.max(0, origTotal - 2.00);
 
   modal.innerHTML = `
-    <div style="width: 440px; max-width: 90vw; padding: 22px; background: #FFFFFF; border-radius: 8px; border: 2px solid #F97316; box-shadow: 0 12px 30px rgba(0,0,0,0.25);">
+    <div style="width: 440px; max-width: 90vw; padding: 22px; background: #FFFFFF; border-radius: 8px; border: 2px solid #F97316;">
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; border-bottom: 1px solid #E5E7EB; padding-bottom: 10px;">
         <div style="display: flex; align-items: center; gap: 8px;">
           <span style="background: #F97316; color: #FFFFFF; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 4px;">CUSTOMER PROMOTION</span>
@@ -1919,6 +2004,9 @@ export function showCashierEditNotificationBanner() {
   }
 }
 
+if (typeof window === 'undefined') {
+  globalThis.window = globalThis;
+}
 if (typeof window !== 'undefined') {
   window.cashierApprovePromotion = async function() {
     try {
@@ -2728,7 +2816,10 @@ function setupPosNetworkListeners() {
     updatePosOfflineBanner();
   };
 
-  if (typeof window !== 'undefined') {
+  if (typeof window === 'undefined') {
+  globalThis.window = globalThis;
+}
+if (typeof window !== 'undefined') {
     window.addEventListener('online', updateStatus);
     window.addEventListener('offline', updateStatus);
   }
@@ -3360,3 +3451,184 @@ window.cancelSelectedPosOrder = async () => {
 window.printSelectedPosOrderTicket = () => {
   window.showPosToast("Ticket sent to kitchen thermal printer.");
 };
+
+// ─── PHASE 4: DIAGNOSTICS & SYSTEM OBSERVABILITY ───────────────────────────
+if (!posState.diagnostics) {
+  posState.diagnostics = {
+    recentEvents: [],
+    lastSyncRevision: 0,
+    kdsDispatches: []
+  };
+}
+
+export function logPosDiagnosticEvent(level, message) {
+  if (!posState.diagnostics) {
+    posState.diagnostics = { recentEvents: [], lastSyncRevision: 0, kdsDispatches: [] };
+  }
+  const cleanMsg = String(message)
+    .replace(/[a-zA-Z0-9_\-]{30,}/g, '[REDACTED_TOKEN]')
+    .replace(/\b\d{12,19}\b/g, '[REDACTED_PAN]');
+  posState.diagnostics.recentEvents.unshift({
+    timestamp: new Date().toLocaleTimeString(),
+    level: level || 'info',
+    message: cleanMsg
+  });
+  if (posState.diagnostics.recentEvents.length > 25) {
+    posState.diagnostics.recentEvents.pop();
+  }
+}
+window.logPosDiagnosticEvent = logPosDiagnosticEvent;
+
+export async function showPosDiagnosticsModal() {
+  let modal = document.getElementById('pos-diagnostics-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'pos-diagnostics-modal';
+    modal.style.position = 'fixed';
+    modal.style.inset = '0';
+    modal.style.background = 'rgba(0, 0, 0, 0.6)';
+    modal.style.zIndex = '100000';
+    modal.style.display = 'flex';
+    modal.style.alignItems = 'center';
+    modal.style.justifyContent = 'center';
+    document.body.appendChild(modal);
+  }
+
+  const live = posState.customerDisplay || {};
+  const cart = posState.cart || { lines: [] };
+  const targetDevice = posState.pairedCustomerDeviceId || 'pixel8a_terminal_01';
+  const isOnline = posState.isOnline !== false;
+  const isProdLocked = isPosProductionLocked();
+  const financials = calculatePosFinancials(cart, posState.taxRate);
+
+  const eventsHtml = (posState.diagnostics?.recentEvents || []).map(ev => `
+    <div style="display: flex; gap: 8px; font-size: 11px; padding: 4px 0; border-bottom: 1px solid #F3F4F6;">
+      <span style="color: #6B7280; font-family: monospace;">${escapeHtml(ev.timestamp)}</span>
+      <span style="font-weight: 700; color: ${ev.level === 'error' ? '#DC2626' : (ev.level === 'warn' ? '#D97706' : '#2563EB')};">[${escapeHtml(ev.level.toUpperCase())}]</span>
+      <span style="color: #374151; flex: 1;">${escapeHtml(ev.message)}</span>
+    </div>
+  `).join('') || '<div style="font-size: 11px; color: #9CA3AF; padding: 8px 0;">No events logged yet.</div>';
+
+  modal.innerHTML = `
+    <div style="width: 580px; max-width: 94vw; max-height: 85vh; overflow-y: auto; background: #FFFFFF; color: #111827; border-radius: 6px; border: 1.5px solid #111827; padding: 20px; font-family: system-ui, sans-serif;">
+      <!-- Header -->
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #E5E7EB; padding-bottom: 12px; margin-bottom: 14px;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="background: #111827; color: #FFFFFF; font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 3px;">SYSTEM</span>
+          <h3 style="margin: 0; font-size: 16px; font-weight: 800; color: #111827 !important;">POS Diagnostics &amp; Health</h3>
+        </div>
+        <button type="button" onclick="window.closePosDiagnosticsModal()" style="background: none; border: 1px solid #D1D5DB; border-radius: 4px; padding: 4px 8px; font-size: 12px; cursor: pointer; color: #4B5563;">✕ Close</button>
+      </div>
+
+      <!-- Grid Status Cards -->
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px;">
+        <!-- Card 1: Device & Connection -->
+        <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 4px; padding: 10px;">
+          <div style="font-size: 10px; font-weight: 800; color: #6B7280; text-transform: uppercase; margin-bottom: 6px;">Hardware &amp; Network</div>
+          <div style="font-size: 12px; margin-bottom: 3px;">Register ID: <strong>${escapeHtml(posState.device?.id || 'reg_chromebook_01')}</strong></div>
+          <div style="font-size: 12px; margin-bottom: 3px;">Customer Display: <strong>${escapeHtml(targetDevice)}</strong></div>
+          <div style="font-size: 12px; margin-bottom: 3px;">
+            Connection: <span style="font-weight: 800; color: ${live.isPixelConnected ? '#16A34A' : '#DC2626'};">● ${live.isPixelConnected ? 'Pixel 8a Online' : 'Pixel 8a Offline'}</span>
+          </div>
+          <div style="font-size: 12px;">Network: <strong>${isOnline ? 'Online (WiFi/LTE)' : 'Offline'}</strong></div>
+        </div>
+
+        <!-- Card 2: Session & Revisions -->
+        <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 4px; padding: 10px;">
+          <div style="font-size: 10px; font-weight: 800; color: #6B7280; text-transform: uppercase; margin-bottom: 6px;">Session &amp; Revision Sync</div>
+          <div style="font-size: 12px; margin-bottom: 3px;">Active Status: <strong style="color: #F97316;">${escapeHtml(live.status || 'IDLE')}</strong></div>
+          <div style="font-size: 12px; margin-bottom: 3px;">Payment Status: <strong style="color: ${live.paymentStatus === 'PAID' ? '#16A34A' : '#4B5563'};">${escapeHtml(live.paymentStatus || 'UNPAID')}</strong></div>
+          <div style="font-size: 12px; margin-bottom: 3px;">Tip Revision: <strong>#${live.tipRevision || 0}</strong> ($${(live.tipAmount || 0).toFixed(2)})</div>
+          <div style="font-size: 12px;">Grand Total: <strong>$${(live.finalTotal || financials.grandTotal).toFixed(2)}</strong></div>
+        </div>
+      </div>
+
+      <!-- Environment & Integrity -->
+      <div style="background: #F9FAFB; border: 1px solid #E5E7EB; border-radius: 4px; padding: 10px; margin-bottom: 14px;">
+        <div style="font-size: 10px; font-weight: 800; color: #6B7280; text-transform: uppercase; margin-bottom: 6px;">Security &amp; Environment Target</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 12px;">
+          <div>Environment: <strong>${isProdLocked ? 'Production (Locked)' : 'Staging (Verified)'}</strong></div>
+          <div>Project: <strong>${escapeHtml(window.POS_FIREBASE_PROJECT_ID || 'bigi-awasaana-staging')}</strong></div>
+          <div>Square Location: <strong>LJ4AWXEJR57YW (Sandbox)</strong></div>
+          <div>KDS Order ID: <strong>${escapeHtml(live.completedOrderId || 'None pending')}</strong></div>
+        </div>
+      </div>
+
+      <!-- Diagnostic Events Log -->
+      <div style="margin-bottom: 14px;">
+        <div style="font-size: 10px; font-weight: 800; color: #6B7280; text-transform: uppercase; margin-bottom: 6px;">Operational Event Log (Privacy Clean)</div>
+        <div style="max-height: 120px; overflow-y: auto; background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 4px; padding: 8px;">
+          ${eventsHtml}
+        </div>
+      </div>
+
+      <!-- Actions -->
+      <div style="display: flex; gap: 8px; justify-content: flex-end; border-top: 1px solid #E5E7EB; padding-top: 12px;">
+        <button type="button" class="pos-btn" style="min-height: 32px; font-size: 11px;" onclick="window.testPosDiagnosticsSyncLatency()">
+          Check Cloud Latency
+        </button>
+        <button type="button" class="pos-btn" style="min-height: 32px; font-size: 11px; background: #FFF7ED; border-color: #F97316; color: #C2410C;" onclick="window.reconcilePosPaymentDirectly()">
+          Reconcile with Square
+        </button>
+        <button type="button" class="pos-btn pos-btn-primary" style="min-height: 32px; font-size: 11px;" onclick="window.closePosDiagnosticsModal()">
+          Close
+        </button>
+      </div>
+    </div>
+  `;
+
+  modal.style.display = 'flex';
+}
+window.showPosDiagnosticsModal = showPosDiagnosticsModal;
+
+export function closePosDiagnosticsModal() {
+  const modal = document.getElementById('pos-diagnostics-modal');
+  if (modal) modal.style.display = 'none';
+}
+window.closePosDiagnosticsModal = closePosDiagnosticsModal;
+
+export async function testPosDiagnosticsSyncLatency() {
+  const t0 = performance.now();
+  try {
+    const deviceId = posState.pairedCustomerDeviceId || 'pixel8a_terminal_01';
+    const res = await fetch(`${POS_DEVICE_API_BASE}/status?deviceId=${encodeURIComponent(deviceId)}`);
+    const t1 = performance.now();
+    const roundtrip = Math.round(t1 - t0);
+    const data = await res.json();
+    logPosDiagnosticEvent('info', `Cloud latency check: ${roundtrip}ms (HTTP ${res.status}, device online: ${Boolean(data.isDeviceConnected)})`);
+    alert(`[POS HEALTH CHECK]\nRoundtrip Latency: ${roundtrip}ms\nPixel 8a Status: ${data.isDeviceConnected ? 'Connected & Synced' : 'Offline'}\nActive Session: ${data.liveSession?.status || 'IDLE'}`);
+    showPosDiagnosticsModal();
+  } catch (err) {
+    logPosDiagnosticEvent('error', `Cloud health check failed: ${err.message}`);
+    alert(`[POS HEALTH CHECK FAILED]\nError: ${err.message}`);
+  }
+}
+window.testPosDiagnosticsSyncLatency = testPosDiagnosticsSyncLatency;
+
+export async function reconcilePosPaymentDirectly() {
+  const deviceId = posState.pairedCustomerDeviceId || 'pixel8a_terminal_01';
+  try {
+    const res = await fetch(`${POS_DEVICE_API_BASE}/payments/reconcile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ deviceId })
+    });
+    const data = await res.json();
+    logPosDiagnosticEvent('info', `Square reconciliation response: status=${data.status}, paymentStatus=${data.paymentStatus}`);
+    alert(`[SQUARE RECONCILIATION RESULT]\nStatus: ${data.status}\nPayment Status: ${data.paymentStatus}\n${data.message || ''}`);
+    if (data.status === 'PAYMENT_SUCCESS' || data.paymentStatus === 'PAID') {
+      if (posState.customerDisplay) {
+        posState.customerDisplay.status = 'PAYMENT_SUCCESS';
+        posState.customerDisplay.paymentStatus = 'PAID';
+        posState.customerDisplay.completedOrderId = data.orderId;
+      }
+      renderPosCart();
+    }
+    showPosDiagnosticsModal();
+  } catch (err) {
+    logPosDiagnosticEvent('error', `Reconciliation error: ${err.message}`);
+    alert(`[RECONCILIATION FAILED]\n${err.message}`);
+  }
+}
+window.reconcilePosPaymentDirectly = reconcilePosPaymentDirectly;
+

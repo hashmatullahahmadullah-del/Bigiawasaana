@@ -26,6 +26,16 @@ describe('Phase 3F: Square Mobile Payments SDK & Staging Reliability', () => {
   let paymentNonce = '';
 
   before(async () => {
+    // 0. Reset any prior active test session
+    try {
+      await fetch(`${STAGING_API_BASE}/checkout/cancel`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ deviceId: TEST_DEVICE_ID })
+      });
+      await new Promise(r => setTimeout(r, 700));
+    } catch (e) {}
+
     // 1. Ensure test device heartbeat and pairing
     await fetch(`${STAGING_API_BASE}/heartbeat`, {
       method: 'POST',
