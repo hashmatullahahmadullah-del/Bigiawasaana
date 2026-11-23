@@ -505,7 +505,11 @@ class CustomerTerminalViewModel(
                 _currentSession.update { it?.copy(completedOrderId = result.orderId) }
                 _screenState.value = ScreenState.PAYMENT_SUCCESS
             } else if (result is PaymentTapResult.Declined) {
-                _lastPaymentResult.value = com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Failure(result.reason)
+                _lastPaymentResult.value = com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Failure(
+                    errorCode = "DECLINED",
+                    errorMessage = result.reason,
+                    isRetryable = true
+                )
                 _currentSession.update { it?.copy(paymentErrorReason = result.reason) }
                 _screenState.value = ScreenState.PAYMENT_FAILURE
             }
