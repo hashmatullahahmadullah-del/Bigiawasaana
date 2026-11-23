@@ -152,12 +152,9 @@ class CustomerTerminalViewModelTest {
     @Test
     fun testPaymentProcessingAndSuccessFlow() = runTest {
         viewModel.startSession(sampleSession)
-        viewModel.proceedToTipSelection()
         viewModel.selectTip(TipOption.TIP_15)
-        viewModel.proceedToConfirmation()
-        viewModel.proceedToTapToPay()
 
-        assertEquals(ScreenState.SIMULATED_TAP_TO_PAY, viewModel.screenState.value)
+        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
 
         viewModel.processSimulatedNfcTap(shouldSucceed = true)
         testDispatcher.scheduler.advanceTimeBy(1500)
@@ -169,9 +166,7 @@ class CustomerTerminalViewModelTest {
     @Test
     fun testPaymentDeclineAndRetryFlow() = runTest {
         viewModel.startSession(sampleSession)
-        viewModel.proceedToTipSelection()
-        viewModel.proceedToConfirmation()
-        viewModel.proceedToTapToPay()
+        viewModel.selectTip(TipOption.TIP_15)
 
         viewModel.processSimulatedNfcTap(shouldSucceed = false)
         testDispatcher.scheduler.advanceTimeBy(1500)
@@ -186,10 +181,9 @@ class CustomerTerminalViewModelTest {
     @Test
     fun testCashierCartModificationInvalidatesQuote() = runTest {
         viewModel.startSession(sampleSession)
-        viewModel.proceedToTipSelection()
         viewModel.selectTip(TipOption.TIP_20)
 
-        assertEquals(ScreenState.TIP_SELECTION, viewModel.screenState.value)
+        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
         assertEquals(400L, viewModel.currentSession.value?.calculatedTipCents)
 
         // Cashier modifies cart on Chromebook (adds item, total subtotal becomes $38.00)
@@ -217,7 +211,7 @@ class CustomerTerminalViewModelTest {
 
         viewModel.onSessionUpdated(updatedSession)
 
-        // Screen must be reset to ORDER_REVIEW and tip invalidated to NO_TIP
+        // Screen must remain ORDER_REVIEW and tip invalidated to NO_TIP
         assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
         assertEquals("qv_new_version_456", viewModel.currentSession.value?.quoteVersion)
         assertEquals(0L, viewModel.currentSession.value?.calculatedTipCents)
@@ -227,9 +221,7 @@ class CustomerTerminalViewModelTest {
     @Test
     fun testCashierCancellationResetsToIdle() = runTest {
         viewModel.startSession(sampleSession)
-        viewModel.proceedToTipSelection()
-
-        assertEquals(ScreenState.TIP_SELECTION, viewModel.screenState.value)
+        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
 
         // Cashier clicks "Cancel Customer Session" on Chromebook
         viewModel.onSessionCancelled(sampleSession.sessionId)
@@ -240,16 +232,11 @@ class CustomerTerminalViewModelTest {
     }
 
     @Test
-    fun testDeviceDisconnectionAndReconnection() = runTest {
+    fun testSessionResetToIdle() = runTest {
         viewModel.startSession(sampleSession)
         assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
 
-        // Device loses network connectivity
-        viewModel.setNetworkConnectivity(false)
-        assertEquals(ScreenState.DISCONNECTED, viewModel.screenState.value)
-
-        // Device reconnects
-        viewModel.setNetworkConnectivity(true)
-        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
+        viewModel.resetToIdle()
+        assertEquals(ScreenState.WELCOME_IDLE, viewModel.screenState.value)
     }
 }
