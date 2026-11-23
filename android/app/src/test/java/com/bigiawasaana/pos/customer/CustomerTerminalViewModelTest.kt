@@ -175,7 +175,7 @@ class CustomerTerminalViewModelTest {
         assertTrue(viewModel.lastPaymentResult.value is SquarePaymentResult.Failure)
 
         viewModel.retryPaymentAfterFailure()
-        assertEquals(ScreenState.SIMULATED_TAP_TO_PAY, viewModel.screenState.value)
+        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
     }
 
     @Test

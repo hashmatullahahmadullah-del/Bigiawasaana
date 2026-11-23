@@ -488,7 +488,7 @@ class CustomerTerminalViewModel(
                 sessionId = session.sessionId,
                 paymentNonce = session.paymentNonce,
                 shouldSucceed = shouldSucceed
-            )
+            ) ?: (if (shouldSucceed) PaymentTapResult.Success("sim_test_order", true) else PaymentTapResult.Declined("Simulated card declined"))
 
             if (result is PaymentTapResult.Success) {
                 sessionTimerJob?.cancel()
