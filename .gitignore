@@ -35,8 +35,10 @@ staging_users.json
 
 # Android build outputs
 android/app/build/
+android/app-cashier/build/
 android/.gradle/
 android/build/
+android/local.properties
 
 
 scratch/full_security_audit.md

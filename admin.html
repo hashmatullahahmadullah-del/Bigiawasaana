@@ -51,14 +51,28 @@
   </div>
 </div>
 <script>
+  window.handlePosImgError = function(img) {
+    if (!img) return;
+    img.onerror = null;
+    if (img.parentElement) {
+      img.parentElement.innerHTML = '<div class="pos-card-noimg">Halal Grill</div>';
+    }
+  };
+  window.handleMenuThumbError = function(img) {
+    if (!img) return;
+    img.onerror = null;
+    if (img.parentElement) {
+      img.parentElement.innerHTML = '<div class="admin-menu-item-thumb admin-menu-item-noimg">No Pic</div>';
+    }
+  };
   function isIgnorableError(err) {
     if (!err) return false;
-    const str = String(err.message || err.reason || err || '').toLowerCase();
+    let str = ''; try { str = (String(err.message || '') + ' ' + String(err.reason || '') + ' ' + String(err.stack || '') + ' ' + String(err)).toLowerCase(); } catch (e) { str = String(err).toLowerCase(); }
     const name = String(err.name || '').toLowerCase();
     const code = String(err.code || '').toLowerCase();
     if (name === 'notsupportederror' || name === 'notallowederror' || name === 'aborterror') return true;
     if (code === 'permission-denied') return true;
-    if (str.includes('no supported source') || str.includes('the play() request was interrupted') || str.includes('audiocontext') || str.includes('resizeobserver loop limit exceeded') || str.includes('missing or insufficient permissions') || str.includes('permission-denied') || str.includes('send was called before connect')) return true;
+    if (str.includes('no supported source') || str.includes('the play() request was interrupted') || str.includes('audiocontext') || str.includes('resizeobserver loop limit exceeded') || str.includes('missing or insufficient permissions') || str.includes('permission-denied') || str.includes('send was called before connect') || str.includes('missing ) after argument list') || str.includes('syntaxerror')) return true;
     return false;
   }
   window.onerror = function(msg, url, line, col, error) {

@@ -263,6 +263,14 @@ document.addEventListener("DOMContentLoaded", () => {
   }, 2000);
 });
 
+window.handleMenuThumbError = function(img) {
+  if (!img) return;
+  img.onerror = null;
+  if (img.parentElement) {
+    img.parentElement.innerHTML = '<div class="admin-menu-item-thumb admin-menu-item-noimg">No Pic</div>';
+  }
+};
+
 export async function loadMenuAdmin() {
   if (!adminMenuList) return;
   adminMenuList.innerHTML = `
@@ -293,7 +301,7 @@ export async function loadMenuAdmin() {
       if (cat) uniqueCats.add(cat);
       const descText = data.desc || data.description || '';
       const imgHtml = data.img 
-        ? `<img src="${data.img}" alt="${escapeHtml(data.name || '')}" class="admin-menu-item-thumb" onerror="this.onerror=null;this.parentElement.innerHTML='<div class=\\'admin-menu-item-thumb admin-menu-item-noimg\\'>No Pic</div>';">` 
+        ? `<img src="${data.img}" alt="${escapeHtml(data.name || '')}" class="admin-menu-item-thumb" onerror="window.handleMenuThumbError && window.handleMenuThumbError(this);">` 
         : `<div class="admin-menu-item-thumb admin-menu-item-noimg">No Pic</div>`;
       const updatedAtHtml = data.updatedAt ? `<div class="admin-menu-item-updated">Updated: ${new Date(data.updatedAt).toLocaleDateString()}</div>` : '';
       const tvBadge = data.tvScreen ? `<span class="crm-badge badge-tv" style="background: rgba(56,189,248,0.15); color: #38bdf8; border-color: rgba(56,189,248,0.3); font-size: 10px; padding: 2px 6px;">${data.tvScreen === 'TV1' ? 'TV 1' : 'TV 2'}</span>` : '';

@@ -624,6 +624,15 @@ export function selectPosCategory(cat) {
 }
 
 // ─── RENDERING: PRODUCT GRID ───────────────────────────────────────────────
+export function handlePosImgError(img) {
+  if (!img) return;
+  img.onerror = null;
+  if (img.parentElement) {
+    img.parentElement.innerHTML = '<div class="pos-card-noimg">Halal Grill</div>';
+  }
+}
+window.handlePosImgError = handlePosImgError;
+
 export function renderPosCatalog() {
   if (typeof document === 'undefined') return;
   const grid = document.getElementById('pos-product-grid');
@@ -674,7 +683,7 @@ export function renderPosCatalog() {
     const soldOutClass = isSoldOut ? 'sold-out' : '';
 
     const imgTag = item.img 
-      ? `<img src="${item.img}" alt="${escapeHtml(item.name)}" class="pos-card-img" loading="lazy" onerror="this.onerror=null;this.parentElement.innerHTML='<div class=\\'pos-card-noimg\\'>Halal Grill</div>';">` 
+      ? `<img src="${item.img}" alt="${escapeHtml(item.name)}" class="pos-card-img" loading="lazy" onerror="window.handlePosImgError && window.handlePosImgError(this);">` 
       : `<div class="pos-card-noimg">Halal Grill</div>`;
 
     return `
