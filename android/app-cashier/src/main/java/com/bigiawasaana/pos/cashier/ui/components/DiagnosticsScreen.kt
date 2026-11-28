@@ -54,9 +54,9 @@ fun DiagnosticsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                InfoMetricCard(label = "APP VERSION", value = "1.0.0-staging", modifier = Modifier.weight(1f))
+                InfoMetricCard(label = "APP VERSION", value = "1.1.0-pixel8a-cashier", modifier = Modifier.weight(1f))
                 InfoMetricCard(label = "REGISTER ID", value = registerId, modifier = Modifier.weight(1f))
-                InfoMetricCard(label = "TARGET VIEWPORT", value = "1024 × 600 (Landscape)", modifier = Modifier.weight(1f))
+                InfoMetricCard(label = "DEVICE TARGET", value = "Google Pixel 8a", modifier = Modifier.weight(1f))
                 InfoMetricCard(
                     label = "PIXEL TERMINAL",
                     value = if (isPixelConnected) "ONLINE" else "DISCONNECTED",

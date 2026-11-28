@@ -1,11 +1,13 @@
 package com.bigiawasaana.pos.cashier.viewmodel
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bigiawasaana.pos.cashier.data.model.*
 import com.bigiawasaana.pos.cashier.data.network.PosCashierApiClient
 import com.bigiawasaana.pos.cashier.data.repository.PosCatalogRepository
+import com.bigiawasaana.pos.cashier.util.PosOrderNotificationHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -14,8 +16,9 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
 
 /**
- * BIGI AWASAANA NATIVE CHROMEOS CASHIER POS — REGISTER VIEWMODEL
- * MVVM architecture with immutable state flows and sub-100ms UI response times.
+ * BIGI AWASAANA NATIVE PIXEL 8A CASHIER POS — REGISTER VIEWMODEL
+ * MVVM architecture with immutable state flows, integer-cents variant pricing,
+ * monotonic two-device synchronization, and deduplicated online order notifications.
  */
 data class CashierUiState(
     val currentTab: PosRegisterTab = PosRegisterTab.REGISTER,
@@ -37,17 +40,28 @@ data class CashierUiState(
     val cashChangeDue: Double = 0.0,
     val pairedDeviceId: String = "pixel8a_terminal_01",
     val isPixelConnected: Boolean = false,
+    val syncState: SyncConnectionState = SyncConnectionState.CONNECTING,
+    val paymentState: PaymentState = PaymentState.UNPAID,
     val pixelSessionStatus: String = "WELCOME_IDLE",
     val customerTipAmount: Double = 0.0,
     val customerTipPercent: String = "",
+    val customerTipRevision: Long = 0L,
+    val customerEditRequested: Boolean = false,
+    val appliedRewardLabel: String = "",
     val pendingPromotion: PromotionRequest? = null,
     val activeSessionId: String? = null,
     val isChargingOnPixel: Boolean = false,
     val isPaid: Boolean = false,
     val paidMethod: String? = null,
     val completedOrderId: String? = null,
+    val lastPaymentError: String? = null,
+    val lastSyncError: String? = null,
+    val lastSyncLatencyMs: Long = 0L,
     val recentOrders: List<PosOrder> = emptyList(),
     val heldDrafts: List<HeldTicket> = emptyList(),
+    val unreadOrderCount: Int = 0,
+    val activeNewOrderAlert: PosOrder? = null,
+    val selectedOrderDetails: PosOrder? = null,
     val toastMessage: String? = null,
     val diagnosticLogs: List<String> = emptyList(),
     val isNetworkLoading: Boolean = false
@@ -56,7 +70,8 @@ data class CashierUiState(
 class CashierRegisterViewModel @JvmOverloads constructor(
     application: Application,
     private val repository: PosCatalogRepository = PosCatalogRepository(application),
-    private val apiClient: PosCashierApiClient = PosCashierApiClient()
+    private val apiClient: PosCashierApiClient = PosCashierApiClient(),
+    private val notificationHelper: PosOrderNotificationHelper = PosOrderNotificationHelper(application)
 ) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(CashierUiState())
@@ -64,9 +79,29 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
     private var pollerJob: Job? = null
     private var cartSyncJob: Job? = null
+    private var ordersPollerJob: Job? = null
+
+    private var lastClosedSessionId: String? = null
+    private var lastClosedOrderId: String? = null
+    private var localCartRevision: Long = 0L
+    private var pendingCashIdempotencyKey: String? = null
+    private var cashTenderInFlight: Boolean = false
+
+    private val notifiedOrderIds = linkedSetOf<String>()
+    private var hasCompletedInitialOrderLoad: Boolean = false
+    private val notificationPrefs by lazy {
+        try {
+            application.getSharedPreferences("bigi_cashier_notifications", Context.MODE_PRIVATE)
+        } catch (_: Throwable) {
+            null
+        }
+    }
 
     init {
+        loadNotifiedOrderCache()
+        notificationHelper.ensureChannel()
         logDiagnostic("CashierRegisterViewModel initialized. Register ID: ${apiClient.registerId}")
+
         viewModelScope.launch {
             repository.initialize()
             combine(
@@ -79,8 +114,8 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 val filtered = items.filter { item ->
                     val matchesCat = (cat == "All" || item.category.equals(cat, ignoreCase = true))
                     val matchesQuery = query.isBlank() ||
-                            item.name.contains(query, ignoreCase = true) ||
-                            item.desc.contains(query, ignoreCase = true)
+                        item.name.contains(query, ignoreCase = true) ||
+                        item.desc.contains(query, ignoreCase = true)
                     matchesCat && matchesQuery
                 }
                 Triple(allCats, items, filtered)
@@ -96,6 +131,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         }
 
         startCustomerDisplayPoller()
+        startOrdersPoller()
     }
 
     fun selectTab(tab: PosRegisterTab) {
@@ -108,6 +144,22 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         }
     }
 
+    fun refreshCatalog() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            val start = System.currentTimeMillis()
+            val res = repository.refreshFromNetwork()
+            val elapsed = System.currentTimeMillis() - start
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                logDiagnostic("Menu refreshed in ${elapsed}ms (${repository.items.value.size} items)")
+                showToast("Menu refreshed (${elapsed}ms)")
+            } else {
+                showToast("Refresh failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
     fun selectCategory(cat: String) {
         _uiState.update { it.copy(selectedCategory = cat) }
     }
@@ -117,15 +169,24 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     }
 
     fun onProductClicked(item: CatalogItem) {
+        val current = _uiState.value
         if (item.isSoldOut) {
             showToast("${item.name} is currently 86-ed (sold out).")
             return
         }
+        if (current.isPaid) {
+            showToast("Completed ticket active. Tap Next Customer first.")
+            return
+        }
+        if (current.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            showToast("Payment is processing on Customer Pixel.")
+            return
+        }
 
-        if (item.hasModifiers || item.modifiers.isNotEmpty()) {
-            // Open Modifier Modal
+        if (item.hasModifiers || item.modifiers.isNotEmpty() || item.variants.isNotEmpty() || item.addOns.isNotEmpty()) {
+            val groups = resolveItemGroups(item)
             val defaultSelections = mutableMapOf<String, List<ModifierOption>>()
-            item.modifiers.forEach { group ->
+            groups.forEach { group ->
                 if (group.required && group.options.isNotEmpty()) {
                     defaultSelections[group.name] = listOf(group.options.first())
                 }
@@ -133,14 +194,13 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             _uiState.update {
                 it.copy(
                     activeModifierModal = ModifierModalState(
-                        item = item,
+                        item = if (item.modifiers.isNotEmpty()) item else item.copy(modifiers = groups),
                         quantity = 1,
                         selectedOptions = defaultSelections
                     )
                 )
             }
         } else {
-            // Immediate direct addition (<50ms feedback)
             addDirectItem(item)
         }
     }
@@ -150,8 +210,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         val currentGroupSelections = current.selectedOptions[groupName] ?: emptyList()
 
         val updatedGroupSelections = if (isMulti) {
-            if (currentGroupSelections.any { it.name == option.name }) {
-                currentGroupSelections.filterNot { it.name == option.name }
+            val exists = currentGroupSelections.any { isSameModifierOption(it, option) }
+            if (exists) {
+                currentGroupSelections.filterNot { isSameModifierOption(it, option) }
             } else {
                 currentGroupSelections + option
             }
@@ -184,14 +245,70 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(activeModifierModal = null) }
     }
 
-    fun confirmModifierModal() {
-        val modal = _uiState.value.activeModifierModal ?: return
-        val item = modal.item
+    fun onEditCartLine(lineId: String) {
+        val state = _uiState.value
+        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            showToast("Cannot edit items after payment starts or completes.")
+            return
+        }
+        val line = state.cartLines.find { it.lineId == lineId } ?: return
+        if (line.isPromotionalReward) {
+            showToast("Promotional reward items cannot be manually repriced.")
+            return
+        }
+        val catalogMatch = state.rawItems.find { it.id == line.itemId }
+        val item = catalogMatch ?: CatalogItem(
+            id = line.itemId,
+            name = line.name,
+            category = "General",
+            price = line.basePrice,
+            img = line.img
+        )
 
-        // Validate required groups
-        item.modifiers.forEach { group ->
+        val groups = resolveItemGroups(item)
+        val selections = mutableMapOf<String, MutableList<ModifierOption>>()
+        line.modifiers.forEach { mod ->
+            val groupOpts = groups.find { it.name == mod.groupName }?.options.orEmpty()
+            val matchedOpt = if (mod.optionIndex >= 0 && mod.optionIndex < groupOpts.size && groupOpts[mod.optionIndex].name == mod.name) {
+                groupOpts[mod.optionIndex]
+            } else {
+                groupOpts.firstOrNull {
+                    it.name == mod.name && (it.price * 100.0).roundToLong() == (mod.price * 100.0).roundToLong()
+                } ?: ModifierOption(name = mod.name, price = mod.price, optionIndex = mod.optionIndex)
+            }
+            val list = selections.getOrPut(mod.groupName) { mutableListOf() }
+            list.add(matchedOpt)
+        }
+
+        _uiState.update {
+            it.copy(
+                activeModifierModal = ModifierModalState(
+                    item = if (item.modifiers.isNotEmpty()) item else item.copy(modifiers = groups),
+                    editingLineId = lineId,
+                    quantity = line.quantity,
+                    selectedOptions = selections,
+                    notes = line.notes
+                )
+            )
+        }
+    }
+
+    fun confirmModifierModal() {
+        val state = _uiState.value
+        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            _uiState.update { it.copy(activeModifierModal = null) }
+            showToast("Ticket is locked during or after payment.")
+            return
+        }
+
+        val modal = state.activeModifierModal ?: return
+        val item = modal.item
+        val groups = resolveItemGroups(item)
+
+        // Enforce required modifier & variant selections before inserting
+        groups.forEach { group ->
             if (group.required) {
-                val selections = modal.selectedOptions[group.name] ?: emptyList()
+                val selections = modal.selectedOptions[group.name].orEmpty()
                 if (selections.isEmpty()) {
                     showToast("Please choose a selection for ${group.name}.")
                     return
@@ -199,37 +316,62 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             }
         }
 
-        val selectedModsList = mutableListOf<SelectedModifier>()
-        var extraPrice = 0.0
-        modal.selectedOptions.forEach { (gName, opts) ->
-            opts.forEach { opt ->
-                selectedModsList.add(SelectedModifier(gName, opt.name, opt.price))
-                extraPrice += opt.price
-            }
-        }
+        // Atomically close modal first so rapid double-clicks cannot submit twice
+        _uiState.update { it.copy(activeModifierModal = null) }
 
-        val unitPrice = item.price + extraPrice
-        val lineId = "line_${System.currentTimeMillis()}_${(100..999).random()}"
-        val line = CartLineItem(
+        val effectiveItem = if (item.modifiers.isNotEmpty()) item else item.copy(modifiers = groups)
+        val pricing = PosPricingEngine.resolveConfiguredLine(effectiveItem, modal.selectedOptions, modal.quantity)
+        val lineId = modal.editingLineId ?: "line_${System.currentTimeMillis()}_${(100..999).random()}"
+        val configuredLine = CartLineItem(
             lineId = lineId,
-            itemId = item.id,
-            name = item.name,
-            basePrice = item.price,
-            unitPrice = unitPrice,
-            quantity = modal.quantity,
-            lineTotal = unitPrice * modal.quantity,
-            modifiers = selectedModsList,
-            notes = modal.notes
+            itemId = effectiveItem.id,
+            name = effectiveItem.name,
+            basePrice = pricing.configuredBasePrice,
+            unitPrice = pricing.unitPrice,
+            quantity = modal.quantity.coerceIn(1, 99),
+            lineTotal = pricing.lineTotal,
+            img = effectiveItem.img.ifBlank { repository.findImgForItem(effectiveItem.id, effectiveItem.name) },
+            modifiers = pricing.resolvedModifiers,
+            notes = modal.notes.trim()
         )
 
-        _uiState.update {
-            val updatedLines = it.cartLines + line
-            val newFinancials = calculateFinancials(updatedLines, it.discountPercent, it.discountAmount, it.customerTipAmount)
-            it.copy(
-                activeModifierModal = null,
+        _uiState.update { current ->
+            val updatedLines = if (modal.editingLineId != null) {
+                current.cartLines.map { existing ->
+                    if (existing.lineId == modal.editingLineId) configuredLine else existing
+                }
+            } else {
+                val mergeIdx = current.cartLines.indexOfFirst { existing ->
+                    !existing.isPromotionalReward &&
+                        existing.itemId == configuredLine.itemId &&
+                        existing.notes.trim() == configuredLine.notes.trim() &&
+                        modifierListsMatch(existing.modifiers, configuredLine.modifiers)
+                }
+                if (mergeIdx >= 0) {
+                    current.cartLines.mapIndexed { idx, existing ->
+                        if (idx == mergeIdx) {
+                            val newQty = (existing.quantity + configuredLine.quantity).coerceIn(1, 99)
+                            val newTotal = ((existing.unitPrice * 100.0).roundToLong() * newQty) / 100.0
+                            existing.copy(quantity = newQty, lineTotal = newTotal)
+                        } else existing
+                    }
+                } else {
+                    current.cartLines + configuredLine
+                }
+            }
+
+            pendingCashIdempotencyKey = null
+            val resetTip = if (current.paymentState == PaymentState.WAITING_FOR_CUSTOMER) 0.0 else current.customerTipAmount
+            val newFinancials = calculateFinancials(updatedLines, current.discountPercent, current.discountAmount, resetTip)
+            current.copy(
                 cartLines = updatedLines,
                 financials = newFinancials,
-                isPaid = false
+                customerEditRequested = false,
+                customerTipAmount = resetTip,
+                customerTipPercent = if (resetTip == 0.0) "" else current.customerTipPercent,
+                paymentState = PaymentState.UNPAID,
+                isChargingOnPixel = false,
+                lastPaymentError = null
             )
         }
 
@@ -237,37 +379,48 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     }
 
     private fun addDirectItem(item: CatalogItem) {
-        val existingIndex = _uiState.value.cartLines.indexOfFirst { it.itemId == item.id && it.modifiers.isEmpty() && it.notes.isEmpty() }
-        val updatedLines = _uiState.value.cartLines.toMutableList()
+        _uiState.update { current ->
+            val existingIndex = current.cartLines.indexOfFirst {
+                !it.isPromotionalReward && it.itemId == item.id && it.modifiers.isEmpty() && it.notes.isEmpty()
+            }
+            val updatedLines = current.cartLines.toMutableList()
+            val itemCents = (item.price * 100.0).roundToLong()
 
-        if (existingIndex >= 0) {
-            val existing = updatedLines[existingIndex]
-            val newQty = existing.quantity + 1
-            updatedLines[existingIndex] = existing.copy(
-                quantity = newQty,
-                lineTotal = existing.unitPrice * newQty
-            )
-        } else {
-            val lineId = "line_${System.currentTimeMillis()}_${(100..999).random()}"
-            updatedLines.add(
-                CartLineItem(
-                    lineId = lineId,
-                    itemId = item.id,
-                    name = item.name,
-                    basePrice = item.price,
-                    unitPrice = item.price,
-                    quantity = 1,
-                    lineTotal = item.price
+            if (existingIndex >= 0) {
+                val existing = updatedLines[existingIndex]
+                val newQty = (existing.quantity + 1).coerceIn(1, 99)
+                updatedLines[existingIndex] = existing.copy(
+                    quantity = newQty,
+                    lineTotal = (itemCents * newQty) / 100.0
                 )
-            )
-        }
+            } else {
+                val lineId = "line_${System.currentTimeMillis()}_${(100..999).random()}"
+                updatedLines.add(
+                    CartLineItem(
+                        lineId = lineId,
+                        itemId = item.id,
+                        name = item.name,
+                        basePrice = item.price,
+                        unitPrice = item.price,
+                        quantity = 1,
+                        lineTotal = item.price,
+                        img = item.img.ifBlank { repository.findImgForItem(item.id, item.name) }
+                    )
+                )
+            }
 
-        _uiState.update {
-            val newFinancials = calculateFinancials(updatedLines, it.discountPercent, it.discountAmount, it.customerTipAmount)
-            it.copy(
+            pendingCashIdempotencyKey = null
+            val newFinancials = calculateFinancials(updatedLines, current.discountPercent, current.discountAmount, 0.0)
+            current.copy(
                 cartLines = updatedLines,
                 financials = newFinancials,
-                isPaid = false
+                isPaid = false,
+                isChargingOnPixel = false,
+                paymentState = PaymentState.UNPAID,
+                customerTipAmount = 0.0,
+                customerTipPercent = "",
+                customerEditRequested = false,
+                lastPaymentError = null
             )
         }
 
@@ -275,20 +428,37 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     }
 
     fun updateLineQuantity(lineId: String, delta: Int) {
-        val updatedLines = _uiState.value.cartLines.mapNotNull { line ->
+        val state = _uiState.value
+        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            showToast("Cannot change quantities during or after payment.")
+            return
+        }
+
+        val updatedLines = state.cartLines.mapNotNull { line ->
             if (line.lineId == lineId) {
-                val newQty = line.quantity + delta
-                if (newQty > 0) {
-                    line.copy(quantity = newQty, lineTotal = line.unitPrice * newQty)
-                } else null
+                if (line.isPromotionalReward) {
+                    if (delta < 0) null else line
+                } else {
+                    val newQty = line.quantity + delta
+                    if (newQty > 0) {
+                        val unitCents = (line.unitPrice * 100.0).roundToLong()
+                        line.copy(quantity = newQty.coerceAtMost(99), lineTotal = (unitCents * newQty) / 100.0)
+                    } else null
+                }
             } else line
         }
 
-        _uiState.update {
-            val newFinancials = calculateFinancials(updatedLines, it.discountPercent, it.discountAmount, it.customerTipAmount)
-            it.copy(
+        pendingCashIdempotencyKey = null
+        _uiState.update { current ->
+            val newFinancials = calculateFinancials(updatedLines, current.discountPercent, current.discountAmount, 0.0)
+            current.copy(
                 cartLines = updatedLines,
-                financials = newFinancials
+                financials = newFinancials,
+                customerTipAmount = 0.0,
+                customerTipPercent = "",
+                customerEditRequested = false,
+                paymentState = PaymentState.UNPAID,
+                isChargingOnPixel = false
             )
         }
 
@@ -296,12 +466,24 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     }
 
     fun removeLine(lineId: String) {
-        val updatedLines = _uiState.value.cartLines.filterNot { it.lineId == lineId }
-        _uiState.update {
-            val newFinancials = calculateFinancials(updatedLines, it.discountPercent, it.discountAmount, it.customerTipAmount)
-            it.copy(
+        val state = _uiState.value
+        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            showToast("Cannot remove items during or after payment.")
+            return
+        }
+
+        val updatedLines = state.cartLines.filterNot { it.lineId == lineId }
+        pendingCashIdempotencyKey = null
+        _uiState.update { current ->
+            val newFinancials = calculateFinancials(updatedLines, current.discountPercent, current.discountAmount, 0.0)
+            current.copy(
                 cartLines = updatedLines,
-                financials = newFinancials
+                financials = newFinancials,
+                customerTipAmount = 0.0,
+                customerTipPercent = "",
+                customerEditRequested = false,
+                paymentState = PaymentState.UNPAID,
+                isChargingOnPixel = false
             )
         }
         syncCartToBackend()
@@ -309,7 +491,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
     fun setOrderType(type: OrderType) {
         _uiState.update { it.copy(orderType = type) }
-        syncCartToBackend()
+        if (!_uiState.value.isPaid) syncCartToBackend()
     }
 
     fun setCustomerName(name: String) {
@@ -321,31 +503,67 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     }
 
     fun setDiscountPercent(percent: Double) {
+        val state = _uiState.value
+        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING) return
+        val capped = percent.coerceIn(0.0, 100.0)
+        pendingCashIdempotencyKey = null
         _uiState.update {
-            val newFinancials = calculateFinancials(it.cartLines, percent, 0.0, it.customerTipAmount)
-            it.copy(discountPercent = percent, discountAmount = 0.0, financials = newFinancials)
+            val newFinancials = calculateFinancials(it.cartLines, capped, 0.0, 0.0)
+            it.copy(
+                discountPercent = capped,
+                discountAmount = 0.0,
+                financials = newFinancials,
+                customerTipAmount = 0.0,
+                customerTipPercent = "",
+                paymentState = PaymentState.UNPAID,
+                isChargingOnPixel = false
+            )
         }
         syncCartToBackend()
     }
 
     fun setDiscountAmount(amount: Double) {
+        val state = _uiState.value
+        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING) return
+        val safeAmt = amount.coerceAtLeast(0.0)
+        pendingCashIdempotencyKey = null
         _uiState.update {
-            val newFinancials = calculateFinancials(it.cartLines, 0.0, amount, it.customerTipAmount)
-            it.copy(discountPercent = 0.0, discountAmount = amount, financials = newFinancials)
+            val newFinancials = calculateFinancials(it.cartLines, 0.0, safeAmt, 0.0)
+            it.copy(
+                discountPercent = 0.0,
+                discountAmount = safeAmt,
+                financials = newFinancials,
+                customerTipAmount = 0.0,
+                customerTipPercent = "",
+                paymentState = PaymentState.UNPAID,
+                isChargingOnPixel = false
+            )
         }
         syncCartToBackend()
     }
 
     fun clearCart() {
+        pendingCashIdempotencyKey = null
         _uiState.update {
             it.copy(
                 cartLines = emptyList(),
                 financials = FinancialSnapshot(),
+                discountPercent = 0.0,
+                discountAmount = 0.0,
+                orderType = OrderType.WALK_IN,
+                customerName = "Walk-in Guest",
+                notes = "",
                 isPaid = false,
                 paidMethod = null,
                 completedOrderId = null,
+                isChargingOnPixel = false,
+                paymentState = PaymentState.UNPAID,
                 customerTipAmount = 0.0,
                 customerTipPercent = "",
+                customerTipRevision = 0L,
+                customerEditRequested = false,
+                appliedRewardLabel = "",
+                lastPaymentError = null,
                 pendingPromotion = null
             )
         }
@@ -358,17 +576,154 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             showToast("Cart is empty. Add dishes first.")
             return
         }
+        if (state.isPaid) {
+            showToast("Ticket already paid. Start Next Customer first.")
+            return
+        }
+        if (state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            showToast("Customer payment is already processing.")
+            return
+        }
 
-        _uiState.update { it.copy(isChargingOnPixel = true) }
+        _uiState.update {
+            it.copy(
+                isChargingOnPixel = true,
+                paymentState = PaymentState.WAITING_FOR_CUSTOMER,
+                customerEditRequested = false,
+                lastPaymentError = null
+            )
+        }
+
         viewModelScope.launch {
-            val res = apiClient.chargeOnPixel(state.pairedDeviceId)
-            if (res.isSuccess) {
-                showToast("Order pushed to Pixel 8a. Waiting for customer tip & tap.")
-                logDiagnostic("Pushed checkout to Pixel 8a. Session is WAITING_FOR_TIP.")
+            cartSyncJob?.cancel()
+            localCartRevision += 1L
+            val current = _uiState.value
+            val start = System.currentTimeMillis()
+            val syncRes = apiClient.updateCart(
+                deviceId = current.pairedDeviceId,
+                sessionId = current.activeSessionId,
+                lines = current.cartLines,
+                discountPercent = current.discountPercent,
+                discountAmount = current.discountAmount,
+                orderType = current.orderType.code,
+                customerName = current.customerName,
+                cartRevision = localCartRevision
+            )
+
+            val resolvedSessionId = if (syncRes.isSuccess) {
+                syncRes.getOrThrow().sessionId.ifBlank { current.activeSessionId }
             } else {
-                showToast("Failed to push to Pixel: ${res.exceptionOrNull()?.message}")
-                _uiState.update { it.copy(isChargingOnPixel = false) }
+                val errMsg = syncRes.exceptionOrNull()?.message ?: "Sync failed"
+                _uiState.update {
+                    it.copy(
+                        isChargingOnPixel = false,
+                        paymentState = PaymentState.FAILED,
+                        lastSyncError = errMsg
+                    )
+                }
+                showToast("Could not push cart to Pixel 8a: $errMsg")
+                return@launch
             }
+
+            if (!resolvedSessionId.isNullOrBlank()) {
+                _uiState.update { it.copy(activeSessionId = resolvedSessionId) }
+            }
+
+            val res = apiClient.chargeOnPixel(current.pairedDeviceId, resolvedSessionId)
+            val latency = System.currentTimeMillis() - start
+            if (res.isSuccess) {
+                _uiState.update {
+                    it.copy(
+                        lastSyncLatencyMs = latency,
+                        lastSyncError = null,
+                        pixelSessionStatus = "WAITING_FOR_TIP"
+                    )
+                }
+                startCustomerDisplayPoller() // Switch immediately from idle interval to 500ms fast checkout polling
+                showToast("Order pushed to Pixel 8a. Waiting for customer tip & tap.")
+                logDiagnostic("Pushed checkout to Pixel 8a in ${latency}ms (session=$resolvedSessionId)")
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Failed to push to Pixel"
+                _uiState.update {
+                    it.copy(
+                        isChargingOnPixel = false,
+                        paymentState = PaymentState.FAILED,
+                        lastPaymentError = err
+                    )
+                }
+                showToast("Failed to push to Pixel: $err")
+            }
+        }
+    }
+
+    fun cancelPixelCheckout() {
+        val state = _uiState.value
+        viewModelScope.launch {
+            val res = apiClient.cancelCheckout(state.pairedDeviceId)
+            _uiState.update { current ->
+                val recalc = calculateFinancials(current.cartLines, current.discountPercent, current.discountAmount, 0.0)
+                current.copy(
+                    isChargingOnPixel = false,
+                    paymentState = PaymentState.CANCELED,
+                    pixelSessionStatus = "CANCELLED",
+                    customerTipAmount = 0.0,
+                    customerTipPercent = "",
+                    financials = recalc,
+                    lastPaymentError = null
+                )
+            }
+            if (res.isSuccess) {
+                showToast("Pixel checkout canceled. Edit order or charge again.")
+                logDiagnostic("Cashier canceled checkout on Pixel 8a")
+            } else {
+                showToast("Cancel request sent locally (remote notice: ${res.exceptionOrNull()?.message})")
+            }
+        }
+    }
+
+    fun reconcileActivePayment() {
+        val state = _uiState.value
+        _uiState.update {
+            it.copy(
+                paymentState = PaymentState.RECONCILING,
+                syncState = SyncConnectionState.RECONCILING,
+                isNetworkLoading = true
+            )
+        }
+        viewModelScope.launch {
+            val res = apiClient.reconcilePayment(state.pairedDeviceId, state.activeSessionId)
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                val json = res.getOrThrow()
+                val recStatus = json.optString("status", "")
+                if (recStatus == "PAID" || recStatus == "PAYMENT_SUCCESS") {
+                    val ordId = json.optString("completedOrderId", "")
+                    val pollNow = apiClient.pollCustomerSession(state.pairedDeviceId)
+                    if (pollNow.isSuccess) {
+                        handlePolledSession(pollNow.getOrThrow())
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                isPaid = true,
+                                paymentState = PaymentState.PAID,
+                                paidMethod = "Square Card",
+                                completedOrderId = ordId.ifBlank { it.completedOrderId },
+                                isChargingOnPixel = false
+                            )
+                        }
+                    }
+                    loadOrders()
+                    showToast("Payment reconciled and verified: #$ordId")
+                    return@launch
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    paymentState = if (it.isChargingOnPixel) PaymentState.WAITING_FOR_CUSTOMER else PaymentState.UNPAID,
+                    syncState = if (it.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED
+                )
+            }
+            showToast("No completed Square transaction found yet. Customer can retry or pay Cash.")
         }
     }
 
@@ -380,9 +735,42 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             val res = apiClient.approvePromotion(state.pairedDeviceId, sessionId, promo.type)
             if (res.isSuccess) {
+                _uiState.update { current ->
+                    val updatedLines = if (promo.type == "free_drink") {
+                        val filtered = current.cartLines.filterNot { it.isPromotionalReward }
+                        val drinkImg = promo.drinkImg.ifBlank {
+                            repository.findImgForItem(promo.drinkId, promo.drinkName)
+                        }
+                        filtered + CartLineItem(
+                            lineId = "promo_free_drink_${System.currentTimeMillis()}",
+                            itemId = promo.drinkId.ifBlank { "kXWoq1hkNx4azjZcuuf0" },
+                            name = "FREE ${promo.drinkName.ifBlank { "Bigi's Doogh" }}",
+                            basePrice = promo.drinkPrice,
+                            unitPrice = 0.0,
+                            quantity = 1,
+                            lineTotal = 0.0,
+                            img = drinkImg,
+                            notes = "Customer Promotional Reward",
+                            isPromotionalReward = true
+                        )
+                    } else current.cartLines
+
+                    val newDiscAmt = if (promo.type == "discount_2" && current.discountPercent == 0.0) {
+                        maxOf(current.discountAmount, 2.0)
+                    } else current.discountAmount
+
+                    val newFin = calculateFinancials(updatedLines, current.discountPercent, newDiscAmt, current.customerTipAmount)
+                    current.copy(
+                        cartLines = updatedLines,
+                        discountAmount = newDiscAmt,
+                        financials = newFin,
+                        pendingPromotion = promo.copy(status = "APPROVED"),
+                        appliedRewardLabel = if (promo.type == "discount_2") "$2.00 OFF Promotional Reward" else "FREE DRINK: ${promo.drinkName}"
+                    )
+                }
                 showToast("Promotion approved (${promo.type})")
-                _uiState.update { it.copy(pendingPromotion = promo.copy(status = "APPROVED")) }
                 logDiagnostic("Approved promotion ${promo.type} for session $sessionId")
+                apiClient.pollCustomerSession(state.pairedDeviceId).getOrNull()?.let { handlePolledSession(it) }
             } else {
                 showToast("Approval failed: ${res.exceptionOrNull()?.message}")
             }
@@ -412,11 +800,19 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             showToast("Cart is empty. Add dishes first.")
             return
         }
-        val total = state.financials.grandTotal
+        if (state.isPaid) {
+            showToast("Ticket is already PAID. Tap Next Customer.")
+            return
+        }
+        if (state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            showToast("Customer card payment is processing on Pixel.")
+            return
+        }
+        val baseTotalNoTip = calculateFinancials(state.cartLines, state.discountPercent, state.discountAmount, 0.0).grandTotal
         _uiState.update {
             it.copy(
                 activeCashTenderModal = true,
-                cashReceived = total,
+                cashReceived = baseTotalNoTip,
                 cashChangeDue = 0.0
             )
         }
@@ -428,8 +824,8 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
     fun updateCashReceived(amount: Double) {
         val state = _uiState.value
-        val total = state.financials.grandTotal
-        val change = if (amount >= total) amount - total else 0.0
+        val baseTotalNoTip = calculateFinancials(state.cartLines, state.discountPercent, state.discountAmount, 0.0).grandTotal
+        val change = if (amount >= baseTotalNoTip) ((amount - baseTotalNoTip) * 100.0).roundToLong() / 100.0 else 0.0
         _uiState.update {
             it.copy(cashReceived = amount, cashChangeDue = change)
         }
@@ -437,11 +833,18 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
     fun executeCashPayment() {
         val state = _uiState.value
-        val total = state.financials.grandTotal
-        if (state.cashReceived < total) {
+        if (cashTenderInFlight || state.isNetworkLoading || state.isPaid) return
+        val baseFin = calculateFinancials(state.cartLines, state.discountPercent, state.discountAmount, 0.0)
+        val total = baseFin.grandTotal
+        if ((state.cashReceived * 100.0).roundToLong() < (total * 100.0).roundToLong()) {
             showToast("Insufficient cash. Total is $${"%.2f".format(total)}, received $${"%.2f".format(state.cashReceived)}.")
             return
         }
+
+        val idempKey = pendingCashIdempotencyKey ?: "cash_${state.activeSessionId ?: "reg"}_${(total * 100.0).roundToLong()}_${System.currentTimeMillis()}".also {
+            pendingCashIdempotencyKey = it
+        }
+        cashTenderInFlight = true
 
         viewModelScope.launch {
             _uiState.update { it.copy(isNetworkLoading = true) }
@@ -454,23 +857,31 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 customerName = state.customerName,
                 notes = state.notes,
                 discountPercent = state.discountPercent,
-                discountAmount = state.discountAmount
+                discountAmount = state.discountAmount,
+                idempotencyKey = idempKey
             )
 
+            cashTenderInFlight = false
             _uiState.update { it.copy(isNetworkLoading = false, activeCashTenderModal = false) }
 
             if (res.isSuccess) {
                 val tender = res.getOrThrow()
-                showToast("✓ Cash Tendered: $${"%.2f".format(tender.cashReceived)} • Change: $${"%.2f".format(tender.changeDue)}")
+                showToast("Cash Tendered: $${"%.2f".format(tender.cashReceived)} • Change: $${"%.2f".format(tender.changeDue)}")
                 _uiState.update {
                     it.copy(
                         isPaid = true,
+                        paymentState = PaymentState.PAID,
                         paidMethod = "Cash",
                         completedOrderId = tender.orderId,
-                        isChargingOnPixel = false
+                        isChargingOnPixel = false,
+                        financials = baseFin,
+                        customerTipAmount = 0.0,
+                        customerTipPercent = "",
+                        lastPaymentError = null
                     )
                 }
                 logDiagnostic("Completed CASH order #${tender.orderId} ($${tender.grandTotal})")
+                loadOrders()
             } else {
                 showToast("Cash tender failed: ${res.exceptionOrNull()?.message}")
             }
@@ -483,17 +894,24 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             showToast("Cart is empty.")
             return
         }
+        if (state.isPaid) {
+            showToast("Paid tickets cannot be held.")
+            return
+        }
 
         viewModelScope.launch {
             val res = apiClient.saveHeldOrder(
                 customerName = state.customerName,
                 orderType = state.orderType.code,
                 lines = state.cartLines,
-                notes = state.notes
+                notes = state.notes,
+                discountPercent = state.discountPercent,
+                discountAmount = state.discountAmount
             )
             if (res.isSuccess) {
                 showToast("Order held successfully (#${res.getOrThrow()})")
                 clearCart()
+                loadHeldOrders()
             } else {
                 showToast("Failed to hold order: ${res.exceptionOrNull()?.message}")
             }
@@ -501,34 +919,210 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     }
 
     fun resumeHeldOrder(ticket: HeldTicket) {
+        if (_uiState.value.isPaid) {
+            startNewTicket()
+        }
         viewModelScope.launch {
             apiClient.releaseHeldOrder(ticket.draftId)
+            val enrichedLines = ticket.lines.map { line ->
+                val imgUrl = line.img.ifBlank { repository.findImgForItem(line.itemId, line.name) }
+                if (imgUrl != line.img) line.copy(img = imgUrl) else line
+            }
+            val parsedType = OrderType.entries.find { it.code.equals(ticket.orderType, ignoreCase = true) } ?: OrderType.WALK_IN
             _uiState.update {
-                val newFinancials = calculateFinancials(ticket.lines, 0.0, 0.0, 0.0)
+                val newFinancials = calculateFinancials(enrichedLines, ticket.discountPercent, ticket.discountAmount, 0.0)
                 it.copy(
                     currentTab = PosRegisterTab.REGISTER,
-                    cartLines = ticket.lines,
+                    cartLines = enrichedLines,
+                    orderType = parsedType,
                     customerName = ticket.customerName,
                     notes = ticket.notes,
+                    discountPercent = ticket.discountPercent,
+                    discountAmount = ticket.discountAmount,
                     financials = newFinancials,
-                    isPaid = false
+                    isPaid = false,
+                    paymentState = PaymentState.UNPAID,
+                    isChargingOnPixel = false,
+                    customerTipAmount = 0.0,
+                    customerTipPercent = "",
+                    customerEditRequested = false
                 )
             }
             showToast("Resumed held ticket #${ticket.draftId}")
             syncCartToBackend()
+            loadHeldOrders()
         }
     }
 
     fun startNewTicket() {
-        clearCart()
+        val current = _uiState.value
+        lastClosedSessionId = current.activeSessionId
+        lastClosedOrderId = current.completedOrderId
+        localCartRevision = 0L
+        pendingCashIdempotencyKey = null
+        cartSyncJob?.cancel()
+
+        // Atomic 0ms local reset so Cashier never sees stale PAID data
+        _uiState.update {
+            it.copy(
+                cartLines = emptyList(),
+                financials = FinancialSnapshot(),
+                orderType = OrderType.WALK_IN,
+                customerName = "Walk-in Guest",
+                notes = "",
+                discountPercent = 0.0,
+                discountAmount = 0.0,
+                activeModifierModal = null,
+                activeCashTenderModal = false,
+                activeSessionId = null,
+                isPaid = false,
+                paidMethod = null,
+                completedOrderId = null,
+                isChargingOnPixel = false,
+                paymentState = PaymentState.UNPAID,
+                pixelSessionStatus = "WELCOME_IDLE",
+                customerTipAmount = 0.0,
+                customerTipPercent = "",
+                customerTipRevision = 0L,
+                customerEditRequested = false,
+                appliedRewardLabel = "",
+                pendingPromotion = null,
+                lastPaymentError = null
+            )
+        }
+
+        val deviceId = current.pairedDeviceId
+        viewModelScope.launch {
+            apiClient.resetSession(deviceId, lastClosedSessionId, lastClosedOrderId)
+        }
         showToast("Started new ticket. Ready for next customer.")
+    }
+
+    fun selectOrderDetails(order: PosOrder?) {
+        _uiState.update { it.copy(selectedOrderDetails = order) }
+    }
+
+    fun openOrderFromNotification(orderId: String) {
+        if (orderId.isBlank()) return
+        _uiState.update { state ->
+            val found = state.recentOrders.find { it.orderId == orderId }
+            state.copy(
+                currentTab = PosRegisterTab.ORDERS,
+                selectedOrderDetails = found ?: state.selectedOrderDetails,
+                activeNewOrderAlert = if (state.activeNewOrderAlert?.orderId == orderId) null else state.activeNewOrderAlert
+            )
+        }
+        loadOrders()
+    }
+
+    fun dismissNewOrderAlert() {
+        _uiState.update { it.copy(activeNewOrderAlert = null) }
+    }
+
+    fun updateOrderStatus(orderId: String, newStatus: String, collectionName: String = "orders") {
+        viewModelScope.launch {
+            val res = apiClient.updateOrderStatus(orderId, newStatus, collectionName)
+            if (res.isSuccess) {
+                showToast("Order #$orderId updated to ${newStatus.uppercase()}")
+                loadOrders()
+                _uiState.update { current ->
+                    val updatedSelected = if (current.selectedOrderDetails?.orderId == orderId) {
+                        current.selectedOrderDetails.copy(status = newStatus)
+                    } else current.selectedOrderDetails
+                    current.copy(selectedOrderDetails = updatedSelected)
+                }
+            } else {
+                showToast("Failed to update status: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun loadOrders() {
         viewModelScope.launch {
             val res = apiClient.fetchOrders()
             if (res.isSuccess) {
-                _uiState.update { it.copy(recentOrders = res.getOrThrow()) }
+                val newOrders = res.getOrThrow().map { ord ->
+                    val enrichedLines = ord.lines.map { l ->
+                        if (l.img.isNotBlank()) l else l.copy(img = repository.findImgForItem(l.itemId, l.name))
+                    }
+                    if (enrichedLines != ord.lines) ord.copy(lines = enrichedLines) else ord
+                }
+
+                val unread = newOrders.count { it.status.equals("pending", ignoreCase = true) || it.status.equals("new", ignoreCase = true) }
+                val now = System.currentTimeMillis()
+                val freshnessWindowMs = 12L * 60L * 60L * 1000L // Recover missed orders within active 12h shift window
+
+                val freshIncoming = newOrders.filter { o ->
+                    val isPending = o.status.equals("pending", ignoreCase = true) || o.status.equals("new", ignoreCase = true)
+                    val isIncomingCustomerChannel = isIncomingOrderChannel(o)
+                    val unseen = !notifiedOrderIds.contains(o.orderId)
+                    val recentEnough = (now - o.createdAt) <= freshnessWindowMs || hasCompletedInitialOrderLoad
+                    isPending && isIncomingCustomerChannel && unseen && recentEnough
+                }
+
+                hasCompletedInitialOrderLoad = true
+                var latestAlert: PosOrder? = null
+                if (freshIncoming.isNotEmpty()) {
+                    latestAlert = freshIncoming.first()
+                    val current = _uiState.value
+                    val suppressSound = current.isChargingOnPixel || current.paymentState == PaymentState.PAYMENT_PROCESSING
+                    freshIncoming.forEach { recordOrderNotified(it.orderId) }
+                    notificationHelper.notifyNewOnlineOrder(latestAlert, suppressSound = suppressSound)
+                    logDiagnostic("New incoming order alert: #${latestAlert.orderId} (${latestAlert.orderType})")
+                }
+
+                _uiState.update { state ->
+                    val refreshedSelected = state.selectedOrderDetails?.let { sel ->
+                        newOrders.find { it.orderId == sel.orderId } ?: sel
+                    }
+                    state.copy(
+                        recentOrders = newOrders,
+                        unreadOrderCount = unread,
+                        selectedOrderDetails = refreshedSelected,
+                        activeNewOrderAlert = latestAlert ?: state.activeNewOrderAlert
+                    )
+                }
+            }
+        }
+    }
+
+    private fun isIncomingOrderChannel(order: PosOrder): Boolean {
+        val typeLower = order.orderType.lowercase()
+        val srcLower = order.source.lowercase()
+        if (order.isCatering || order.isScheduled) return true
+        if (typeLower in listOf("pickup", "delivery", "phone", "scheduled", "preorder", "online", "catering")) return true
+        return srcLower.contains("website") || srcLower.contains("online") ||
+            srcLower.contains("web") || srcLower.contains("catering") || srcLower.contains("delivery")
+    }
+
+    private fun loadNotifiedOrderCache() {
+        try {
+            val saved = notificationPrefs?.getStringSet("notified_order_ids", emptySet()).orEmpty()
+            notifiedOrderIds.addAll(saved)
+        } catch (_: Throwable) {}
+    }
+
+    private fun recordOrderNotified(orderId: String) {
+        if (notifiedOrderIds.add(orderId)) {
+            if (notifiedOrderIds.size > 150) {
+                val iterator = notifiedOrderIds.iterator()
+                if (iterator.hasNext()) {
+                    iterator.next()
+                    iterator.remove()
+                }
+            }
+            try {
+                notificationPrefs?.edit()?.putStringSet("notified_order_ids", notifiedOrderIds.toSet())?.apply()
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun startOrdersPoller() {
+        ordersPollerJob?.cancel()
+        ordersPollerJob = viewModelScope.launch {
+            while (isActive) {
+                loadOrders()
+                delay(7000)
             }
         }
     }
@@ -537,16 +1131,32 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             val res = apiClient.fetchHeldOrders()
             if (res.isSuccess) {
-                _uiState.update { it.copy(heldDrafts = res.getOrThrow()) }
+                val enriched = res.getOrThrow().map { draft ->
+                    draft.copy(
+                        lines = draft.lines.map { l ->
+                            if (l.img.isNotBlank()) l else l.copy(img = repository.findImgForItem(l.itemId, l.name))
+                        }
+                    )
+                }
+                _uiState.update { it.copy(heldDrafts = enriched) }
             }
         }
     }
 
     fun checkDeviceStatus() {
         viewModelScope.launch {
+            val start = System.currentTimeMillis()
             val res = apiClient.fetchDeviceStatus(_uiState.value.pairedDeviceId)
+            val latency = System.currentTimeMillis() - start
             if (res.isSuccess) {
-                _uiState.update { it.copy(isPixelConnected = res.getOrThrow()) }
+                val connected = res.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        isPixelConnected = connected,
+                        syncState = if (connected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
+                        lastSyncLatencyMs = latency
+                    )
+                }
             }
         }
     }
@@ -565,10 +1175,15 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     private fun syncCartToBackend() {
         cartSyncJob?.cancel()
         cartSyncJob = viewModelScope.launch {
-            delay(300) // 300ms debounce
+            delay(220) // Fast 220ms debounce prevents excessive writes while remaining responsive
             val s = _uiState.value
-            if (s.isPaid) return@launch // Do not mutate paid orders
+            if (s.isPaid || s.paymentState == PaymentState.PAYMENT_PROCESSING) return@launch
 
+            localCartRevision += 1L
+            val sentRevision = localCartRevision
+            _uiState.update { it.copy(syncState = SyncConnectionState.SYNCHRONIZING) }
+
+            val start = System.currentTimeMillis()
             val res = apiClient.updateCart(
                 deviceId = s.pairedDeviceId,
                 sessionId = s.activeSessionId,
@@ -576,10 +1191,32 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 discountPercent = s.discountPercent,
                 discountAmount = s.discountAmount,
                 orderType = s.orderType.code,
-                customerName = s.customerName
+                customerName = s.customerName,
+                cartRevision = sentRevision
             )
+            val latency = System.currentTimeMillis() - start
+
             if (res.isSuccess) {
-                _uiState.update { it.copy(activeSessionId = res.getOrThrow()) }
+                val syncedSession = res.getOrThrow()
+                _uiState.update { current ->
+                    current.copy(
+                        activeSessionId = syncedSession.sessionId.ifBlank { current.activeSessionId },
+                        syncState = if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.CONNECTING,
+                        lastSyncLatencyMs = latency,
+                        lastSyncError = null
+                    )
+                }
+            } else {
+                val err = res.exceptionOrNull()?.message ?: "Sync failed"
+                _uiState.update {
+                    it.copy(
+                        syncState = SyncConnectionState.DISCONNECTED,
+                        lastSyncError = err
+                    )
+                }
+                if (err.contains("409")) {
+                    showToast("Sync notice: $err")
+                }
             }
         }
     }
@@ -589,88 +1226,234 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         pollerJob = viewModelScope.launch {
             while (isActive) {
                 val state = _uiState.value
+                val t0 = System.currentTimeMillis()
                 val pollResult = apiClient.pollCustomerSession(state.pairedDeviceId)
+                val pollLatency = System.currentTimeMillis() - t0
                 if (pollResult.isSuccess) {
                     val live = pollResult.getOrThrow()
-                    handlePolledSession(live)
+                    handlePolledSession(live, pollLatency)
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isPixelConnected = false,
+                            syncState = SyncConnectionState.DISCONNECTED,
+                            lastSyncError = pollResult.exceptionOrNull()?.message
+                        )
+                    }
                 }
-                delay(1500)
+
+                val updated = _uiState.value
+                val fastPoll = updated.isChargingOnPixel ||
+                    updated.cartLines.isNotEmpty() ||
+                    updated.pendingPromotion != null ||
+                    updated.pixelSessionStatus in listOf("WAITING_FOR_TIP", "READY_FOR_PAYMENT", "PAYMENT_PROCESSING", "PROMOTION")
+                delay(if (fastPoll) 500L else 1500L)
             }
         }
     }
 
-    private fun handlePolledSession(live: CustomerDisplayState) {
+    private fun handlePolledSession(live: CustomerDisplayState, latencyMs: Long = 0L) {
         val current = _uiState.value
 
-        // Never replace verified PAID order with an unpaid session
+        // Drop stale closed session/order payloads when ready for next customer
+        if (current.cartLines.isEmpty() && !current.isPaid) {
+            val matchesClosed = (!lastClosedSessionId.isNullOrBlank() && live.sessionId == lastClosedSessionId) ||
+                (!lastClosedOrderId.isNullOrBlank() && live.completedOrderId == lastClosedOrderId)
+            if (matchesClosed) {
+                _uiState.update {
+                    it.copy(
+                        isPixelConnected = live.isDeviceConnected,
+                        syncState = if (live.isDeviceConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
+                        lastSyncLatencyMs = latencyMs
+                    )
+                }
+                return
+            }
+        }
+
+        // Never adopt stale server tips or amounts onto an idle empty local cart
+        if (current.cartLines.isEmpty() && !current.isPaid && !current.isChargingOnPixel) {
+            _uiState.update {
+                it.copy(
+                    isPixelConnected = live.isDeviceConnected,
+                    syncState = if (live.isDeviceConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
+                    pixelSessionStatus = "WELCOME_IDLE",
+                    customerTipAmount = 0.0,
+                    customerTipPercent = "",
+                    financials = FinancialSnapshot(),
+                    lastSyncLatencyMs = latencyMs,
+                    lastSyncError = null
+                )
+            }
+            return
+        }
+
+        // Reject stale session downgrade after verified PAID ticket
         if (current.isPaid && live.paymentStatus != "PAID" && live.status != "PAYMENT_SUCCESS") {
             return
         }
 
-        val tipChanged = (live.tipAmount != current.customerTipAmount)
         val isPaymentSuccess = (live.status == "PAYMENT_SUCCESS" || live.paymentStatus == "PAID")
-        val promoRequest = live.promotionRequest
+        val isProcessing = (live.status == "PAYMENT_PROCESSING")
+        val isDeclined = (live.status == "PAYMENT_DECLINED" || live.status == "PAYMENT_VERIFICATION_FAILED" || live.status == "FAILED")
+        val isCanceled = (live.status == "CANCELLED")
+        val sameOrNewerTip = (live.tipRevision >= current.customerTipRevision) || (live.sessionId != current.activeSessionId)
+        val tipChanged = sameOrNewerTip &&
+            ((live.tipAmount * 100.0).roundToLong() != (current.customerTipAmount * 100.0).roundToLong() ||
+                live.tipPercent != current.customerTipPercent ||
+                live.tipRevision > current.customerTipRevision)
+
+        // Merge server-approved promotional free drink line or $2 discount if applied on server
+        val serverPromoDrink = live.lines.firstOrNull { it.isPromotionalReward }
+        val currentHasPromoDrink = current.cartLines.any { it.isPromotionalReward }
+        var effectiveLines = current.cartLines
+        if (serverPromoDrink != null && !currentHasPromoDrink && current.cartLines.isNotEmpty()) {
+            val imgUrl = serverPromoDrink.img.ifBlank {
+                repository.findImgForItem(serverPromoDrink.itemId, serverPromoDrink.name)
+            }
+            effectiveLines = current.cartLines + serverPromoDrink.copy(img = imgUrl)
+        }
+        val effectiveDiscountAmount = if (
+            live.discountTotal > 0.0 &&
+            current.discountAmount == 0.0 &&
+            current.discountPercent == 0.0 &&
+            (live.promotionRequest?.status == "APPROVED" || live.appliedRewardLabel.contains("$2"))
+        ) {
+            live.discountTotal
+        } else current.discountAmount
+
+        val effectiveTip = if (tipChanged || isPaymentSuccess) live.tipAmount else current.customerTipAmount
+        val recalculatedFinancials = calculateFinancials(
+            effectiveLines,
+            current.discountPercent,
+            effectiveDiscountAmount,
+            effectiveTip
+        )
 
         if (isPaymentSuccess && !current.isPaid) {
-            showToast("Payment Approved: $${"%.2f".format(live.finalTotal)} • Order #${live.completedOrderId ?: ""}")
-            logDiagnostic("Verified payment success via poller: Order #${live.completedOrderId} Total: $${live.finalTotal}")
-            _uiState.update {
-                it.copy(
-                    isPaid = true,
-                    paidMethod = live.paymentDetails?.method ?: "Square Card",
-                    completedOrderId = live.completedOrderId,
-                    isChargingOnPixel = false,
-                    customerTipAmount = live.tipAmount,
-                    customerTipPercent = live.tipPercent
-                )
-            }
-        } else if (tipChanged) {
-            val newFinancials = calculateFinancials(current.cartLines, current.discountPercent, current.discountAmount, live.tipAmount)
-            _uiState.update {
-                it.copy(
-                    customerTipAmount = live.tipAmount,
-                    customerTipPercent = live.tipPercent,
-                    financials = newFinancials
-                )
-            }
-            logDiagnostic("Synchronized tip from Pixel 8a: $${live.tipAmount} (${live.tipPercent})")
+            showToast("Payment Approved: $${"%.2f".format(recalculatedFinancials.grandTotal)} • Order #${live.completedOrderId ?: ""}")
+            logDiagnostic("Verified payment success via poller: Order #${live.completedOrderId} Total: $${recalculatedFinancials.grandTotal} Tip: $${effectiveTip}")
+            loadOrders()
+        } else if (tipChanged && (current.cartLines.isNotEmpty() || current.isChargingOnPixel)) {
+            logDiagnostic("Synchronized tip from Pixel 8a: $${"%.2f".format(live.tipAmount)} (${live.tipPercent}, rev=${live.tipRevision})")
+        } else if (isDeclined && current.paymentState != PaymentState.FAILED) {
+            val errMsg = live.lastError ?: "Card declined or canceled on terminal."
+            showToast(errMsg)
+            logDiagnostic("Payment failed/declined on Pixel 8a: $errMsg")
+        } else if (live.editRequested && !current.customerEditRequested) {
+            showToast("Customer requested an order edit on Pixel 8a.")
+            logDiagnostic("Customer requested edit on Pixel 8a (session=${live.sessionId})")
         }
 
-        _uiState.update {
-            it.copy(
+        val resolvedPayState = when {
+            current.isPaid || isPaymentSuccess -> PaymentState.PAID
+            isProcessing -> PaymentState.PAYMENT_PROCESSING
+            isDeclined -> PaymentState.FAILED
+            isCanceled -> PaymentState.CANCELED
+            live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT" -> PaymentState.WAITING_FOR_CUSTOMER
+            else -> if (current.isChargingOnPixel) PaymentState.WAITING_FOR_CUSTOMER else PaymentState.UNPAID
+        }
+
+        val resolvedSyncState = when {
+            isProcessing -> SyncConnectionState.PAYMENT_PROCESSING
+            live.isDeviceConnected -> SyncConnectionState.CONNECTED
+            else -> SyncConnectionState.DISCONNECTED
+        }
+
+        val promoReq = live.promotionRequest
+        _uiState.update { state ->
+            state.copy(
+                cartLines = effectiveLines,
+                discountAmount = effectiveDiscountAmount,
+                financials = if (tipChanged || isPaymentSuccess || effectiveLines !== state.cartLines || effectiveDiscountAmount != state.discountAmount) {
+                    recalculatedFinancials
+                } else state.financials,
                 isPixelConnected = live.isDeviceConnected,
+                syncState = resolvedSyncState,
+                paymentState = resolvedPayState,
                 pixelSessionStatus = live.status,
-                pendingPromotion = if (promoRequest?.status == "PENDING_APPROVAL") promoRequest else it.pendingPromotion
+                lastSyncLatencyMs = latencyMs,
+                lastSyncError = null,
+                isPaid = state.isPaid || isPaymentSuccess,
+                paidMethod = if (isPaymentSuccess) (live.paymentDetails?.method ?: "Square Card") else state.paidMethod,
+                completedOrderId = if (isPaymentSuccess) (live.completedOrderId ?: state.completedOrderId) else state.completedOrderId,
+                isChargingOnPixel = when {
+                    isPaymentSuccess || isDeclined || isCanceled -> false
+                    isProcessing || live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT" -> true
+                    else -> state.isChargingOnPixel
+                },
+                customerTipAmount = if (tipChanged || isPaymentSuccess) live.tipAmount else state.customerTipAmount,
+                customerTipPercent = if (tipChanged || isPaymentSuccess) live.tipPercent else state.customerTipPercent,
+                customerTipRevision = maxOf(state.customerTipRevision, live.tipRevision),
+                customerEditRequested = live.editRequested,
+                appliedRewardLabel = live.appliedRewardLabel.ifBlank { state.appliedRewardLabel },
+                lastPaymentError = if (isDeclined) (live.lastError ?: "Card declined.") else null,
+                pendingPromotion = when {
+                    promoReq?.status == "PENDING_APPROVAL" -> promoReq
+                    promoReq?.status in listOf("APPROVED", "REJECTED", "IDLE") -> null
+                    else -> state.pendingPromotion
+                }
             )
         }
+    }
+
+    private fun resolveItemGroups(item: CatalogItem): List<ModifierGroup> {
+        if (item.modifiers.isNotEmpty()) return item.modifiers
+        return buildList {
+            if (item.variants.isNotEmpty()) {
+                add(
+                    ModifierGroup(
+                        name = "Size / Variant",
+                        required = true,
+                        minSelections = 1,
+                        maxSelections = 1,
+                        multi = false,
+                        isVariant = true,
+                        options = item.variants.mapIndexed { idx, opt ->
+                            opt.copy(optionIndex = if (opt.optionIndex >= 0) opt.optionIndex else idx)
+                        }
+                    )
+                )
+            }
+            if (item.addOns.isNotEmpty()) {
+                add(
+                    ModifierGroup(
+                        name = "Add-Ons",
+                        required = false,
+                        minSelections = 0,
+                        maxSelections = 10,
+                        multi = true,
+                        isVariant = false,
+                        priceMode = "surcharge",
+                        options = item.addOns.mapIndexed { idx, opt ->
+                            opt.copy(optionIndex = if (opt.optionIndex >= 0) opt.optionIndex else idx)
+                        }
+                    )
+                )
+            }
+        }
+    }
+
+    private fun isSameModifierOption(a: ModifierOption, b: ModifierOption): Boolean {
+        if (a.optionIndex >= 0 && b.optionIndex >= 0) {
+            return a.optionIndex == b.optionIndex && a.name == b.name
+        }
+        return a.name == b.name && (a.price * 100.0).roundToLong() == (b.price * 100.0).roundToLong()
+    }
+
+    private fun modifierListsMatch(a: List<SelectedModifier>, b: List<SelectedModifier>): Boolean {
+        if (a.size != b.size) return false
+        val normA = a.map { "${it.groupName}|${it.name}|${it.optionIndex}|${(it.price * 100.0).roundToLong()}" }.sorted()
+        val normB = b.map { "${it.groupName}|${it.name}|${it.optionIndex}|${(it.price * 100.0).roundToLong()}" }.sorted()
+        return normA == normB
     }
 
     private fun calculateFinancials(
         lines: List<CartLineItem>,
         discountPercent: Double,
         discountAmount: Double,
-        tip: Double
-    ): FinancialSnapshot {
-        val baseSubtotal = lines.sumOf { it.lineTotal }
-        val discount = if (discountPercent > 0) {
-            (baseSubtotal * (discountPercent / 100.0) * 100.0).roundToLong() / 100.0
-        } else {
-            minOf(baseSubtotal, discountAmount)
-        }
-        val discountedSubtotal = maxOf(0.0, baseSubtotal - discount)
-        val tax = (discountedSubtotal * 0.1025 * 100.0).roundToLong() / 100.0
-        val grandTotal = discountedSubtotal + tax + tip
-
-        return FinancialSnapshot(
-            baseSubtotal = baseSubtotal,
-            discountPercent = discountPercent,
-            discountAmount = discount,
-            discountedSubtotal = discountedSubtotal,
-            salesTax = tax,
-            tipAmount = tip,
-            grandTotal = grandTotal
-        )
-    }
+        tipAmount: Double
+    ): FinancialSnapshot = PosPricingEngine.calculateFinancials(lines, discountPercent, discountAmount, tipAmount)
 
     fun showToast(message: String) {
         _uiState.update { it.copy(toastMessage = message) }
@@ -683,13 +1466,18 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     private fun logDiagnostic(msg: String) {
         val timestamp = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date())
         _uiState.update {
-            it.copy(diagnosticLogs = (listOf("[$timestamp] $msg") + it.diagnosticLogs).take(50))
+            it.copy(diagnosticLogs = (listOf("[$timestamp] $msg") + it.diagnosticLogs).take(60))
         }
+    }
+
+    internal fun stopPollersForTest() {
+        pollerJob?.cancel()
+        cartSyncJob?.cancel()
+        ordersPollerJob?.cancel()
     }
 
     override fun onCleared() {
         super.onCleared()
-        pollerJob?.cancel()
-        cartSyncJob?.cancel()
+        stopPollersForTest()
     }
 }

@@ -1,6 +1,5 @@
 package com.bigiawasaana.pos.cashier.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,7 +10,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -32,61 +30,56 @@ fun PaidSuccessCard(
         modifier = modifier
             .fillMaxWidth()
             .border(width = 1.5.dp, color = BigiGreen, shape = RoundedCornerShape(6.dp))
-            .padding(14.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
                 Icon(
                     imageVector = Icons.Default.CheckCircle,
                     contentDescription = null,
                     tint = BigiGreen,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "PAID — APPROVED ($paidMethod)",
+                    text = "PAID: $${"%.2f".format(grandTotal)} ($paidMethod)",
                     color = BigiGreen,
                     fontWeight = FontWeight.Black,
                     fontSize = 14.sp
                 )
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "$${"%.2f".format(grandTotal)}",
-                color = BigiGreen,
-                fontWeight = FontWeight.Black,
-                fontSize = 24.sp
-            )
-
             if (!orderId.isNullOrBlank()) {
                 Text(
-                    text = "Order #$orderId • Dispatched to Kitchen (KDS)",
+                    text = "Order #$orderId • Kitchen Dispatched",
                     color = BigiTextSecondary,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp
+                    fontSize = 10.5.sp
                 )
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Button(
                 onClick = onStartNewTicket,
                 colors = ButtonDefaults.buttonColors(containerColor = BigiGreen),
                 shape = RoundedCornerShape(4.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(42.dp)
+                    .height(44.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "Start New Ticket / Next Customer",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
+                        text = "Next Customer / Start Ticket",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.5.sp,
                         color = Color.White
                     )
                     Spacer(modifier = Modifier.width(6.dp))

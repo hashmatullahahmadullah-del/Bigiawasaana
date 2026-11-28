@@ -32,7 +32,7 @@ fun ProductCatalogGrid(
     items: List<CatalogItem>,
     onItemClick: (CatalogItem) -> Unit,
     modifier: Modifier = Modifier,
-    columns: Int = 4
+    columns: Int = 2
 ) {
     if (items.isEmpty()) {
         Box(
@@ -93,10 +93,10 @@ fun ProductGridCard(
         shape = RoundedCornerShape(6.dp),
         modifier = modifier
             .fillMaxWidth()
-            .height(138.dp)
+            .height(182.dp)
             .border(
                 width = 1.dp,
-                color = if (isSoldOut) BigiBorder else BigiBorder,
+                color = BigiBorder,
                 shape = RoundedCornerShape(6.dp)
             )
             .clip(RoundedCornerShape(6.dp))
@@ -105,12 +105,12 @@ fun ProductGridCard(
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // Food Image with Sold Out / Modifiers Badge Overlay
+            // Food Image with Sold Out / Modifiers Badge Overlay (Clean Light Background)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(82.dp)
-                    .background(Color(0xFF242424))
+                    .height(100.dp)
+                    .background(BigiLightGray)
             ) {
                 // Background Placeholder Icon
                 Box(
@@ -120,8 +120,8 @@ fun ProductGridCard(
                     Icon(
                         imageVector = Icons.Default.Fastfood,
                         contentDescription = null,
-                        tint = Color(0xFF4B5563),
-                        modifier = Modifier.size(24.dp)
+                        tint = BigiMediumGray.copy(alpha = 0.6f),
+                        modifier = Modifier.size(28.dp)
                     )
                 }
 
@@ -157,36 +157,36 @@ fun ProductGridCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(4.dp)
+                            .padding(5.dp)
                             .clip(RoundedCornerShape(3.dp))
-                            .background(BigiOrange.copy(alpha = 0.9f))
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .background(BigiOrange)
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = "+ MODS",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp
+                            fontSize = 10.sp
                         )
                     }
                 }
             }
 
-            // Product Details: Name and Price
+            // Product Details: Name and Price (High Contrast, Bold, Accessible)
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = item.name,
                     color = if (isSoldOut) BigiMediumGray else BigiTextPrimary,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.5.sp,
+                    fontSize = 13.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    lineHeight = 14.sp
+                    lineHeight = 16.sp
                 )
 
                 Row(
@@ -198,16 +198,24 @@ fun ProductGridCard(
                         text = "$${"%.2f".format(item.price)}",
                         color = if (isSoldOut) BigiMediumGray else BigiDarkOrange,
                         fontWeight = FontWeight.Black,
-                        fontSize = 12.sp
+                        fontSize = 14.sp
                     )
 
                     if (!isSoldOut) {
-                        Text(
-                            text = "+ ADD",
-                            color = BigiOrange,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 10.sp
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(BigiOrangeLight)
+                                .border(width = 1.dp, color = BigiOrange.copy(alpha = 0.3f), shape = RoundedCornerShape(3.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "+ ADD",
+                                color = BigiDarkOrange,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                 }
             }

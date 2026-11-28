@@ -16,16 +16,16 @@ import java.io.File
  * BIGI AWASAANA NATIVE CHROMEOS CASHIER POS — CATALOG REPOSITORY
  * Dual-tier caching: In-memory StateFlow + local disk snapshot for instant <100ms startup.
  */
-class PosCatalogRepository(
+open class PosCatalogRepository(
     private val context: Context,
     private val apiClient: PosCashierApiClient = PosCashierApiClient()
 ) {
 
-    private val _items = MutableStateFlow<List<CatalogItem>>(emptyList())
-    val items: StateFlow<List<CatalogItem>> = _items.asStateFlow()
+    protected val _items = MutableStateFlow<List<CatalogItem>>(emptyList())
+    open val items: StateFlow<List<CatalogItem>> = _items.asStateFlow()
 
-    private val _categories = MutableStateFlow<List<String>>(emptyList())
-    val categories: StateFlow<List<String>> = _categories.asStateFlow()
+    protected val _categories = MutableStateFlow<List<String>>(emptyList())
+    open val categories: StateFlow<List<String>> = _categories.asStateFlow()
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -34,7 +34,7 @@ class PosCatalogRepository(
         File(context.filesDir, "pos_catalog_cache.json")
     }
 
-    suspend fun initialize() = withContext(Dispatchers.IO) {
+    open suspend fun initialize() = withContext(Dispatchers.IO) {
         // Step 1: Instant load from disk cache if present
         loadFromDiskCache()
 
@@ -47,7 +47,7 @@ class PosCatalogRepository(
         refreshFromNetwork()
     }
 
-    suspend fun refreshFromNetwork(): Result<Unit> = withContext(Dispatchers.IO) {
+    open suspend fun refreshFromNetwork(): Result<Unit> = withContext(Dispatchers.IO) {
         _isLoading.value = true
         try {
             val result = apiClient.fetchMenu()
@@ -70,11 +70,51 @@ class PosCatalogRepository(
         }
     }
 
+    fun findImgForItem(itemId: String, itemName: String): String {
+        val byId = _items.value.firstOrNull { it.id == itemId && it.img.isNotBlank() }?.img
+        if (!byId.isNullOrBlank()) return byId
+        val normalized = itemName.replace(Regex("^FREE\\s+", RegexOption.IGNORE_CASE), "").trim()
+        return _items.value.firstOrNull {
+            it.name.equals(normalized, ignoreCase = true) && it.img.isNotBlank()
+        }?.img ?: ""
+    }
+
+    private fun parseOptionArray(arr: JSONArray?): List<ModifierOption> {
+        if (arr == null) return emptyList()
+        val list = mutableListOf<ModifierOption>()
+        for (j in 0 until arr.length()) {
+            val o = arr.optJSONObject(j) ?: continue
+            list.add(
+                ModifierOption(
+                    name = o.optString("name", ""),
+                    price = o.optDouble("price", 0.0),
+                    optionIndex = o.optInt("optionIndex", j)
+                )
+            )
+        }
+        return list
+    }
+
+    private fun serializeOptionArray(opts: List<ModifierOption>): JSONArray {
+        return JSONArray().apply {
+            opts.forEachIndexed { idx, opt ->
+                put(JSONObject().apply {
+                    put("name", opt.name)
+                    put("price", opt.price)
+                    put("optionIndex", if (opt.optionIndex >= 0) opt.optionIndex else idx)
+                })
+            }
+        }
+    }
+
     private fun loadFromDiskCache() {
         try {
             if (cacheFile.exists()) {
                 val text = cacheFile.readText()
                 val json = JSONObject(text)
+                val cacheVersion = json.optInt("cacheVersion", 1)
+                if (cacheVersion < 2) return // Invalidate pre-modifier cache snapshot so network populates full variant groups
+
                 val catsArray = json.optJSONArray("categories") ?: JSONArray()
                 val cats = mutableListOf<String>()
                 for (i in 0 until catsArray.length()) cats.add(catsArray.getString(i))
@@ -83,6 +123,31 @@ class PosCatalogRepository(
                 val catalogItems = mutableListOf<CatalogItem>()
                 for (i in 0 until itemsArray.length()) {
                     val o = itemsArray.getJSONObject(i)
+                    val modsArray = o.optJSONArray("modifiers")
+                    val groups = mutableListOf<ModifierGroup>()
+                    if (modsArray != null) {
+                        for (gIdx in 0 until modsArray.length()) {
+                            val gObj = modsArray.optJSONObject(gIdx) ?: continue
+                            val gName = gObj.optString("name", "")
+                            val isVar = gObj.optBoolean("isVariant", false) ||
+                                gName.contains("size", ignoreCase = true) ||
+                                gName.contains("variant", ignoreCase = true)
+                            groups.add(
+                                ModifierGroup(
+                                    name = gName,
+                                    required = gObj.optBoolean("required", false),
+                                    minSelections = gObj.optInt("minSelections", 0),
+                                    maxSelections = gObj.optInt("maxSelections", 1),
+                                    multi = gObj.optBoolean("multi", false),
+                                    isVariant = isVar,
+                                    priceMode = gObj.optString("priceMode", ""),
+                                    options = parseOptionArray(gObj.optJSONArray("options"))
+                                )
+                            )
+                        }
+                    }
+                    val variantsList = parseOptionArray(o.optJSONArray("variants"))
+                    val addOnsList = parseOptionArray(o.optJSONArray("addOns"))
                     catalogItems.add(
                         CatalogItem(
                             id = o.optString("id"),
@@ -93,7 +158,10 @@ class PosCatalogRepository(
                             img = o.optString("img"),
                             desc = o.optString("desc"),
                             isSoldOut = o.optBoolean("isSoldOut", false),
-                            hasModifiers = o.optBoolean("hasModifiers", false)
+                            hasModifiers = o.optBoolean("hasModifiers", false) || groups.isNotEmpty() || variantsList.isNotEmpty() || addOnsList.isNotEmpty(),
+                            modifiers = groups,
+                            variants = variantsList,
+                            addOns = addOnsList
                         )
                     )
                 }
@@ -108,6 +176,7 @@ class PosCatalogRepository(
     private fun saveToDiskCache(cats: List<String>, catalogItems: List<CatalogItem>) {
         try {
             val root = JSONObject().apply {
+                put("cacheVersion", 2)
                 val catsArray = JSONArray()
                 cats.forEach { catsArray.put(it) }
                 put("categories", catsArray)
@@ -124,6 +193,23 @@ class PosCatalogRepository(
                         put("desc", item.desc)
                         put("isSoldOut", item.isSoldOut)
                         put("hasModifiers", item.hasModifiers)
+                        val modsArray = JSONArray().apply {
+                            item.modifiers.forEach { g ->
+                                put(JSONObject().apply {
+                                    put("name", g.name)
+                                    put("required", g.required)
+                                    put("minSelections", g.minSelections)
+                                    put("maxSelections", g.maxSelections)
+                                    put("multi", g.multi)
+                                    put("isVariant", g.isVariant)
+                                    put("priceMode", g.priceMode)
+                                    put("options", serializeOptionArray(g.options))
+                                })
+                            }
+                        }
+                        put("modifiers", modsArray)
+                        put("variants", serializeOptionArray(item.variants))
+                        put("addOns", serializeOptionArray(item.addOns))
                     })
                 }
                 put("items", itemsArray)

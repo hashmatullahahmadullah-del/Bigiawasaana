@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Network permissions for Staging Cloud Functions & Firestore REST sync -->
+    <!-- Network & Notification permissions for Staging Cloud Functions & Online Order Alerts -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- ChromeOS & Large-Screen Hardware Compatibility -->
     <uses-feature
@@ -33,16 +35,17 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode"
-            android:screenOrientation="sensorLandscape"
+            android:screenOrientation="unspecified"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.BigiAwasaanaCashierPOS">
 
             <layout
                 android:defaultWidth="1024dp"
                 android:defaultHeight="600dp"
-                android:minWidth="800dp"
-                android:minHeight="540dp" />
+                android:minWidth="320dp"
+                android:minHeight="480dp" />
 
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

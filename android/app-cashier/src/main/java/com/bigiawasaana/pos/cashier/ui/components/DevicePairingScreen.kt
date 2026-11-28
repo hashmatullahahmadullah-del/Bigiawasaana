@@ -3,11 +3,14 @@ package com.bigiawasaana.pos.cashier.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Smartphone
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,14 +20,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bigiawasaana.pos.cashier.data.model.SyncConnectionState
 import com.bigiawasaana.pos.cashier.ui.theme.*
 
 @Composable
 fun DevicePairingScreen(
     pairedDeviceId: String,
     isPixelConnected: Boolean,
+    syncState: SyncConnectionState = if (isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
     pixelSessionStatus: String,
+    activeSessionId: String? = null,
+    lastSyncLatencyMs: Long = 0L,
     onCheckStatus: () -> Unit,
+    onReconcilePayment: () -> Unit = {},
     onGenerateCode: ((String) -> Unit) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -38,6 +46,7 @@ fun DevicePairingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp)
         ) {
             Text(
@@ -63,49 +72,52 @@ fun DevicePairingScreen(
                     .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(8.dp))
                     .padding(18.dp)
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(BigiOrangeLight)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Smartphone,
-                                contentDescription = null,
-                                tint = BigiOrange,
-                                modifier = Modifier.size(28.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(14.dp))
-
-                        Column {
-                            Text(
-                                text = "Google Pixel 8a Terminal",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp,
-                                color = BigiTextPrimary
-                            )
-                            Text(
-                                text = "Device ID: $pairedDeviceId • Status: $pixelSessionStatus",
-                                fontSize = 12.sp,
-                                color = BigiTextSecondary
-                            )
-                        }
-                    }
-
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        // Status Pill
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(BigiOrangeLight)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Smartphone,
+                                    contentDescription = null,
+                                    tint = BigiOrange,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column {
+                                Text(
+                                    text = "Google Pixel 8a Customer Terminal",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = BigiTextPrimary
+                                )
+                                Text(
+                                    text = "Device: $pairedDeviceId • Session State: $pixelSessionStatus",
+                                    fontSize = 12.sp,
+                                    color = BigiTextSecondary
+                                )
+                                if (!activeSessionId.isNullOrBlank() || lastSyncLatencyMs > 0L) {
+                                    Text(
+                                        text = "Session: ${activeSessionId ?: "Idle"} • Last RTT: ${lastSyncLatencyMs}ms",
+                                        fontSize = 11.sp,
+                                        color = BigiTextSecondary
+                                    )
+                                }
+                            }
+                        }
+
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(4.dp))
@@ -113,22 +125,34 @@ fun DevicePairingScreen(
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = if (isPixelConnected) "ONLINE" else "OFFLINE",
+                                text = syncState.label.uppercase(),
                                 color = if (isPixelConnected) BigiGreen else BigiRed,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
                             )
                         }
+                    }
 
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = onCheckStatus,
                             colors = ButtonDefaults.buttonColors(containerColor = BigiCharcoal),
                             shape = RoundedCornerShape(4.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.height(44.dp)
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Ping", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Ping Pixel 8a", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = onReconcilePayment,
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Reconcile Active Payment", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BigiTextPrimary)
                         }
                     }
                 }
@@ -195,14 +219,15 @@ fun DevicePairingScreen(
                             },
                             enabled = !isGenerating,
                             colors = ButtonDefaults.buttonColors(containerColor = BigiOrange),
-                            shape = RoundedCornerShape(4.dp)
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.height(46.dp)
                         ) {
                             Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isGenerating) "Generating..." else "Generate 6-Digit Pairing Code",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                                 color = Color.White
                             )
                         }

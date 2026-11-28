@@ -10,21 +10,29 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fastfood
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.bigiawasaana.pos.cashier.data.model.ModifierModalState
 import com.bigiawasaana.pos.cashier.data.model.ModifierOption
+import com.bigiawasaana.pos.cashier.data.model.PosPricingEngine
 import com.bigiawasaana.pos.cashier.ui.theme.*
+import kotlin.math.roundToLong
 
 @Composable
 fun ModifierDialog(
@@ -35,15 +43,15 @@ fun ModifierDialog(
     onCancel: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val context = LocalContext.current
     val item = modalState.item
+    val isEditing = modalState.editingLineId != null
 
-    // Calculate current preview total
-    var extraPrice = 0.0
-    modalState.selectedOptions.forEach { (_, opts) ->
-        opts.forEach { extraPrice += it.price }
+    val pricing = remember(item, modalState.selectedOptions, modalState.quantity) {
+        PosPricingEngine.resolveConfiguredLine(item, modalState.selectedOptions, modalState.quantity)
     }
-    val unitPrice = item.price + extraPrice
-    val grandTotal = unitPrice * modalState.quantity
+    val unitPrice = pricing.unitPrice
+    val grandTotal = pricing.lineTotal
 
     Dialog(
         onDismissRequest = onCancel,
@@ -53,58 +61,96 @@ fun ModifierDialog(
             color = BigiSurface,
             shape = RoundedCornerShape(8.dp),
             modifier = Modifier
-                .width(580.dp)
-                .heightIn(max = 520.dp)
-                .padding(16.dp)
+                .fillMaxWidth(0.94f)
+                .fillMaxHeight(0.92f)
+                .padding(6.dp)
                 .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(8.dp))
         ) {
             Column(
                 modifier = Modifier.fillMaxSize()
             ) {
-                // Header: Title & Close Button
+                // Header: Title, Image & Accessible Close Button
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(BigiLightGray)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .background(BigiSurface)
                         .border(width = 1.dp, color = BigiBorder)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Column {
-                        Text(
-                            text = item.name,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            color = BigiTextPrimary
-                        )
-                        Text(
-                            text = "Base price: $${"%.2f".format(item.price)}",
-                            fontSize = 12.sp,
-                            color = BigiTextSecondary
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(BigiLightGray)
+                                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fastfood,
+                                contentDescription = null,
+                                tint = BigiMediumGray,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            if (item.img.isNotBlank()) {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(item.img)
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = item.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+
+                        Column {
+                            Text(
+                                text = if (isEditing) "Edit: ${item.name}" else item.name,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = BigiTextPrimary
+                            )
+                            Text(
+                                text = "Unit Price: $${"%.2f".format(unitPrice)}",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BigiDarkOrange
+                            )
+                        }
                     }
 
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close",
-                        tint = BigiMediumGray,
-                        modifier = Modifier
-                            .size(22.dp)
-                            .clickable(onClick = onCancel)
-                    )
+                    IconButton(
+                        onClick = onCancel,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = BigiTextSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
-                // Scrollable Groups List
+                // Scrollable Modifier & Variant Groups List (Wrapping 2-column rows so items never squish)
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(item.modifiers) { group ->
                         val selectedInGroup = modalState.selectedOptions[group.name] ?: emptyList()
+                        val isReplacement = group.usesReplacementPricing()
 
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
@@ -114,7 +160,7 @@ fun ModifierDialog(
                                 Text(
                                     text = group.name.uppercase(),
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 11.sp,
+                                    fontSize = 11.5.sp,
                                     color = BigiTextPrimary,
                                     letterSpacing = 0.5.sp
                                 )
@@ -136,43 +182,68 @@ fun ModifierDialog(
                                 }
                             }
 
-                            // Options Grid / Flow
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                group.options.forEach { opt ->
-                                    val isSelected = selectedInGroup.any { it.name == opt.name }
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(if (isSelected) BigiOrangeLight else BigiSurface)
-                                            .border(
-                                                width = if (isSelected) 1.5.dp else 1.dp,
-                                                color = if (isSelected) BigiOrange else BigiBorder,
-                                                shape = RoundedCornerShape(4.dp)
-                                            )
-                                            .clickable {
-                                                onOptionToggled(group.name, opt, group.multi)
-                                            }
-                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            val chunkSize = if (group.options.any { it.name.length > 22 }) 1 else 2
+                            val rows = group.options.chunked(chunkSize)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rows.forEach { rowOpts ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Column {
-                                            Text(
-                                                text = opt.name,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                fontSize = 12.sp,
-                                                color = if (isSelected) BigiDarkOrange else BigiTextPrimary
-                                            )
-                                            if (opt.price > 0.0) {
-                                                Text(
-                                                    text = "+$${"%.2f".format(opt.price)}",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = BigiOrange
-                                                )
+                                        rowOpts.forEach { opt ->
+                                            val isSelected = selectedInGroup.any { sel ->
+                                                if (sel.optionIndex >= 0 && opt.optionIndex >= 0) {
+                                                    sel.optionIndex == opt.optionIndex && sel.name == opt.name
+                                                } else {
+                                                    sel.name == opt.name &&
+                                                        (sel.price * 100.0).roundToLong() == (opt.price * 100.0).roundToLong()
+                                                }
                                             }
+                                            val priceLabel = when {
+                                                isReplacement && opt.price > 0.0 -> "$${"%.2f".format(opt.price)}"
+                                                opt.price > 0.0 -> "+$${"%.2f".format(opt.price)}"
+                                                else -> "Included"
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .defaultMinSize(minHeight = 48.dp)
+                                                    .clip(RoundedCornerShape(4.dp))
+                                                    .background(if (isSelected) BigiOrangeLight else BigiSurface)
+                                                    .border(
+                                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                                        color = if (isSelected) BigiOrange else BigiBorder,
+                                                        shape = RoundedCornerShape(4.dp)
+                                                    )
+                                                    .clickable {
+                                                        onOptionToggled(group.name, opt, group.multi)
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Row(
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Text(
+                                                        text = opt.name,
+                                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                        fontSize = 12.5.sp,
+                                                        color = if (isSelected) BigiDarkOrange else BigiTextPrimary,
+                                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                                    )
+                                                    Text(
+                                                        text = priceLabel,
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (opt.price > 0.0) BigiOrange else BigiTextSecondary
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (rowOpts.size < chunkSize) {
+                                            Spacer(modifier = Modifier.weight(1f))
                                         }
                                     }
                                 }
@@ -186,7 +257,7 @@ fun ModifierDialog(
                             Text(
                                 text = "KITCHEN PREP NOTES / SPECIAL REQUESTS",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 color = BigiTextSecondary,
                                 letterSpacing = 0.5.sp
                             )
@@ -199,62 +270,65 @@ fun ModifierDialog(
                                 },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(56.dp),
-                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp)
+                                    .defaultMinSize(minHeight = 52.dp),
+                                textStyle = LocalTextStyle.current.copy(fontSize = 12.5.sp)
                             )
                         }
                     }
                 }
 
-                // Footer: Quantity Stepper & Add Button
+                // Footer: Large 48dp Quantity Stepper & Confirm Button
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(BigiLightGray)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .background(BigiSurface)
                         .border(width = 1.dp, color = BigiBorder)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    // Quantity Stepper
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(BigiSurface)
+                            .background(BigiLightGray)
                             .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
                     ) {
                         IconButton(
                             onClick = { onQuantityChanged(modalState.quantity - 1) },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Default.Remove, contentDescription = "Decrease", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Remove, contentDescription = "Decrease quantity", modifier = Modifier.size(18.dp))
                         }
                         Text(
                             text = "${modalState.quantity}",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp,
                             modifier = Modifier.padding(horizontal = 10.dp)
                         )
                         IconButton(
                             onClick = { onQuantityChanged(modalState.quantity + 1) },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "Increase", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Add, contentDescription = "Increase quantity", modifier = Modifier.size(18.dp))
                         }
                     }
 
-                    // Add Button
+                    Spacer(modifier = Modifier.width(12.dp))
+
                     Button(
                         onClick = onConfirm,
                         colors = ButtonDefaults.buttonColors(containerColor = BigiOrange),
                         shape = RoundedCornerShape(4.dp),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
                     ) {
                         Text(
-                            text = "Add to Ticket • $${"%.2f".format(grandTotal)}",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
+                            text = if (isEditing) "Update Ticket ($${"%.2f".format(grandTotal)})" else "Add to Ticket ($${"%.2f".format(grandTotal)})",
+                            fontWeight = FontWeight.Black,
+                            fontSize = 14.sp,
                             color = Color.White
                         )
                     }

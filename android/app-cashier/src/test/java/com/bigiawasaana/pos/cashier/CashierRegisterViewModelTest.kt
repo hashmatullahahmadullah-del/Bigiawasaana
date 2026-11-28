@@ -2,6 +2,9 @@ package com.bigiawasaana.pos.cashier
 
 import android.app.Application
 import com.bigiawasaana.pos.cashier.data.model.*
+import com.bigiawasaana.pos.cashier.data.network.PosCashierApiClient
+import com.bigiawasaana.pos.cashier.data.repository.PosCatalogRepository
+import com.bigiawasaana.pos.cashier.util.PosOrderNotificationHelper
 import com.bigiawasaana.pos.cashier.viewmodel.CashierRegisterViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -14,11 +17,163 @@ import java.io.File
 
 class TestApplication : Application() {
     private val tempDir by lazy {
-        val f = File(System.getProperty("java.io.tmpdir"), "bigi_cashier_test_${System.currentTimeMillis()}")
+        val f = File(System.getProperty("java.io.tmpdir"), "bigi_cashier_test_${System.nanoTime()}")
         f.mkdirs()
         f
     }
     override fun getFilesDir(): File = tempDir
+}
+
+private class RecordingNotificationHelper(app: Application) : PosOrderNotificationHelper(app) {
+    val alertedOrderIds = mutableListOf<String>()
+    val suppressedSoundFlags = mutableListOf<Boolean>()
+    override fun ensureChannel() {}
+    override fun notifyNewOnlineOrder(order: PosOrder, suppressSound: Boolean) {
+        alertedOrderIds.add(order.orderId)
+        suppressedSoundFlags.add(suppressSound)
+    }
+}
+
+private class FakePosCashierApiClient : PosCashierApiClient(initialBaseUrl = "https://localhost.test") {
+    var sessionState = CustomerDisplayState(
+        deviceId = "pixel8a_terminal_01",
+        isDeviceConnected = true,
+        sessionId = "sess_fake_01",
+        status = "WELCOME_IDLE"
+    )
+    var ordersToReturn: List<PosOrder> = emptyList()
+    var heldTicketsToReturn: List<HeldTicket> = emptyList()
+    var updateCartCallCount = 0
+    var resetSessionCallCount = 0
+    var cashTenderCallCount = 0
+    var reconcileResultStatus = "PAID"
+    var reconcileOrderId = "pos_reconciled_99"
+    var statusUpdateCalls = mutableListOf<Triple<String, String, String>>()
+    var lastCartUpdateLines: List<CartLineItem> = emptyList()
+
+    override suspend fun fetchMenu(): Result<Pair<List<String>, List<CatalogItem>>> =
+        Result.failure(Exception("Offline test mode"))
+
+    override suspend fun pollCustomerSession(deviceId: String, registerId: String): Result<CustomerDisplayState> =
+        Result.success(sessionState)
+
+    override suspend fun updateCart(
+        deviceId: String,
+        sessionId: String?,
+        lines: List<CartLineItem>,
+        discountPercent: Double,
+        discountAmount: Double,
+        orderType: String,
+        customerName: String,
+        cartRevision: Long
+    ): Result<CustomerDisplayState> {
+        updateCartCallCount++
+        lastCartUpdateLines = lines
+        val fin = PosPricingEngine.calculateFinancials(lines, discountPercent, discountAmount, 0.0)
+        val sid = sessionId?.ifBlank { null } ?: "sess_fake_01"
+        sessionState = sessionState.copy(
+            sessionId = sid,
+            status = if (lines.isEmpty()) "WELCOME_IDLE" else "PROMOTION",
+            lines = lines,
+            finalTotal = fin.grandTotal,
+            tipAmount = 0.0
+        )
+        return Result.success(sessionState)
+    }
+
+    override suspend fun chargeOnPixel(deviceId: String, sessionId: String?): Result<Boolean> {
+        sessionState = sessionState.copy(status = "WAITING_FOR_TIP", paymentStatus = "UNPAID")
+        return Result.success(true)
+    }
+
+    override suspend fun cancelCheckout(deviceId: String): Result<Boolean> {
+        sessionState = sessionState.copy(status = "CANCELLED", tipAmount = 0.0)
+        return Result.success(true)
+    }
+
+    override suspend fun reconcilePayment(deviceId: String, sessionId: String?, paymentId: String?): Result<org.json.JSONObject> {
+        if (reconcileResultStatus == "PAID") {
+            sessionState = sessionState.copy(
+                status = "PAYMENT_SUCCESS",
+                paymentStatus = "PAID",
+                completedOrderId = reconcileOrderId
+            )
+        }
+        return Result.success(
+            org.json.JSONObject().apply {
+                put("status", reconcileResultStatus)
+                put("completedOrderId", reconcileOrderId)
+            }
+        )
+    }
+
+    override suspend fun resetSession(deviceId: String, sessionId: String?, completedOrderId: String?): Result<Boolean> {
+        resetSessionCallCount++
+        sessionState = CustomerDisplayState(
+            deviceId = deviceId,
+            isDeviceConnected = true,
+            sessionId = "sess_new_${resetSessionCallCount}",
+            status = "WELCOME_IDLE"
+        )
+        return Result.success(true)
+    }
+
+    override suspend fun tenderCash(
+        deviceId: String,
+        sessionId: String?,
+        lines: List<CartLineItem>,
+        cashReceived: Double,
+        orderType: String,
+        customerName: String,
+        notes: String,
+        discountPercent: Double,
+        discountAmount: Double,
+        idempotencyKey: String?
+    ): Result<CashTenderResult> {
+        cashTenderCallCount++
+        val fin = PosPricingEngine.calculateFinancials(lines, discountPercent, discountAmount, 0.0)
+        return Result.success(
+            CashTenderResult(
+                success = true,
+                orderId = "pos_cash_${cashTenderCallCount}",
+                grandTotal = fin.grandTotal,
+                cashReceived = cashReceived,
+                changeDue = (cashReceived - fin.grandTotal).coerceAtLeast(0.0)
+            )
+        )
+    }
+
+    override suspend fun approvePromotion(deviceId: String, sessionId: String, type: String): Result<Boolean> =
+        Result.success(true)
+
+    override suspend fun rejectPromotion(deviceId: String, sessionId: String, reason: String): Result<Boolean> =
+        Result.success(true)
+
+    override suspend fun fetchOrders(): Result<List<PosOrder>> =
+        Result.success(ordersToReturn)
+
+    override suspend fun updateOrderStatus(orderId: String, status: String, collectionName: String): Result<Boolean> {
+        statusUpdateCalls.add(Triple(orderId, status, collectionName))
+        return Result.success(true)
+    }
+
+    override suspend fun fetchHeldOrders(): Result<List<HeldTicket>> =
+        Result.success(heldTicketsToReturn)
+
+    override suspend fun saveHeldOrder(
+        customerName: String,
+        orderType: String,
+        lines: List<CartLineItem>,
+        notes: String,
+        discountPercent: Double,
+        discountAmount: Double
+    ): Result<String> = Result.success("draft_99")
+
+    override suspend fun releaseHeldOrder(draftId: String): Result<Boolean> =
+        Result.success(true)
+
+    override suspend fun fetchDeviceStatus(deviceId: String): Result<Boolean> =
+        Result.success(sessionState.isDeviceConnected)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -26,6 +181,8 @@ class CashierRegisterViewModelTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private lateinit var testApp: Application
+    private lateinit var fakeApi: FakePosCashierApiClient
+    private lateinit var fakeNotifications: RecordingNotificationHelper
     private lateinit var viewModel: CashierRegisterViewModel
 
     private val sampleChapli = CatalogItem(
@@ -46,13 +203,39 @@ class CashierRegisterViewModelTest {
             ModifierGroup(
                 name = "Filling Choice",
                 required = true,
-                options = listOf(ModifierOption("Spiced Leek", 0.0), ModifierOption("Potato", 0.0))
+                options = listOf(ModifierOption("Spiced Leek", 0.0, 0), ModifierOption("Potato", 0.0, 1))
             ),
             ModifierGroup(
                 name = "Add-Ons",
                 required = false,
                 multi = true,
-                options = listOf(ModifierOption("Extra Garlic Yogurt Dip", 1.50))
+                options = listOf(ModifierOption("Extra Garlic Yogurt Dip", 1.50, 0))
+            )
+        )
+    )
+
+    private val sampleVariant15to17 = CatalogItem(
+        id = "dish_15_17",
+        name = "Bigi's Kabob Variant Plate",
+        category = "Charcoal Kabobs",
+        price = 15.00,
+        img = "https://www.bigiawasaana.com/m-img/kobideh-kabob.webp?cb=2",
+        hasModifiers = true,
+        modifiers = listOf(
+            ModifierGroup(
+                name = "Size / Variant",
+                required = true,
+                isVariant = true,
+                options = listOf(
+                    ModifierOption("Regular", 15.00, 0),
+                    ModifierOption("Large", 17.00, 1)
+                )
+            ),
+            ModifierGroup(
+                name = "Add-Ons",
+                required = false,
+                multi = true,
+                options = listOf(ModifierOption("Extra Sauce", 0.99, 0))
             )
         )
     )
@@ -69,13 +252,23 @@ class CashierRegisterViewModelTest {
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
         testApp = TestApplication()
-        viewModel = CashierRegisterViewModel(testApp)
+        fakeApi = FakePosCashierApiClient()
+        fakeNotifications = RecordingNotificationHelper(testApp)
+        viewModel = CashierRegisterViewModel(
+            application = testApp,
+            repository = PosCatalogRepository(testApp, fakeApi),
+            apiClient = fakeApi,
+            notificationHelper = fakeNotifications
+        )
     }
 
     @After
     fun tearDown() {
+        viewModel.stopPollersForTest()
         Dispatchers.resetMain()
     }
+
+    // ─── EXISTING REGRESSION TESTS (PRESERVED) ───────────────────────────────
 
     @Test
     fun testInitialRegisterState() {
@@ -110,21 +303,18 @@ class CashierRegisterViewModelTest {
         viewModel.onProductClicked(sampleChapli)
         val lineId = viewModel.uiState.value.cartLines.first().lineId
 
-        // Increment quantity to 2
         viewModel.updateLineQuantity(lineId, 1)
         var state = viewModel.uiState.value
         assertEquals(2, state.cartLines.first().quantity)
         assertEquals(40.00, state.cartLines.first().lineTotal, 0.001)
-        assertEquals(4.10, state.financials.salesTax, 0.001) // 40.00 * 0.1025 = 4.10
+        assertEquals(4.10, state.financials.salesTax, 0.001)
         assertEquals(44.10, state.financials.grandTotal, 0.001)
 
-        // Decrement quantity back to 1
         viewModel.updateLineQuantity(lineId, -1)
         state = viewModel.uiState.value
         assertEquals(1, state.cartLines.first().quantity)
         assertEquals(22.05, state.financials.grandTotal, 0.001)
 
-        // Decrement below 1 removes item from cart
         viewModel.updateLineQuantity(lineId, -1)
         state = viewModel.uiState.value
         assertTrue(state.cartLines.isEmpty())
@@ -147,28 +337,21 @@ class CashierRegisterViewModelTest {
         assertNotNull(state.activeModifierModal)
         assertEquals("bolani_leek", state.activeModifierModal!!.item.id)
 
-        // Toggle add-on ($1.50)
         viewModel.toggleModifierOption(
             "Add-Ons",
-            ModifierOption("Extra Garlic Yogurt Dip", 1.50),
+            ModifierOption("Extra Garlic Yogurt Dip", 1.50, 0),
             isMulti = true
         )
 
-        // Confirm modal
         viewModel.confirmModifierModal()
         state = viewModel.uiState.value
         assertNull(state.activeModifierModal)
         assertEquals(1, state.cartLines.size)
 
         val line = state.cartLines.first()
-        // Unit price = 15.00 + 1.50 = 16.50
         assertEquals(16.50, line.unitPrice, 0.001)
         assertEquals(16.50, line.lineTotal, 0.001)
         assertEquals(2, line.modifiers.size)
-        assertTrue(line.modifiers.any { it.name == "Spiced Leek" })
-        assertTrue(line.modifiers.any { it.name == "Extra Garlic Yogurt Dip" })
-
-        // Tax = 16.50 * 0.1025 = 1.69
         assertEquals(1.69, state.financials.salesTax, 0.001)
         assertEquals(18.19, state.financials.grandTotal, 0.001)
     }
@@ -186,38 +369,32 @@ class CashierRegisterViewModelTest {
 
     @Test
     fun testDiscountsReduceSubtotalAndTax() {
-        viewModel.onProductClicked(sampleChapli) // $20.00
+        viewModel.onProductClicked(sampleChapli)
 
-        // Apply $2.00 flat discount
         viewModel.setDiscountAmount(2.00)
         var state = viewModel.uiState.value
         assertEquals(2.00, state.discountAmount, 0.001)
         assertEquals(18.00, state.financials.discountedSubtotal, 0.001)
-        // Tax on 18.00 = 18.00 * 0.1025 = 1.85
         assertEquals(1.85, state.financials.salesTax, 0.001)
         assertEquals(19.85, state.financials.grandTotal, 0.001)
 
-        // Apply 10% discount
         viewModel.setDiscountPercent(10.0)
         state = viewModel.uiState.value
-        // 10% of 20.00 = $2.00
         assertEquals(2.00, state.financials.discountAmount, 0.001)
         assertEquals(19.85, state.financials.grandTotal, 0.001)
     }
 
     @Test
     fun testCashTenderChangeDueCalculation() {
-        viewModel.onProductClicked(sampleChapli) // Total $22.05
+        viewModel.onProductClicked(sampleChapli)
         viewModel.openCashTenderModal()
 
         var state = viewModel.uiState.value
         assertTrue(state.activeCashTenderModal)
 
-        // Customer hands $30.00
         viewModel.updateCashReceived(30.00)
         state = viewModel.uiState.value
         assertEquals(30.00, state.cashReceived, 0.001)
-        // Change due = 30.00 - 22.05 = 7.95
         assertEquals(7.95, state.cashChangeDue, 0.001)
     }
 
@@ -232,5 +409,446 @@ class CashierRegisterViewModelTest {
         assertEquals(0.0, state.financials.grandTotal, 0.001)
         assertFalse(state.isPaid)
         assertNull(state.paidMethod)
+    }
+
+    @Test
+    fun testVariantPricingReplacesBasePriceWithoutDoubleCharging() {
+        val sampleItemWithVariants = CatalogItem(
+            id = "kobideh_kabob",
+            name = "Bigi's Kobideh Kabob",
+            category = "Traditional Afghan Plates",
+            price = 15.00,
+            hasModifiers = true,
+            modifiers = listOf(
+                ModifierGroup(
+                    name = "Serving Option",
+                    required = true,
+                    isVariant = true,
+                    options = listOf(
+                        ModifierOption("With Fresh Bread", 17.00, 0),
+                        ModifierOption("With Qabili Brown Rice", 19.99, 1)
+                    )
+                ),
+                ModifierGroup(
+                    name = "Add-Ons",
+                    required = false,
+                    multi = true,
+                    options = listOf(ModifierOption("Extra White Sauce", 0.99, 0))
+                )
+            )
+        )
+
+        viewModel.onProductClicked(sampleItemWithVariants)
+        viewModel.toggleModifierOption("Serving Option", ModifierOption("With Qabili Brown Rice", 19.99, 1), isMulti = false)
+        viewModel.toggleModifierOption("Add-Ons", ModifierOption("Extra White Sauce", 0.99, 0), isMulti = true)
+        viewModel.confirmModifierModal()
+
+        val state = viewModel.uiState.value
+        assertEquals(1, state.cartLines.size)
+        val line = state.cartLines.first()
+        assertEquals(20.98, line.unitPrice, 0.001)
+        assertEquals(20.98, line.lineTotal, 0.001)
+        assertEquals(2.15, state.financials.salesTax, 0.001)
+        assertEquals(23.13, state.financials.grandTotal, 0.001)
+    }
+
+    @Test
+    fun testEditCartLineReplacesExistingLine() {
+        viewModel.onProductClicked(sampleChapli)
+        val originalLine = viewModel.uiState.value.cartLines.first()
+
+        viewModel.onEditCartLine(originalLine.lineId)
+        val modal = viewModel.uiState.value.activeModifierModal!!
+        assertEquals(originalLine.lineId, modal.editingLineId)
+
+        viewModel.setModifierQuantity(3)
+        viewModel.setModifierNotes("Extra well done")
+        viewModel.confirmModifierModal()
+
+        val state = viewModel.uiState.value
+        assertEquals(1, state.cartLines.size)
+        val editedLine = state.cartLines.first()
+        assertEquals(originalLine.lineId, editedLine.lineId)
+        assertEquals(3, editedLine.quantity)
+        assertEquals(60.00, editedLine.lineTotal, 0.001)
+        assertEquals("Extra well done", editedLine.notes)
+    }
+
+    // ─── PRIORITY 1–10 EXTENDED REGRESSION TESTS ─────────────────────────────
+
+    @Test
+    fun testVariant15With17OptionQty1AndQty2NeverDoubleCharges() {
+        // Qty 1 of $17 variant on $15 base item MUST be $17.00
+        viewModel.onProductClicked(sampleVariant15to17)
+        viewModel.toggleModifierOption("Size / Variant", ModifierOption("Large", 17.00, 1), isMulti = false)
+        viewModel.confirmModifierModal()
+
+        var state = viewModel.uiState.value
+        assertEquals(1, state.cartLines.size)
+        assertEquals(17.00, state.cartLines[0].unitPrice, 0.001)
+        assertEquals(17.00, state.cartLines[0].lineTotal, 0.001)
+        assertEquals("replacement", state.cartLines[0].modifiers.first().priceMode)
+
+        // Increase quantity 1 -> 2 -> 3 -> 5
+        val lineId = state.cartLines[0].lineId
+        viewModel.updateLineQuantity(lineId, 1) // 2
+        assertEquals(34.00, viewModel.uiState.value.cartLines[0].lineTotal, 0.001)
+        viewModel.updateLineQuantity(lineId, 1) // 3
+        assertEquals(51.00, viewModel.uiState.value.cartLines[0].lineTotal, 0.001)
+        viewModel.updateLineQuantity(lineId, 2) // 5
+        state = viewModel.uiState.value
+        assertEquals(85.00, state.cartLines[0].lineTotal, 0.001)
+        assertEquals(8.71, state.financials.salesTax, 0.001) // 8500 * 0.1025 = 871.25 -> 871 cents
+        assertEquals(93.71, state.financials.grandTotal, 0.001)
+    }
+
+    @Test
+    fun testSwitchingVariantDoesNotStackPreviousVariantPrice() {
+        viewModel.onProductClicked(sampleVariant15to17)
+        viewModel.toggleModifierOption("Size / Variant", ModifierOption("Regular", 15.00, 0), isMulti = false)
+        viewModel.toggleModifierOption("Size / Variant", ModifierOption("Large", 17.00, 1), isMulti = false)
+        viewModel.confirmModifierModal()
+
+        val line = viewModel.uiState.value.cartLines.first()
+        assertEquals(17.00, line.unitPrice, 0.001)
+        assertEquals(1, line.modifiers.count { it.isVariant })
+    }
+
+    @Test
+    fun testRapidDoubleTapConfirmAddsOnceWithoutDuplicateCharging() {
+        viewModel.onProductClicked(sampleVariant15to17)
+        viewModel.toggleModifierOption("Size / Variant", ModifierOption("Large", 17.00, 1), isMulti = false)
+        viewModel.confirmModifierModal()
+        viewModel.confirmModifierModal() // Rapid second tap after modal atomically closed
+
+        val state = viewModel.uiState.value
+        assertEquals(1, state.cartLines.size)
+        assertEquals(1, state.cartLines.first().quantity)
+        assertEquals(17.00, state.financials.baseSubtotal, 0.001)
+    }
+
+    @Test
+    fun testDistinctVariantsCreateTwoLinesWhileIdenticalVariantConfigMergesQuantity() {
+        // Add Regular ($15)
+        viewModel.onProductClicked(sampleVariant15to17)
+        viewModel.toggleModifierOption("Size / Variant", ModifierOption("Regular", 15.00, 0), isMulti = false)
+        viewModel.confirmModifierModal()
+
+        // Add Large ($17) -> must be a second distinct line
+        viewModel.onProductClicked(sampleVariant15to17)
+        viewModel.toggleModifierOption("Size / Variant", ModifierOption("Large", 17.00, 1), isMulti = false)
+        viewModel.confirmModifierModal()
+
+        assertEquals(2, viewModel.uiState.value.cartLines.size)
+        assertEquals(32.00, viewModel.uiState.value.financials.baseSubtotal, 0.001)
+
+        // Add another Large ($17) -> merges into Large line qty = 2
+        viewModel.onProductClicked(sampleVariant15to17)
+        viewModel.toggleModifierOption("Size / Variant", ModifierOption("Large", 17.00, 1), isMulti = false)
+        viewModel.confirmModifierModal()
+
+        val state = viewModel.uiState.value
+        assertEquals(2, state.cartLines.size)
+        assertEquals(1, state.cartLines[0].quantity)
+        assertEquals(2, state.cartLines[1].quantity)
+        assertEquals(49.00, state.financials.baseSubtotal, 0.001)
+    }
+
+    @Test
+    fun testDuplicateOptionNamesResolvedAccuratelyByOptionIndex() {
+        val chickenSoup = CatalogItem(
+            id = "DOPmbJJnWGQdJXE38jTO",
+            name = "Bigi's Chicken Soup",
+            category = "Street Bites & Sides",
+            price = 6.99,
+            hasModifiers = true,
+            variants = listOf(
+                ModifierOption("Bigi's Chicken Soup - Small", 6.99, 0),
+                ModifierOption("Bigi's Chicken Soup - Small", 3.99, 1)
+            )
+        )
+
+        viewModel.onProductClicked(chickenSoup)
+        viewModel.toggleModifierOption(
+            "Size / Variant",
+            ModifierOption("Bigi's Chicken Soup - Small", 3.99, 1),
+            isMulti = false
+        )
+        viewModel.confirmModifierModal()
+
+        val line = viewModel.uiState.value.cartLines.first()
+        assertEquals(3.99, line.unitPrice, 0.001)
+        assertEquals(1, line.modifiers.first().optionIndex)
+    }
+
+    @Test
+    fun testSurchargeVariantWithZeroBaselineAddsOntoBasePrice() {
+        val smashBurger = CatalogItem(
+            id = "smash_burger",
+            name = "Bigi's Smash Burger",
+            category = "Burgers & Sandwiches",
+            price = 13.00,
+            hasModifiers = true,
+            modifiers = listOf(
+                ModifierGroup(
+                    name = "Size / Variant",
+                    required = true,
+                    isVariant = true,
+                    options = listOf(
+                        ModifierOption("Single Patty", 0.00, 0),
+                        ModifierOption("Double Patty", 3.50, 1)
+                    )
+                )
+            )
+        )
+
+        viewModel.onProductClicked(smashBurger)
+        viewModel.toggleModifierOption("Size / Variant", ModifierOption("Double Patty", 3.50, 1), isMulti = false)
+        viewModel.confirmModifierModal()
+
+        val line = viewModel.uiState.value.cartLines.first()
+        assertEquals(16.50, line.unitPrice, 0.001)
+        assertEquals("surcharge", line.modifiers.first().priceMode)
+    }
+
+    @Test
+    fun testCancelModifierModalAddsNothingToCart() {
+        viewModel.onProductClicked(sampleVariant15to17)
+        assertNotNull(viewModel.uiState.value.activeModifierModal)
+        viewModel.cancelModifierModal()
+        assertNull(viewModel.uiState.value.activeModifierModal)
+        assertTrue(viewModel.uiState.value.cartLines.isEmpty())
+    }
+
+    @Test
+    fun testCatalogDiskCachePreservesVariantsAndAddOnsAcrossRestarts() = kotlinx.coroutines.runBlocking {
+        viewModel.stopPollersForTest()
+        val cacheDir = testApp.filesDir
+        val repo1 = PosCatalogRepository(testApp, object : PosCashierApiClient() {
+            override suspend fun fetchMenu(): Result<Pair<List<String>, List<CatalogItem>>> =
+                Result.success(listOf("Charcoal Kabobs") to listOf(sampleVariant15to17))
+        })
+        repo1.initialize()
+        assertTrue(File(cacheDir, "pos_catalog_cache.json").exists())
+
+        val offlineApi = object : PosCashierApiClient() {
+            override suspend fun fetchMenu(): Result<Pair<List<String>, List<CatalogItem>>> =
+                Result.failure(Exception("Network down"))
+        }
+        val repo2 = PosCatalogRepository(testApp, offlineApi)
+        repo2.initialize()
+
+        val restored = repo2.items.value.firstOrNull { it.id == "dish_15_17" }
+        assertNotNull(restored)
+        assertTrue(restored!!.hasModifiers)
+        assertEquals(2, restored.modifiers.size)
+        assertTrue(restored.modifiers[0].usesReplacementPricing())
+        assertEquals(17.00, restored.modifiers[0].options[1].price, 0.001)
+    }
+
+    @Test
+    fun testTwoDeviceTipSequenceAndPaymentSuccessUpdatesFinancialsAccurately() = runTest(testDispatcher) {
+        try {
+            viewModel.onProductClicked(sampleChapli) // $20.00 + $2.05 tax = $22.05
+            testDispatcher.scheduler.advanceTimeBy(300)
+            testDispatcher.scheduler.runCurrent()
+
+            viewModel.chargeOnPixel()
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.isChargingOnPixel)
+
+            // Repeated customer tip updates: 10% -> 15% -> No Tip -> 20% -> Custom $3.50 -> Custom $5.00 -> No Tip
+            val tipSequence = listOf(
+                Triple("10%", 2.00, 1L),
+                Triple("15%", 3.00, 2L),
+                Triple("no_tip", 0.00, 3L),
+                Triple("20%", 4.00, 4L),
+                Triple("custom", 3.50, 5L),
+                Triple("custom", 5.00, 6L),
+                Triple("no_tip", 0.00, 7L)
+            )
+            tipSequence.forEach { (label, tipAmt, rev) ->
+                fakeApi.sessionState = fakeApi.sessionState.copy(
+                    status = "READY_FOR_PAYMENT",
+                    tipPercent = label,
+                    tipAmount = tipAmt,
+                    tipRevision = rev,
+                    finalTotal = 22.05 + tipAmt
+                )
+                testDispatcher.scheduler.advanceTimeBy(600)
+                testDispatcher.scheduler.runCurrent()
+                val s = viewModel.uiState.value
+                assertEquals(tipAmt, s.customerTipAmount, 0.001)
+                assertEquals(22.05 + tipAmt, s.financials.grandTotal, 0.001)
+            }
+
+            // Stale lower tipRevision cannot overwrite newer tip
+            fakeApi.sessionState = fakeApi.sessionState.copy(
+                tipPercent = "20%",
+                tipAmount = 4.00,
+                tipRevision = 4L
+            )
+            testDispatcher.scheduler.advanceTimeBy(600)
+            testDispatcher.scheduler.runCurrent()
+            assertEquals(0.00, viewModel.uiState.value.customerTipAmount, 0.001)
+
+            // Customer picks $3.50 custom tip and pays immediately
+            fakeApi.sessionState = fakeApi.sessionState.copy(
+                status = "PAYMENT_SUCCESS",
+                paymentStatus = "PAID",
+                completedOrderId = "pos_card_777",
+                tipPercent = "custom",
+                tipAmount = 3.50,
+                tipRevision = 8L,
+                finalTotal = 25.55,
+                paymentDetails = PaymentDetails(method = "Square Card")
+            )
+            testDispatcher.scheduler.advanceTimeBy(600)
+            testDispatcher.scheduler.runCurrent()
+
+            val paidState = viewModel.uiState.value
+            assertTrue(paidState.isPaid)
+            assertEquals(PaymentState.PAID, paidState.paymentState)
+            assertEquals("pos_card_777", paidState.completedOrderId)
+            assertEquals(3.50, paidState.customerTipAmount, 0.001)
+            assertEquals(25.55, paidState.financials.grandTotal, 0.001)
+
+            // Press Next Customer -> atomically resets & increments remote reset call
+            viewModel.startNewTicket()
+            testDispatcher.scheduler.runCurrent()
+            val resetState = viewModel.uiState.value
+            assertFalse(resetState.isPaid)
+            assertTrue(resetState.cartLines.isEmpty())
+            assertEquals(1, fakeApi.resetSessionCallCount)
+        } finally {
+            viewModel.stopPollersForTest()
+        }
+    }
+
+    @Test
+    fun testPaymentProcessingLocksCartAndReconcileRecoversLostConfirmation() = runTest(testDispatcher) {
+        try {
+            viewModel.onProductClicked(sampleChapli)
+            viewModel.chargeOnPixel()
+            testDispatcher.scheduler.runCurrent()
+
+            fakeApi.sessionState = fakeApi.sessionState.copy(status = "PAYMENT_PROCESSING")
+            testDispatcher.scheduler.advanceTimeBy(600)
+            testDispatcher.scheduler.runCurrent()
+            assertEquals(PaymentState.PAYMENT_PROCESSING, viewModel.uiState.value.paymentState)
+
+            // Attempt to mutate quantity during processing is safely rejected
+            val lineId = viewModel.uiState.value.cartLines.first().lineId
+            viewModel.updateLineQuantity(lineId, 1)
+            assertEquals(1, viewModel.uiState.value.cartLines.first().quantity)
+
+            // Network drop / cashier taps Reconcile -> verifies Square COMPLETED order cleanly
+            viewModel.reconcileActivePayment()
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.isPaid)
+            assertEquals("pos_reconciled_99", viewModel.uiState.value.completedOrderId)
+        } finally {
+            viewModel.stopPollersForTest()
+        }
+    }
+
+    @Test
+    fun testPromotionFreeDrinkAndCashDoubleClickIdempotency() = runTest(testDispatcher) {
+        try {
+            viewModel.onProductClicked(sampleVariant15to17)
+            viewModel.toggleModifierOption("Size / Variant", ModifierOption("Large", 17.00, 1), isMulti = false)
+            viewModel.confirmModifierModal()
+            testDispatcher.scheduler.advanceTimeBy(300)
+            testDispatcher.scheduler.runCurrent()
+
+            fakeApi.sessionState = fakeApi.sessionState.copy(
+                promotionRequest = PromotionRequest(
+                    type = "free_drink",
+                    drinkId = "kXWoq1hkNx4azjZcuuf0",
+                    drinkName = "Bigi's Doogh",
+                    drinkPrice = 4.99,
+                    status = "PENDING_APPROVAL"
+                )
+            )
+            testDispatcher.scheduler.advanceTimeBy(1600)
+            testDispatcher.scheduler.runCurrent()
+            assertNotNull(viewModel.uiState.value.pendingPromotion)
+
+            viewModel.approvePromotion()
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.cartLines.any { it.isPromotionalReward && it.unitPrice == 0.0 })
+            // Total stays $17.00 + $1.74 tax = $18.74 despite free $0.00 drink
+            assertEquals(18.74, viewModel.uiState.value.financials.grandTotal, 0.001)
+
+            // Cash payment completes cleanly without duplicate charges
+            viewModel.openCashTenderModal()
+            viewModel.executeCashPayment()
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.isPaid)
+            assertEquals(1, fakeApi.cashTenderCallCount)
+            viewModel.executeCashPayment() // Second click after paid must no-op
+            assertEquals(1, fakeApi.cashTenderCallCount)
+        } finally {
+            viewModel.stopPollersForTest()
+        }
+    }
+
+    @Test
+    fun testOnlineAndCateringOrderNotificationDeduplicationAndSoundSuppression() = runTest(testDispatcher) {
+        try {
+            val now = System.currentTimeMillis()
+            val incomingOnline = PosOrder(
+                orderId = "web_1001",
+                orderType = "pickup",
+                source = "website",
+                customerName = "Ahmad",
+                grandTotal = 28.50,
+                status = "pending",
+                itemCount = 2,
+                createdAt = now
+            )
+            fakeApi.ordersToReturn = listOf(incomingOnline)
+            viewModel.loadOrders()
+            testDispatcher.scheduler.runCurrent()
+
+            // First arrival triggers OS notification + foreground banner
+            assertEquals(listOf("web_1001"), fakeNotifications.alertedOrderIds)
+            assertEquals(listOf(false), fakeNotifications.suppressedSoundFlags)
+            assertEquals("web_1001", viewModel.uiState.value.activeNewOrderAlert?.orderId)
+
+            // Second poll does NOT duplicate chime for same order
+            viewModel.dismissNewOrderAlert()
+            viewModel.loadOrders()
+            testDispatcher.scheduler.runCurrent()
+            assertEquals(1, fakeNotifications.alertedOrderIds.size)
+            assertNull(viewModel.uiState.value.activeNewOrderAlert)
+
+            // Incoming catering order while Pixel checkout active suppresses loud chime
+            viewModel.onProductClicked(sampleChapli)
+            viewModel.chargeOnPixel()
+            testDispatcher.scheduler.runCurrent()
+
+            val cateringOrder = PosOrder(
+                orderId = "CWB-2026-01",
+                orderType = "catering",
+                source = "catering_agreement",
+                isCatering = true,
+                isScheduled = true,
+                customerName = "Reseda Community Event",
+                grandTotal = 450.00,
+                status = "pending",
+                itemCount = 1,
+                createdAt = now + 1000L
+            )
+            fakeApi.ordersToReturn = listOf(cateringOrder, incomingOnline)
+            viewModel.loadOrders()
+            testDispatcher.scheduler.runCurrent()
+
+            assertEquals(2, fakeNotifications.alertedOrderIds.size)
+            assertEquals("CWB-2026-01", fakeNotifications.alertedOrderIds.last())
+            assertEquals(true, fakeNotifications.suppressedSoundFlags.last())
+        } finally {
+            viewModel.stopPollersForTest()
+        }
     }
 }

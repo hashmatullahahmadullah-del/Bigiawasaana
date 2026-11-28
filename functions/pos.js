@@ -32,6 +32,438 @@ function isPosAuthorized(context) {
 }
 
 // ─── FINANCIAL & MODIFIER VALIDATION (Pure Server Authority) ────────────────
+function resolveMenuImgUrl(rawImg) {
+  let imgUrl = typeof rawImg === 'string' ? rawImg.trim() : '';
+  if (!imgUrl) return '';
+  if (imgUrl.includes('firebasestorage.googleapis.com') && imgUrl.includes('menu-images')) {
+    const match = imgUrl.match(/menu-images%2F([^?&]+)/);
+    if (match && match[1]) {
+      return `https://www.bigiawasaana.com/m-img/${match[1]}?cb=2`;
+    }
+  }
+  if (imgUrl.startsWith('/')) {
+    return `https://www.bigiawasaana.com${imgUrl}`;
+  }
+  if (!imgUrl.startsWith('http://') && !imgUrl.startsWith('https://')) {
+    return `https://www.bigiawasaana.com/${imgUrl}`;
+  }
+  return imgUrl;
+}
+
+function isGroupVariantType(group) {
+  if (!group) return false;
+  if (group.isVariant === true) return true;
+  const gnLower = String(group.name || '').toLowerCase();
+  return gnLower.includes('variant') ||
+    gnLower.includes('size') ||
+    (gnLower.includes('option') && Boolean(group.required));
+}
+
+function isGroupSurchargeMode(group) {
+  if (!group) return true;
+  if (group.priceMode === 'surcharge') return true;
+  if (group.priceMode === 'replacement') return false;
+  if (!isGroupVariantType(group)) return true;
+  const opts = Array.isArray(group.options) ? group.options : [];
+  if (opts.length === 0) return true;
+  // Baseline $0.00 option means positive variant prices act as surcharges;
+  // all options > $0 means each variant carries the full unit price and replaces basePrice.
+  return opts.some(o => Math.round((Number(o.price) || 0) * 100) === 0);
+}
+
+function synthesizeMenuModifierGroups(menuData) {
+  if (!menuData) return [];
+  if (Array.isArray(menuData.modifierGroups) && menuData.modifierGroups.length > 0) {
+    return menuData.modifierGroups.map(g => ({
+      ...g,
+      isVariant: isGroupVariantType(g),
+      priceMode: isGroupSurchargeMode(g) ? 'surcharge' : 'replacement'
+    }));
+  }
+  if (Array.isArray(menuData.modifiers) && menuData.modifiers.length > 0) {
+    return menuData.modifiers.map(g => ({
+      ...g,
+      isVariant: isGroupVariantType(g),
+      priceMode: isGroupSurchargeMode(g) ? 'surcharge' : 'replacement'
+    }));
+  }
+  const synth = [];
+  if (Array.isArray(menuData.variants) && menuData.variants.length > 0) {
+    const variantGroup = {
+      name: 'Size / Variant',
+      required: true,
+      minSelections: 1,
+      maxSelections: 1,
+      multi: false,
+      isVariant: true,
+      options: menuData.variants.map(v => ({
+        name: v.name,
+        price: Number(v.price) || 0
+      }))
+    };
+    variantGroup.priceMode = isGroupSurchargeMode(variantGroup) ? 'surcharge' : 'replacement';
+    synth.push(variantGroup);
+  }
+  if (Array.isArray(menuData.addOns) && menuData.addOns.length > 0) {
+    synth.push({
+      name: 'Add-Ons',
+      required: false,
+      minSelections: 0,
+      maxSelections: 10,
+      multi: true,
+      isVariant: false,
+      priceMode: 'surcharge',
+      options: menuData.addOns.map(a => ({
+        name: a.name,
+        price: Number(a.price) || 0
+      }))
+    });
+  }
+  return synth;
+}
+
+function findMatchingOptionInList(options, mod) {
+  if (!Array.isArray(options) || options.length === 0 || !mod) return null;
+  if (Number.isInteger(mod.optionIndex) && mod.optionIndex >= 0 && mod.optionIndex < options.length) {
+    const byIdx = options[mod.optionIndex];
+    if (!mod.name || byIdx.name === mod.name) {
+      return { opt: byIdx, index: mod.optionIndex };
+    }
+  }
+  const modName = String(mod.name || '');
+  const candidates = [];
+  options.forEach((opt, idx) => {
+    if (String(opt.name || '') === modName) {
+      candidates.push({ opt, index: idx });
+    }
+  });
+  if (candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+  if (mod.price !== undefined && mod.price !== null && mod.price !== '') {
+    const targetCents = Math.round((Number(mod.price) || 0) * 100);
+    const exactPrice = candidates.find(c => Math.round((Number(c.opt.price) || 0) * 100) === targetCents);
+    if (exactPrice) return exactPrice;
+  }
+  return candidates[0];
+}
+
+function resolveLinePricingFromMenu(line, menuData, options = {}) {
+  const { enforceExplicitRequired = true, checkSoldOut = true } = options;
+  const itemId = line.itemId || line.id || '';
+  const qty = Math.max(1, Math.min(100, parseInt(line.quantity || line.qty || 1, 10) || 1));
+
+  if (line.isPromotionalReward === true) {
+    const promoBasePrice = Math.max(0, Number(line.basePrice || (menuData && menuData.price) || 0));
+    return {
+      lineId: line.lineId || `line_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+      itemId,
+      name: line.name || (menuData && menuData.name) || 'Promotional Reward',
+      img: resolveMenuImgUrl(line.img || line.imageUrl || (menuData ? (menuData.img || menuData.image || menuData.imageUrl) : '')),
+      basePrice: promoBasePrice,
+      price: 0.0,
+      unitPrice: 0.0,
+      unitPriceCents: 0,
+      quantity: qty,
+      lineTotal: 0.0,
+      lineTotalCents: 0,
+      modifiers: Array.isArray(line.modifiers) ? line.modifiers : [],
+      notes: (line.notes || '').toString().slice(0, 150),
+      isPromotionalReward: true
+    };
+  }
+
+  if (menuData) {
+    if (checkSoldOut && (menuData.isSoldOut || menuData.soldOut)) {
+      throw new functions.https.HttpsError('failed-precondition', `"${menuData.name || 'Item'}" is currently sold out (86-ed).`);
+    }
+
+    const basePrice = Number(menuData.price) || 0;
+    if (basePrice <= 0) {
+      throw new functions.https.HttpsError('internal', `Invalid price recorded for item "${menuData.name}".`);
+    }
+
+    let configuredBaseCents = Math.round(basePrice * 100);
+    let modSurchargeCents = 0;
+    const verifiedModifiers = [];
+
+    const explicitGroups = (Array.isArray(menuData.modifierGroups) && menuData.modifierGroups.length > 0)
+      ? menuData.modifierGroups
+      : (Array.isArray(menuData.modifiers) ? menuData.modifiers : []);
+    const synthesizedGroups = synthesizeMenuModifierGroups(menuData);
+    const availableVariants = Array.isArray(menuData.variants) ? menuData.variants : [];
+    const availableAddOns = Array.isArray(menuData.addOns) ? menuData.addOns : [];
+    const selectedMods = Array.isArray(line.modifiers) ? line.modifiers : [];
+
+    if (enforceExplicitRequired) {
+      for (const group of explicitGroups) {
+        if (group.required) {
+          const hasSelection = selectedMods.some(m => m.groupName === group.name);
+          if (!hasSelection) {
+            throw new functions.https.HttpsError('invalid-argument', `Missing required modifier "${group.name}" for "${menuData.name}".`);
+          }
+        }
+      }
+    }
+
+    const variantArraySurcharge = availableVariants.some(v => Math.round((Number(v.price) || 0) * 100) === 0);
+
+    for (const mod of selectedMods) {
+      let authoritativeModPrice = 0;
+      let isVariantOption = false;
+      let isSurcharge = true;
+      let resolvedGroupName = mod.groupName || '';
+      let resolvedOptionIndex = Number.isInteger(mod.optionIndex) ? mod.optionIndex : -1;
+      let matched = false;
+
+      for (const group of synthesizedGroups) {
+        if (!mod.groupName || group.name === mod.groupName) {
+          const hit = findMatchingOptionInList(group.options || [], mod);
+          if (hit) {
+            authoritativeModPrice = Number(hit.opt.price) || 0;
+            resolvedGroupName = group.name;
+            resolvedOptionIndex = hit.index;
+            isVariantOption = isGroupVariantType(group);
+            isSurcharge = isGroupSurchargeMode(group);
+            matched = true;
+            break;
+          }
+        }
+      }
+
+      if (!matched && availableVariants.length > 0) {
+        const hit = findMatchingOptionInList(availableVariants, mod);
+        if (hit) {
+          authoritativeModPrice = Number(hit.opt.price) || 0;
+          resolvedGroupName = mod.groupName || 'Size / Variant';
+          resolvedOptionIndex = hit.index;
+          isVariantOption = true;
+          isSurcharge = variantArraySurcharge || mod.priceMode === 'surcharge';
+          matched = true;
+        }
+      }
+
+      if (!matched && availableAddOns.length > 0) {
+        const hit = findMatchingOptionInList(availableAddOns, mod);
+        if (hit) {
+          authoritativeModPrice = Number(hit.opt.price) || 0;
+          resolvedGroupName = mod.groupName || 'Add-Ons';
+          resolvedOptionIndex = hit.index;
+          isVariantOption = false;
+          isSurcharge = true;
+          matched = true;
+        }
+      }
+
+      if (!matched) {
+        for (const group of synthesizedGroups) {
+          const hit = findMatchingOptionInList(group.options || [], mod);
+          if (hit) {
+            authoritativeModPrice = Number(hit.opt.price) || 0;
+            resolvedGroupName = group.name;
+            resolvedOptionIndex = hit.index;
+            isVariantOption = isGroupVariantType(group);
+            isSurcharge = isGroupSurchargeMode(group);
+            matched = true;
+            break;
+          }
+        }
+      }
+
+      const optCents = Math.round(authoritativeModPrice * 100);
+      if (isVariantOption && !isSurcharge && optCents > 0) {
+        configuredBaseCents = optCents;
+      } else {
+        modSurchargeCents += optCents;
+      }
+
+      verifiedModifiers.push({
+        groupName: resolvedGroupName || (isVariantOption ? 'Size / Variant' : 'Customization'),
+        name: mod.name,
+        price: authoritativeModPrice,
+        isVariant: isVariantOption,
+        priceMode: isVariantOption && !isSurcharge ? 'replacement' : 'surcharge',
+        ...(resolvedOptionIndex >= 0 ? { optionIndex: resolvedOptionIndex } : {})
+      });
+    }
+
+    const unitPriceCents = configuredBaseCents + modSurchargeCents;
+    const unitPrice = unitPriceCents / 100;
+    const lineTotalCents = unitPriceCents * qty;
+    const lineTotal = lineTotalCents / 100;
+
+    return {
+      lineId: line.lineId || `line_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+      itemId,
+      name: menuData.name,
+      img: resolveMenuImgUrl(line.img || line.imageUrl || menuData.img || menuData.image || menuData.imageUrl || ''),
+      basePrice: configuredBaseCents / 100,
+      price: unitPrice,
+      unitPrice,
+      unitPriceCents,
+      quantity: qty,
+      lineTotal,
+      lineTotalCents,
+      modifiers: verifiedModifiers,
+      notes: (line.notes || '').toString().slice(0, 150)
+    };
+  }
+
+  // Fallback for offline/synthetic items without a Firestore catalog record
+  const rawBaseCents = Math.round((Number(line.basePrice ?? line.unitPrice ?? line.price ?? 0) || 0) * 100);
+  const selectedMods = Array.isArray(line.modifiers) ? line.modifiers : [];
+  let configuredBaseCents = rawBaseCents;
+  let modSurchargeCents = 0;
+  const cleanedMods = [];
+
+  for (const mod of selectedMods) {
+    const optCents = Math.round((Number(mod.price) || 0) * 100);
+    const gnLower = String(mod.groupName || '').toLowerCase();
+    const looksVariant = mod.isVariant === true || gnLower.includes('variant') || gnLower.includes('size');
+    const isReplacement = mod.priceMode === 'replacement' || (looksVariant && mod.priceMode !== 'surcharge' && optCents > 0);
+    if (isReplacement) {
+      configuredBaseCents = optCents;
+    } else {
+      modSurchargeCents += optCents;
+    }
+    cleanedMods.push({
+      groupName: mod.groupName || (looksVariant ? 'Size / Variant' : 'Customization'),
+      name: mod.name || '',
+      price: optCents / 100,
+      isVariant: looksVariant,
+      priceMode: isReplacement ? 'replacement' : 'surcharge'
+    });
+  }
+
+  const unitPriceCents = configuredBaseCents + modSurchargeCents;
+  const lineTotalCents = unitPriceCents * qty;
+  return {
+    lineId: line.lineId || `line_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+    itemId,
+    name: line.name || 'Item',
+    img: resolveMenuImgUrl(line.img || line.imageUrl || ''),
+    basePrice: configuredBaseCents / 100,
+    price: unitPriceCents / 100,
+    unitPrice: unitPriceCents / 100,
+    unitPriceCents,
+    quantity: qty,
+    lineTotal: lineTotalCents / 100,
+    lineTotalCents,
+    modifiers: cleanedMods,
+    notes: (line.notes || '').toString().slice(0, 150)
+  };
+}
+
+async function deductInventoryForPaidOrder(orderId, orderDoc, customDb = db) {
+  if (!orderId || !orderDoc || !Array.isArray(orderDoc.lines || orderDoc.items)) {
+    return { deducted: false, reason: 'NO_LINES' };
+  }
+  const orderRef = customDb.collection('orders').doc(orderId);
+  const lines = (orderDoc.lines || orderDoc.items).filter(l => l && !l.isPromotionalReward);
+  const itemIds = [...new Set(lines.map(l => l.itemId || l.id).filter(Boolean))];
+  if (itemIds.length === 0) {
+    return { deducted: false, reason: 'NO_MENU_IDS' };
+  }
+
+  try {
+    return await customDb.runTransaction(async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (orderSnap.exists && orderSnap.data().inventoryDeducted === true) {
+        return { deducted: false, reason: 'ALREADY_DEDUCTED' };
+      }
+
+      const menuSnaps = await Promise.all(itemIds.map(id => tx.get(customDb.collection('menu').doc(id))));
+      const menuMap = new Map();
+      menuSnaps.forEach(s => {
+        if (s.exists) menuMap.set(s.id, s);
+      });
+
+      const invSnap = await tx.get(customDb.collection('inventory'));
+      const invById = new Map();
+      const invByName = new Map();
+      invSnap.forEach(d => {
+        invById.set(d.id, d);
+        const nm = String(d.data().name || '').trim().toLowerCase();
+        if (nm) invByName.set(nm, d);
+      });
+
+      const ingSnap = await tx.get(customDb.collection('unitEconomics_ingredients'));
+      const ingNameById = new Map();
+      ingSnap.forEach(d => {
+        ingNameById.set(d.id, String(d.data().name || '').trim().toLowerCase());
+      });
+
+      const invDeltaByDocId = new Map();
+      const menuStockDeltaById = new Map();
+
+      for (const line of lines) {
+        const mId = line.itemId || line.id;
+        const mSnap = menuMap.get(mId);
+        if (!mSnap) continue;
+        const mData = mSnap.data();
+        const qty = Math.max(1, parseInt(line.quantity || line.qty || 1, 10) || 1);
+
+        if (typeof mData.dailyStock === 'number') {
+          menuStockDeltaById.set(mId, (menuStockDeltaById.get(mId) || 0) + qty);
+        }
+
+        const ingredients = Array.isArray(mData.economics?.ingredients) ? mData.economics.ingredients : [];
+        for (const ing of ingredients) {
+          const usage = (Number(ing.quantity) || 0) * qty;
+          if (usage <= 0) continue;
+          const targetInv = invById.get(ing.inventoryId || ing.ingredientId) ||
+            invByName.get(ingNameById.get(ing.ingredientId) || String(ing.name || '').trim().toLowerCase());
+          if (targetInv) {
+            invDeltaByDocId.set(targetInv.id, (invDeltaByDocId.get(targetInv.id) || 0) + usage);
+          }
+        }
+
+        if (mData.inventoryItemId && invById.has(mData.inventoryItemId)) {
+          invDeltaByDocId.set(mData.inventoryItemId, (invDeltaByDocId.get(mData.inventoryItemId) || 0) + qty);
+        }
+      }
+
+      const adjustments = [];
+      for (const [invId, dec] of invDeltaByDocId.entries()) {
+        const docSnap = invById.get(invId);
+        const curStock = Number(docSnap.data().stockQuantity || 0);
+        const nextStock = Math.max(0, Math.round((curStock - dec) * 1000) / 1000);
+        tx.update(docSnap.ref, {
+          stockQuantity: nextStock,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        });
+        adjustments.push({ inventoryId: invId, deducted: dec, previousStock: curStock, newStock: nextStock });
+      }
+
+      for (const [mId, dec] of menuStockDeltaById.entries()) {
+        const mSnap = menuMap.get(mId);
+        const curDaily = Number(mSnap.data().dailyStock || 0);
+        const nextDaily = Math.max(0, curDaily - dec);
+        const updatePayload = {
+          dailyStock: nextDaily,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        };
+        if (mSnap.data().trackStock === true && nextDaily <= 0) {
+          updatePayload.soldOut = true;
+          updatePayload.isSoldOut = true;
+        }
+        tx.update(mSnap.ref, updatePayload);
+        adjustments.push({ menuId: mId, deducted: dec, previousDailyStock: curDaily, newDailyStock: nextDaily });
+      }
+
+      tx.set(orderRef, {
+        inventoryDeducted: true,
+        inventoryDeductedAt: admin.firestore.FieldValue.serverTimestamp(),
+        inventoryAdjustments: adjustments
+      }, { merge: true });
+
+      return { deducted: true, adjustments };
+    });
+  } catch (err) {
+    console.warn(`[Inventory] Non-blocking deduction notice for ${orderId}:`, err.message);
+    return { deducted: false, error: err.message };
+  }
+}
+
 async function validateOrderFinancials(lines, discountPercent = 0, discountAmount = 0, tipPercent = 0, customTip = 0, menuDocsMap = null) {
   if (!Array.isArray(lines) || lines.length === 0) {
     throw new functions.https.HttpsError('invalid-argument', 'Order must contain at least one line item.');
@@ -40,7 +472,7 @@ async function validateOrderFinancials(lines, discountPercent = 0, discountAmoun
   // 1. Fetch menu documents if not provided
   const map = menuDocsMap || new Map();
   if (!menuDocsMap) {
-    const itemIds = [...new Set(lines.map(l => l.itemId || l.id).filter(Boolean))];
+    const itemIds = [...new Set(lines.filter(l => !l.isPromotionalReward).map(l => l.itemId || l.id).filter(Boolean))];
     const itemSnaps = await Promise.all(itemIds.map(id => db.collection('menu').doc(id).get()));
     itemSnaps.forEach(snap => {
       if (snap.exists) map.set(snap.id, snap.data());
@@ -54,102 +486,13 @@ async function validateOrderFinancials(lines, discountPercent = 0, discountAmoun
     const itemId = line.itemId || line.id;
     const menuData = map.get(itemId);
 
-    if (!menuData) {
+    if (!line.isPromotionalReward && !menuData) {
       throw new functions.https.HttpsError('not-found', `Menu item "${itemId}" not found in catalog.`);
     }
 
-    if (menuData.isSoldOut || menuData.soldOut) {
-      throw new functions.https.HttpsError('failed-precondition', `"${menuData.name || 'Item'}" is currently sold out (86-ed).`);
-    }
-
-    const qty = Math.max(1, Math.min(100, parseInt(line.quantity || line.qty || 1, 10)));
-    const basePrice = Number(menuData.price) || 0;
-    if (basePrice <= 0) {
-      throw new functions.https.HttpsError('internal', `Invalid price recorded for item "${menuData.name}".`);
-    }
-
-    // Process and validate modifiers
-    let modPriceTotal = 0;
-    const verifiedModifiers = [];
-
-    // Synthesize available modifiers from modifiers, variants, and addOns
-    const availableGroups = Array.isArray(menuData.modifiers) ? menuData.modifiers : [];
-    const availableVariants = Array.isArray(menuData.variants) ? menuData.variants : [];
-    const availableAddOns = Array.isArray(menuData.addOns) ? menuData.addOns : [];
-
-    const selectedMods = Array.isArray(line.modifiers) ? line.modifiers : [];
-
-    // Check required modifier groups
-    for (const group of availableGroups) {
-      if (group.required) {
-        const hasSelection = selectedMods.some(m => m.groupName === group.name);
-        if (!hasSelection) {
-          throw new functions.https.HttpsError('invalid-argument', `Missing required modifier "${group.name}" for "${menuData.name}".`);
-        }
-      }
-    }
-
-    // Validate modifier prices against database definitions
-    for (const mod of selectedMods) {
-      let authoritativeModPrice = 0;
-      let matched = false;
-
-      // 1. Check modifiers array
-      for (const group of availableGroups) {
-        if (group.name === mod.groupName) {
-          const opt = (group.options || []).find(o => o.name === mod.name);
-          if (opt) {
-            authoritativeModPrice = Number(opt.price) || 0;
-            matched = true;
-            break;
-          }
-        }
-      }
-
-      // 2. Fallback check variants
-      if (!matched) {
-        const v = availableVariants.find(va => va.name === mod.name);
-        if (v) {
-          authoritativeModPrice = Number(v.price) || 0;
-          matched = true;
-        }
-      }
-
-      // 3. Fallback check addOns
-      if (!matched) {
-        const a = availableAddOns.find(ad => ad.name === mod.name);
-        if (a) {
-          authoritativeModPrice = Number(a.price) || 0;
-          matched = true;
-        }
-      }
-
-      modPriceTotal += authoritativeModPrice;
-      verifiedModifiers.push({
-        groupName: mod.groupName || 'Customization',
-        name: mod.name,
-        price: authoritativeModPrice
-      });
-    }
-
-    const unitPrice = Math.round((basePrice + modPriceTotal) * 100) / 100;
-    const unitPriceCents = Math.round(unitPrice * 100);
-    const lineTotalCents = unitPriceCents * qty;
-
-    baseSubtotalCents += lineTotalCents;
-
-    verifiedLines.push({
-      lineId: line.lineId || `line_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
-      itemId,
-      name: menuData.name,
-      basePrice,
-      price: unitPrice,
-      unitPriceCents,
-      quantity: qty,
-      lineTotalCents,
-      modifiers: verifiedModifiers,
-      notes: (line.notes || '').toString().slice(0, 150)
-    });
+    const resolvedLine = resolveLinePricingFromMenu(line, menuData, { enforceExplicitRequired: true, checkSoldOut: true });
+    baseSubtotalCents += resolvedLine.lineTotalCents;
+    verifiedLines.push(resolvedLine);
   }
 
   // Discount calculation
@@ -647,6 +990,7 @@ exports.submitPosOrder = functions.https.onCall(async (data, context) => {
 
   // Write to official orders collection (immediately live on KDS)
   await db.collection('orders').doc(orderId).set(orderDoc);
+  await deductInventoryForPaidOrder(orderId, orderDoc);
 
   // Link completedOrderId to draft
   if (draftId) {
@@ -1279,40 +1623,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         const channels = Array.isArray(d.channels) ? d.channels : ['pos', 'web', 'delivery'];
         if (d.channels && !channels.includes('pos')) return;
 
-        let mods = Array.isArray(d.modifierGroups) && d.modifierGroups.length > 0 ? d.modifierGroups : null;
-        if (!mods && Array.isArray(d.modifiers) && d.modifiers.length > 0) mods = d.modifiers;
-        if (!mods) {
-          const synth = [];
-          if (Array.isArray(d.variants) && d.variants.length > 0) {
-            synth.push({
-              name: "Size / Variant",
-              required: true,
-              minSelections: 1,
-              maxSelections: 1,
-              multi: false,
-              options: d.variants.map(v => ({ name: v.name, price: Number(v.price) || 0 }))
-            });
-          }
-          if (Array.isArray(d.addOns) && d.addOns.length > 0) {
-            synth.push({
-              name: "Add-Ons",
-              required: false,
-              minSelections: 0,
-              maxSelections: 10,
-              multi: true,
-              options: d.addOns.map(a => ({ name: a.name, price: Number(a.price) || 0 }))
-            });
-          }
-          if (synth.length > 0) mods = synth;
-        }
-
-        let imgUrl = d.img || d.image || d.imageUrl || '';
-        if (imgUrl && typeof imgUrl === 'string' && imgUrl.includes('firebasestorage.googleapis.com') && imgUrl.includes('menu-images')) {
-          const match = imgUrl.match(/menu-images%2F([^?&]+)/);
-          if (match && match[1]) {
-            imgUrl = `https://www.bigiawasaana.com/m-img/${match[1]}?cb=2`;
-          }
-        }
+        let mods = synthesizeMenuModifierGroups(d);
+        let imgUrl = resolveMenuImgUrl(d.img || d.image || d.imageUrl || '');
 
         let rawCategory = (d.category || 'General').trim();
         let normCategory = rawCategory;
@@ -1365,22 +1677,68 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
     // ─── ROUTE: POST /cart/tenderCash (Cash Tender on Native POS)
     if (req.method === 'POST' && urlPath.includes('/cart/tenderCash')) {
       const body = req.body || {};
-      const { deviceId, sessionId, lines, cashReceived, orderType, customerName, notes, discountPercent, discountAmount } = body;
+      const { deviceId, sessionId, lines, cashReceived, orderType, customerName, notes, discountPercent, discountAmount, idempotencyKey } = body;
       const targetDevice = deviceId || 'pixel8a_terminal_01';
 
       if (!Array.isArray(lines) || lines.length === 0) {
         return res.status(400).json({ error: 'Cart is empty. Add dishes first.' });
       }
 
+      const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${targetDevice}`);
+      const curSessSnap = await sessRef.get();
+      const curSess = curSessSnap.exists ? curSessSnap.data() : {};
+
+      // Guard against duplicate cash charges on an already-PAID session
+      if (sessionId && curSess.sessionId === sessionId && (curSess.paymentStatus === 'PAID' || curSess.status === 'PAYMENT_SUCCESS') && curSess.completedOrderId) {
+        return res.status(200).json({
+          success: true,
+          alreadyPaid: true,
+          orderId: curSess.completedOrderId,
+          grandTotal: curSess.finalTotal || curSess.financials?.grandTotal || 0,
+          cashReceived: curSess.paymentDetails?.cashReceived || curSess.finalTotal || 0,
+          changeDue: curSess.paymentDetails?.changeDue || 0,
+          status: 'PAID'
+        });
+      }
+
+      if (curSess.status === 'PAYMENT_PROCESSING') {
+        return res.status(409).json({
+          error: 'PAYMENT_IN_PROGRESS: Card payment is currently processing on Pixel 8a.'
+        });
+      }
+
+      // Optional client idempotency check
+      const cleanIdempKey = (typeof idempotencyKey === 'string' && idempotencyKey.trim()) ? idempotencyKey.trim().slice(0, 100) : null;
+      if (cleanIdempKey) {
+        const existingIdemp = await db.collection('orders').where('cashIdempotencyKey', '==', cleanIdempKey).limit(1).get();
+        if (!existingIdemp.empty) {
+          const ex = existingIdemp.docs[0].data();
+          return res.status(200).json({
+            success: true,
+            alreadyPaid: true,
+            orderId: ex.orderId || existingIdemp.docs[0].id,
+            grandTotal: ex.grandTotal || 0,
+            cashReceived: ex.paymentDetails?.cashReceived || ex.grandTotal || 0,
+            changeDue: ex.paymentDetails?.changeDue || 0,
+            status: 'PAID'
+          });
+        }
+      }
+
       const serverFinancials = await validateOrderFinancials(lines, discountPercent, discountAmount, 0, 0);
+      const grandTotalCents = serverFinancials.grandTotalCents;
       const grandTotal = serverFinancials.grandTotal;
-      const received = Number(cashReceived) || grandTotal;
-      if (received < grandTotal) {
+      const hasExplicitCash = cashReceived !== undefined && cashReceived !== null && Number(cashReceived) > 0;
+      const receivedCents = hasExplicitCash ? Math.round(Number(cashReceived) * 100) : grandTotalCents;
+      const received = receivedCents / 100;
+      if (receivedCents < grandTotalCents) {
         return res.status(400).json({ error: `Insufficient cash tendered. Total is $${grandTotal.toFixed(2)}, received $${received.toFixed(2)}.` });
       }
 
-      const changeDue = Math.max(0, received - grandTotal);
+      const changeDueCents = Math.max(0, receivedCents - grandTotalCents);
+      const changeDue = changeDueCents / 100;
       const orderId = `pos_cash_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+      const resolvedSessionId = sessionId || (curSess.paymentStatus !== 'PAID' ? curSess.sessionId : null) || `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
 
       const orderDoc = {
         orderId,
@@ -1388,6 +1746,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         source: 'pos',
         registerId: 'reg_chromebook_01',
         deviceId: targetDevice,
+        sessionId: resolvedSessionId,
+        ...(cleanIdempKey ? { cashIdempotencyKey: cleanIdempKey } : {}),
         orderType: orderType || 'walk_in',
         customerName: (customerName || '').trim().slice(0, 80) || 'Walk-in Guest',
         items: serverFinancials.verifiedLines,
@@ -1419,15 +1779,16 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       };
 
       await db.collection('orders').doc(orderId).set(orderDoc);
+      await deductInventoryForPaidOrder(orderId, orderDoc);
 
-      const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${targetDevice}`);
       await sessRef.set({
-        sessionId: sessionId || `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
+        sessionId: resolvedSessionId,
         registerId: 'reg_chromebook_01',
         deviceId: targetDevice,
         status: 'PAYMENT_SUCCESS',
         paymentStatus: 'PAID',
         completedOrderId: orderId,
+        editRequested: false,
         finalTotal: grandTotal,
         finalTotalCents: serverFinancials.grandTotalCents,
         lines: serverFinancials.verifiedLines,
@@ -1443,6 +1804,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       return res.status(200).json({
         success: true,
         orderId,
+        sessionId: resolvedSessionId,
+        financials: serverFinancials,
         grandTotal,
         cashReceived: received,
         changeDue,
@@ -1450,35 +1813,362 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       });
     }
 
-    // ─── ROUTE: GET /orders (Recent Orders for Native POS)
+    // ─── ROUTE: GET /orders (Unified Omnichannel Orders + Confirmed Catering for Native POS)
     if (req.method === 'GET' && urlPath.includes('/orders')) {
-      const snap = await db.collection('orders')
-        .orderBy('createdAt', 'desc')
-        .limit(40)
-        .get();
+      const toMillis = (val) => {
+        if (!val) return 0;
+        if (typeof val === 'number') return val;
+        if (typeof val.toMillis === 'function') return val.toMillis();
+        if (val._seconds) return val._seconds * 1000;
+        const parsed = Date.parse(String(val));
+        return Number.isNaN(parsed) ? 0 : parsed;
+      };
+
+      const normalizeFulfillmentStatus = (raw) => {
+        const s = String(raw || 'pending').trim().toLowerCase();
+        if (['cancelled', 'canceled', 'refunded', 'void', 'declined'].includes(s)) return 'canceled';
+        if (['completed', 'fulfilled', 'delivered', 'picked_up', 'done'].includes(s)) return 'completed';
+        if (['ready', 'ready_for_pickup', 'out_for_delivery'].includes(s)) return 'ready';
+        if (['preparing', 'in_progress', 'cooking', 'making'].includes(s)) return 'preparing';
+        return 'pending';
+      };
+
+      const [ordersSnap, agreementsSnap, quotesSnap, menuSnap] = await Promise.all([
+        db.collection('orders').orderBy('createdAt', 'desc').limit(100).get(),
+        db.collection('catering_agreements').limit(40).get().catch(() => ({ forEach: () => {} })),
+        db.collection('catering_quotes').limit(40).get().catch(() => ({ forEach: () => {} })),
+        db.collection('menu').get().catch(() => ({ forEach: () => {} }))
+      ]);
+
+      const menuImgById = new Map();
+      const menuImgByName = new Map();
+      menuSnap.forEach(m => {
+        const md = m.data();
+        const url = resolveMenuImgUrl(md.img || md.image || md.imageUrl || '');
+        if (url) {
+          menuImgById.set(m.id, url);
+          if (md.name) menuImgByName.set(String(md.name).trim().toLowerCase(), url);
+        }
+      });
+
+      const normalizeOrderLines = (rawLines = []) => {
+        if (!Array.isArray(rawLines)) return [];
+        return rawLines.map((l, idx) => {
+          const itemId = l.itemId || l.id || '';
+          const name = l.name || l.dishName || l.title || 'Menu Item';
+          const qty = Math.max(1, parseInt(l.quantity || l.qty || 1, 10) || 1);
+          const unitPrice = Number(l.price ?? l.unitPrice ?? l.basePrice ?? 0) || 0;
+          const basePrice = Number(l.basePrice ?? unitPrice) || unitPrice;
+          const lineTotal = Number(l.lineTotal) > 0 ? Number(l.lineTotal) : (Number(l.lineTotalCents) > 0 ? Number(l.lineTotalCents) / 100 : (unitPrice * qty));
+
+          let mods = [];
+          if (Array.isArray(l.modifiers) && l.modifiers.length > 0) {
+            mods = l.modifiers.map(m => ({
+              groupName: m.groupName || (m.isVariant ? 'Size / Variant' : 'Option'),
+              name: m.name || String(m),
+              price: Number(m.price) || 0,
+              isVariant: Boolean(m.isVariant),
+              priceMode: m.priceMode || (m.isVariant ? 'replacement' : 'surcharge')
+            }));
+          } else {
+            if (l.selectedVariant) {
+              mods.push({ groupName: 'Variant', name: String(l.selectedVariant), price: 0, isVariant: true, priceMode: 'replacement' });
+            }
+            if (Array.isArray(l.selectedAddOns)) {
+              l.selectedAddOns.forEach(a => {
+                if (typeof a === 'string' && a.trim()) {
+                  mods.push({ groupName: 'Add-On', name: a.trim(), price: 0, isVariant: false, priceMode: 'surcharge' });
+                } else if (a && a.name) {
+                  mods.push({ groupName: 'Add-On', name: String(a.name), price: Number(a.price) || 0, isVariant: false, priceMode: 'surcharge' });
+                }
+              });
+            }
+            if (l.spiceLevel) {
+              mods.push({ groupName: 'Spice', name: String(l.spiceLevel), price: 0, isVariant: false, priceMode: 'surcharge' });
+            }
+            if (l.isMeal) {
+              mods.push({ groupName: 'Meal', name: 'Make it a Meal', price: 0, isVariant: false, priceMode: 'surcharge' });
+            }
+          }
+
+          const rawImg = resolveMenuImgUrl(l.img || l.imageUrl || l.image || '');
+          const lookupImg = rawImg ||
+            menuImgById.get(itemId) ||
+            menuImgByName.get(String(l.baseName || name).replace(/^FREE\s+/i, '').trim().toLowerCase()) ||
+            '';
+
+          return {
+            lineId: l.lineId || `line_${idx}`,
+            itemId,
+            name,
+            quantity: qty,
+            price: unitPrice,
+            basePrice,
+            lineTotal: Math.round(lineTotal * 100) / 100,
+            modifiers: mods,
+            notes: (l.notes || l.specialInstructions || '').toString(),
+            img: lookupImg,
+            isPromotionalReward: Boolean(l.isPromotionalReward)
+          };
+        });
+      };
 
       const ordersList = [];
-      snap.forEach(docSnap => {
+
+      ordersSnap.forEach(docSnap => {
         const d = docSnap.data();
+        if (d.isSimulation === true || d.kdsHidden === true) return;
+
+        const lines = normalizeOrderLines(d.items || d.lines || []);
+        const pickup = d.pickup || {};
+        const deliveryAddr = d.deliveryAddress || d.address || pickup.deliveryAddress || pickup.address || '';
+        const scheduledTime = d.scheduledTime || pickup.scheduledTime || d.estimatedReadyAt || '';
+
+        let orderType = d.orderType || '';
+        if (!orderType) {
+          if (deliveryAddr) orderType = 'delivery';
+          else if (pickup.type === 'scheduled' || String(d.status || '').toLowerCase() === 'scheduled') orderType = 'scheduled';
+          else if (String(d.source || '').toLowerCase() === 'website') orderType = 'pickup';
+          else orderType = 'walk_in';
+        }
+
+        const rawStatus = d.status || 'pending';
+        const status = normalizeFulfillmentStatus(rawStatus);
+        const f = d.financials || {};
+        const grandTotal = Number(d.grandTotal ?? d.total ?? f.grandTotal ?? 0) || 0;
+        const baseSubtotal = Number(d.baseSubtotal ?? d.subtotal ?? f.baseSubtotal ?? grandTotal) || 0;
+        const discountTotal = Number(d.discountTotal ?? d.discount ?? f.discountTotal ?? 0) || 0;
+        const salesTax = Number(d.salesTax ?? d.tax ?? f.salesTax ?? 0) || 0;
+        const tipAmount = Number(d.tipAmount ?? d.tip ?? f.tipAmount ?? 0) || 0;
+        const itemCount = lines.reduce((acc, i) => acc + (i.quantity || 1), 0);
+
+        let tenderType = d.tenderType || d.paymentDetails?.method || '';
+        if (!tenderType && d.cardBrand) {
+          tenderType = `Square Card (${d.cardBrand}${d.cardLast4 ? ` ••${d.cardLast4}` : ''})`;
+        } else if (!tenderType) {
+          tenderType = String(d.source || '').toLowerCase() === 'website' ? 'Square Online' : 'Cash';
+        }
+
+        const rawPay = String(d.paymentStatus || (status === 'canceled' ? 'REFUNDED' : 'PAID')).toUpperCase();
+        const paymentStatus = rawPay === 'PAID' || rawPay === 'COMPLETED' ? 'PAID'
+          : (rawPay === 'DEPOSIT_PAID' ? 'DEPOSIT_PAID' : rawPay);
+
         ordersList.push({
           orderId: d.orderId || docSnap.id,
-          orderType: d.orderType || 'walk_in',
+          displayNumber: d.orderNumber || (d.orderId || docSnap.id).slice(-6).toUpperCase(),
+          collectionName: 'orders',
+          orderType,
+          source: d.source || (orderType === 'walk_in' ? 'pos' : 'website'),
+          isCatering: orderType === 'catering' || Boolean(d.isCatering),
+          isScheduled: Boolean(scheduledTime) || orderType === 'scheduled' || orderType === 'preorder' || String(rawStatus).toLowerCase() === 'scheduled',
           customerName: d.customerName || 'Walk-in Guest',
-          grandTotal: d.grandTotal || d.total || 0,
-          paymentStatus: d.paymentStatus || 'PAID',
-          tenderType: d.tenderType || d.paymentDetails?.method || 'Cash',
-          status: d.status || 'pending',
-          itemCount: Array.isArray(d.items) ? d.items.reduce((acc, i) => acc + (i.quantity || 1), 0) : (d.lines ? d.lines.length : 0),
-          lines: d.items || d.lines || [],
-          createdAt: d.createdAt?.toMillis ? d.createdAt.toMillis() : (typeof d.createdAt === 'number' ? d.createdAt : Date.now())
+          customerPhone: d.customerPhone || d.phone || d.customerPhoneMasked || '',
+          customerEmail: d.customerEmail || '',
+          deliveryAddress: String(deliveryAddr || ''),
+          driverNote: String(d.driverNote || d.deliveryNotes || pickup.instructions || ''),
+          baseSubtotal,
+          discountTotal,
+          salesTax,
+          tipAmount,
+          grandTotal,
+          depositPaid: Number(d.depositPaid || (paymentStatus === 'PAID' ? grandTotal : 0)),
+          balanceDue: Number(d.balanceDue ?? (paymentStatus === 'PAID' ? 0 : grandTotal)),
+          paymentStatus,
+          tenderType,
+          status,
+          rawStatus,
+          itemCount,
+          scheduledTime: String(scheduledTime || ''),
+          notes: d.notes || pickup.notes || '',
+          lines,
+          createdAt: toMillis(d.createdAt) || Date.now(),
+          updatedAt: toMillis(d.updatedAt) || toMillis(d.createdAt) || Date.now()
         });
       });
+
+      // Confirmed Catering Agreements (exclude drafts/declined/expired unconfirmed requests)
+      agreementsSnap.forEach(docSnap => {
+        const a = docSnap.data();
+        const stLower = String(a.status || '').toLowerCase();
+        const depositPaid = Number(a.pricing?.depositPaid || 0);
+        const isConfirmed = ['deposit_paid', 'signed_cash_pending', 'awaiting_card_deposit', 'confirmed', 'preparing', 'ready', 'completed'].includes(stLower) || depositPaid > 0 || Boolean(a.legalProof);
+        if (!isConfirmed) return;
+
+        const evt = a.event || {};
+        const pricing = a.pricing || {};
+        const client = a.client || {};
+        const fulfillmentRaw = a.fulfillmentStatus || stLower;
+        const normStatus = normalizeFulfillmentStatus(
+          ['preparing', 'ready', 'completed', 'canceled', 'cancelled'].includes(String(fulfillmentRaw).toLowerCase())
+            ? fulfillmentRaw
+            : 'pending'
+        );
+
+        const rawDishes = Array.isArray(evt.dishes) && evt.dishes.length > 0
+          ? evt.dishes
+          : (evt.menuSummary ? [{ name: evt.menuSummary, quantity: 1, price: Number(pricing.foodSubtotal || pricing.estimatedTotal || 0), notes: `${evt.guestCount || ''} guests`.trim() }] : [{ name: `Catering Event (${evt.guestCount || 20} Guests)`, quantity: 1, price: Number(pricing.estimatedTotal || 0) }]);
+
+        const lines = normalizeOrderLines(rawDishes);
+        const estTotal = Number(pricing.estimatedTotal || 0);
+        const balDue = Number(pricing.balanceDue ?? Math.max(0, estTotal - depositPaid));
+        const payStatus = balDue <= 0 && estTotal > 0 ? 'PAID' : (depositPaid > 0 ? 'DEPOSIT_PAID' : 'UNPAID');
+
+        ordersList.push({
+          orderId: a.agreementNumber || docSnap.id,
+          displayNumber: a.agreementNumber || docSnap.id.slice(-6).toUpperCase(),
+          collectionName: 'catering_agreements',
+          orderType: 'catering',
+          source: 'catering_agreement',
+          isCatering: true,
+          isScheduled: true,
+          customerName: client.name || 'Catering Client',
+          customerPhone: client.phone || '',
+          customerEmail: client.email || '',
+          deliveryAddress: evt.deliveryAddress || client.confirmedAddress || '',
+          driverNote: evt.fulfillment === 'delivery' ? 'Catering Delivery' : 'Catering Pickup',
+          baseSubtotal: Number(pricing.foodSubtotal || estTotal),
+          discountTotal: 0,
+          salesTax: 0,
+          tipAmount: 0,
+          grandTotal: estTotal,
+          depositPaid,
+          balanceDue: balDue,
+          paymentStatus: payStatus,
+          tenderType: a.payment?.method || (depositPaid > 0 ? 'Catering Deposit' : 'Pending'),
+          status: normStatus,
+          rawStatus: a.fulfillmentStatus || a.status || 'confirmed',
+          itemCount: lines.reduce((acc, l) => acc + (l.quantity || 1), 0),
+          scheduledTime: [evt.date, evt.time].filter(Boolean).join(' ').trim(),
+          notes: [evt.specialInstructions, client.notes, client.allergies ? `Allergies: ${client.allergies}` : ''].filter(Boolean).join(' | '),
+          lines,
+          createdAt: toMillis(a.createdAt) || Date.now(),
+          updatedAt: toMillis(a.updatedAt) || toMillis(a.createdAt) || Date.now()
+        });
+      });
+
+      // Accepted / Confirmed / Paid Catering Quotes ONLY (exclude unaccepted inquiries/sent/draft quotes)
+      quotesSnap.forEach(docSnap => {
+        const q = docSnap.data();
+        const stLower = String(q.status || '').toLowerCase();
+        const isConfirmed = ['accepted', 'confirmed', 'deposit_paid', 'paid', 'preparing', 'ready', 'completed'].includes(stLower);
+        if (!isConfirmed) return;
+
+        const evt = q.event || {};
+        const pricing = q.pricing || {};
+        const cust = q.customer || {};
+        const estTotal = Number(pricing.total ?? q.grandTotal ?? 0);
+        const depositPaid = Number(pricing.depositPaid ?? (stLower === 'paid' ? estTotal : 0));
+        const balDue = Number(pricing.balanceDue ?? Math.max(0, estTotal - depositPaid));
+        const payStatus = balDue <= 0 && estTotal > 0 ? 'PAID' : (depositPaid > 0 ? 'DEPOSIT_PAID' : 'UNPAID');
+
+        const rawItems = Array.isArray(q.items) && q.items.length > 0
+          ? q.items
+          : (Array.isArray(evt.dishes) && evt.dishes.length > 0
+            ? evt.dishes
+            : [{ name: q.packageName || `Accepted Catering Quote #${q.quoteNumber || ''}`, quantity: 1, price: estTotal }]);
+
+        const lines = normalizeOrderLines(rawItems);
+        const normStatus = normalizeFulfillmentStatus(q.fulfillmentStatus || (stLower === 'completed' ? 'completed' : (stLower === 'preparing' ? 'preparing' : (stLower === 'ready' ? 'ready' : 'pending'))));
+
+        ordersList.push({
+          orderId: q.quoteNumber || docSnap.id,
+          displayNumber: q.quoteNumber || docSnap.id.slice(-6).toUpperCase(),
+          collectionName: 'catering_quotes',
+          orderType: 'catering',
+          source: 'catering_quote',
+          isCatering: true,
+          isScheduled: true,
+          customerName: cust.name || q.clientName || 'Catering Client',
+          customerPhone: cust.phone || q.clientPhone || '',
+          customerEmail: cust.email || q.clientEmail || '',
+          deliveryAddress: evt.address || q.deliveryAddress || '',
+          driverNote: evt.fulfillment || '',
+          baseSubtotal: Number(pricing.subtotal || estTotal),
+          discountTotal: Number(pricing.discount || 0),
+          salesTax: Number(pricing.tax || 0),
+          tipAmount: Number(pricing.tip || 0),
+          grandTotal: estTotal,
+          depositPaid,
+          balanceDue: balDue,
+          paymentStatus: payStatus,
+          tenderType: q.paymentMethod || (depositPaid > 0 ? 'Catering Deposit' : 'Accepted Quote'),
+          status: normStatus,
+          rawStatus: q.fulfillmentStatus || q.status || 'accepted',
+          itemCount: lines.reduce((acc, l) => acc + (l.quantity || 1), 0),
+          scheduledTime: [evt.date || q.eventDate, evt.time || q.eventTime].filter(Boolean).join(' ').trim(),
+          notes: q.notes || evt.notes || '',
+          lines,
+          createdAt: toMillis(q.createdAt) || Date.now(),
+          updatedAt: toMillis(q.updatedAt) || toMillis(q.createdAt) || Date.now()
+        });
+      });
+
+      ordersList.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 
       return res.status(200).json({
         success: true,
         count: ordersList.length,
         orders: ordersList
       });
+    }
+
+    // ─── ROUTE: POST /orders/status (Update Order Fulfillment Status Without Re-Charging)
+    if (req.method === 'POST' && urlPath.includes('/orders/status')) {
+      const { orderId, status, collectionName } = req.body || {};
+      if (!orderId || !status) {
+        return res.status(400).json({ error: 'orderId and status required' });
+      }
+      const cleanStatus = String(status).trim().toLowerCase();
+      const allowedStatuses = ['pending', 'preparing', 'ready', 'completed', 'canceled'];
+      if (!allowedStatuses.includes(cleanStatus)) {
+        return res.status(400).json({ error: `Invalid fulfillment status '${status}'. Allowed: ${allowedStatuses.join(', ')}` });
+      }
+
+      if (collectionName === 'catering_agreements' || String(orderId).startsWith('CWB-') || String(orderId).startsWith('CAT-')) {
+        const directRef = db.collection('catering_agreements').doc(orderId);
+        const directSnap = await directRef.get();
+        let targetRef = directSnap.exists ? directRef : null;
+        if (!targetRef) {
+          const qSnap = await db.collection('catering_agreements').where('agreementNumber', '==', orderId).limit(1).get();
+          if (!qSnap.empty) targetRef = qSnap.docs[0].ref;
+        }
+        if (targetRef) {
+          await targetRef.set({
+            fulfillmentStatus: cleanStatus,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          return res.status(200).json({ success: true, orderId, status: cleanStatus, collectionName: 'catering_agreements' });
+        }
+      }
+
+      if (collectionName === 'catering_quotes' || String(orderId).startsWith('QT-') || String(orderId).startsWith('Q-')) {
+        const directRef = db.collection('catering_quotes').doc(orderId);
+        const directSnap = await directRef.get();
+        let targetRef = directSnap.exists ? directRef : null;
+        if (!targetRef) {
+          const qSnap = await db.collection('catering_quotes').where('quoteNumber', '==', orderId).limit(1).get();
+          if (!qSnap.empty) targetRef = qSnap.docs[0].ref;
+        }
+        if (targetRef) {
+          await targetRef.set({
+            fulfillmentStatus: cleanStatus,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp()
+          }, { merge: true });
+          return res.status(200).json({ success: true, orderId, status: cleanStatus, collectionName: 'catering_quotes' });
+        }
+      }
+
+      const orderRef = db.collection('orders').doc(orderId);
+      const oSnap = await orderRef.get();
+      if (!oSnap.exists) {
+        return res.status(404).json({ error: `Order "${orderId}" not found.` });
+      }
+
+      await orderRef.set({
+        status: cleanStatus,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+      return res.status(200).json({ success: true, orderId, status: cleanStatus, collectionName: 'orders' });
     }
 
     // ─── ROUTE: /heldOrders (Held Drafts Management)
@@ -1562,38 +2252,94 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
 
       // If cart empty or idle
-      if (!s.lines || s.lines.length === 0 || s.status === 'WELCOME_IDLE' || s.status === 'CANCELLED') {
+      if (!s.lines || s.lines.length === 0 || s.status === 'WELCOME_IDLE' || s.status === 'CANCELLED' || s.status === 'CLOSED') {
         return res.status(200).json({ success: true, session: null, state: 'WELCOME_IDLE' });
       }
 
       return res.status(200).json({ success: true, session: s });
     }
 
-    // ─── ROUTE 2: POST /cart/update (Called by Chromebook POS on Line Item Edits)
+    // ─── ROUTE 2: POST /cart/update (Called by Cashier POS on Line Item Edits)
     if (req.method === 'POST' && urlPath.includes('/cart/update')) {
       const body = req.body || {};
-      const { lines, discountPercent, discountAmount, orderType, customerName } = body;
+      const { lines, discountPercent, discountAmount, orderType, customerName, activeTicketId } = body;
       const deviceId = body.deviceId || 'pixel8a_terminal_01';
 
-      const verifiedLines = Array.isArray(lines) ? lines : [];
+      const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${deviceId}`);
+      const curSnap = await sessRef.get();
+      const curData = curSnap.exists ? curSnap.data() : {};
 
+      // Protection: If payment is actively processing, do not allow cart mutation
+      if (curData.status === 'PAYMENT_PROCESSING') {
+        return res.status(409).json({
+          error: 'CANNOT_MODIFY_CART_DURING_PAYMENT: Payment is actively processing.',
+          sessionId: curData.sessionId,
+          status: curData.status,
+          paymentStatus: curData.paymentStatus,
+          completedOrderId: curData.completedOrderId || null
+        });
+      }
+
+      // If client explicitly requests updating an existing session that is already paid, return 409
+      if (body.sessionId && body.sessionId === curData.sessionId && (curData.paymentStatus === 'PAID' || curData.status === 'PAYMENT_SUCCESS')) {
+        return res.status(409).json({
+          error: 'CANNOT_MODIFY_PAID_SESSION: Session is already paid.',
+          sessionId: curData.sessionId,
+          status: curData.status,
+          paymentStatus: curData.paymentStatus,
+          completedOrderId: curData.completedOrderId || null
+        });
+      }
+
+      const isNewSession = !curData.sessionId || curData.status === 'WELCOME_IDLE' || curData.status === 'CANCELLED' || curData.status === 'PAYMENT_SUCCESS' || curData.status === 'COMPLETED' || curData.status === 'CLOSED' || Boolean(curData.completedOrderId);
+      const sessionId = isNewSession ? `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}` : curData.sessionId;
+
+      const incomingRev = Number(body.cartRevision || 0);
+      const existingRev = Number(curData.cartRevision || 0);
+      if (!isNewSession && body.sessionId && body.sessionId === curData.sessionId && incomingRev > 0 && existingRev > 0 && incomingRev < existingRev) {
+        return res.status(409).json({
+          error: 'STALE_CART_REVISION: A newer cart revision has already been persisted.',
+          sessionId: curData.sessionId,
+          cartRevision: existingRev,
+          financials: curData.financials || {}
+        });
+      }
+
+      const rawLines = Array.isArray(lines) ? lines : [];
+      const itemIds = [...new Set(rawLines.filter(l => l && !l.isPromotionalReward).map(l => l.itemId || l.id).filter(Boolean))];
+      const menuMap = new Map();
+      if (itemIds.length > 0) {
+        const menuSnaps = await Promise.all(itemIds.map(id => db.collection('menu').doc(id).get()));
+        menuSnaps.forEach(s => {
+          if (s.exists) menuMap.set(s.id, s.data());
+        });
+      }
+
+      const verifiedLines = [];
       let baseSubtotalCents = 0;
-      verifiedLines.forEach(l => {
-        let modCents = 0;
-        if (Array.isArray(l.modifiers)) {
-          l.modifiers.forEach(m => { modCents += Math.round(Number(m.price || 0) * 100); });
+      try {
+        for (const l of rawLines) {
+          if (!l) continue;
+          const mId = l.itemId || l.id;
+          const resolved = resolveLinePricingFromMenu(l, menuMap.get(mId) || null, {
+            enforceExplicitRequired: false,
+            checkSoldOut: true
+          });
+          verifiedLines.push(resolved);
+          baseSubtotalCents += resolved.lineTotalCents;
         }
-        const unitPriceCents = Math.round(Number(l.basePrice || l.price || l.unitPrice || 0) * 100) + modCents;
-        l.price = unitPriceCents / 100;
-        l.lineTotal = (unitPriceCents * (l.quantity || 1)) / 100;
-        baseSubtotalCents += unitPriceCents * (l.quantity || 1);
-      });
+      } catch (lineErr) {
+        return res.status(400).json({ error: lineErr.message || 'Invalid cart line configuration.' });
+      }
 
       let discountCents = 0;
       if (Number(discountPercent) > 0) {
-        discountCents = Math.round(baseSubtotalCents * (Number(discountPercent) / 100));
+        const cappedPct = Math.min(100, Math.max(0, Number(discountPercent)));
+        discountCents = Math.round(baseSubtotalCents * (cappedPct / 100));
       } else if (Number(discountAmount) > 0) {
         discountCents = Math.min(baseSubtotalCents, Math.round(Number(discountAmount) * 100));
+      } else if (!isNewSession && curData.promotionStatus === 'APPROVED' && curData.promotionRequest?.type === 'discount_2' && baseSubtotalCents > 0) {
+        discountCents = Math.min(baseSubtotalCents, 200);
       }
 
       const discountedSubtotalCents = Math.max(0, baseSubtotalCents - discountCents);
@@ -1616,43 +2362,12 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         grandTotal: grandTotalCents / 100
       };
 
+      const nextCartRevision = isNewSession ? Math.max(1, incomingRev) : Math.max(incomingRev, existingRev + 1);
       const quoteVersion = crypto.createHash('sha256')
-        .update(`${discountedSubtotalCents}:${salesTaxCents}:${verifiedLines.length}:${Date.now()}`)
+        .update(`${discountedSubtotalCents}:${salesTaxCents}:${verifiedLines.length}:${nextCartRevision}:${Date.now()}`)
         .digest('hex').slice(0, 16);
 
-      const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${deviceId}`);
-      const curSnap = await sessRef.get();
-      const curData = curSnap.exists ? curSnap.data() : {};
-
-      // Protection: If payment is actively processing, do not allow cart mutation
-      if (curData.status === 'PAYMENT_PROCESSING') {
-        return res.status(409).json({
-          error: 'CANNOT_MODIFY_CART_DURING_PAYMENT: Payment is actively processing.',
-          sessionId: curData.sessionId,
-          status: curData.status,
-          paymentStatus: curData.paymentStatus,
-          completedOrderId: curData.completedOrderId || null
-        });
-      }
-
-      // If client explicitly requests updating an existing session that is already paid, return 409
-      if (req.body.sessionId && req.body.sessionId === curData.sessionId && (curData.paymentStatus === 'PAID' || curData.status === 'PAYMENT_SUCCESS')) {
-        return res.status(409).json({
-          error: 'CANNOT_MODIFY_PAID_SESSION: Session is already paid.',
-          sessionId: curData.sessionId,
-          status: curData.status,
-          paymentStatus: curData.paymentStatus,
-          completedOrderId: curData.completedOrderId || null
-        });
-      }
-
-      const isNewSession = !curData.sessionId || curData.status === 'WELCOME_IDLE' || curData.status === 'CANCELLED' || curData.status === 'PAYMENT_SUCCESS' || curData.status === 'COMPLETED' || Boolean(curData.completedOrderId);
-      const sessionId = isNewSession ? `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}` : curData.sessionId;
-
-      let status = isNewSession ? 'PROMOTION' : (curData.status === 'WELCOME_IDLE' || curData.status === 'CANCELLED' ? 'PROMOTION' : (curData.status || 'PROMOTION'));
-      if (verifiedLines.length === 0) {
-        status = 'WELCOME_IDLE';
-      }
+      const status = verifiedLines.length === 0 ? 'WELCOME_IDLE' : 'PROMOTION';
 
       const sessionDoc = {
         sessionId,
@@ -1661,9 +2376,14 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         status,
         orderType: orderType || 'walk_in',
         customerName: customerName || 'Walk-in Guest',
+        activeTicketId: activeTicketId || (!isNewSession ? (curData.activeTicketId || null) : null),
         lines: verifiedLines,
         financials,
         quoteVersion,
+        cartRevision: nextCartRevision,
+        tipRevision: isNewSession ? 0 : (curData.tipRevision || 0),
+        editRequested: false,
+        editRequestedAt: null,
         promotionRequest: isNewSession ? null : (curData.promotionRequest || null),
         promotionStatus: isNewSession ? 'IDLE' : (curData.promotionStatus || 'IDLE'),
         appliedRewardLabel: isNewSession ? '' : (curData.appliedRewardLabel || ''),
@@ -1674,7 +2394,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         finalTotal: grandTotalCents / 100,
         paymentNonce: null,
         completedOrderId: null,
-        paymentStatus: null,
+        paymentStatus: 'UNPAID',
         paymentDetails: null,
         updatedAt: Date.now(),
         expiresAt: Date.now() + (8 * 60 * 1000)
@@ -1685,6 +2405,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       return res.status(200).json({
         success: true,
         session: sessionDoc,
+        cartRevision: nextCartRevision,
         itemCount: verifiedLines.reduce((acc, l) => acc + (l.quantity || 1), 0)
       });
     }
@@ -1701,15 +2422,31 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
 
       const s = sSnap.data();
+      if (s.paymentStatus === 'PAID' || s.status === 'PAYMENT_SUCCESS') {
+        return res.status(409).json({
+          error: 'SESSION_ALREADY_PAID: Start Next Customer before charging again.',
+          sessionId: s.sessionId,
+          completedOrderId: s.completedOrderId || null
+        });
+      }
+      if (s.status === 'PAYMENT_PROCESSING') {
+        return res.status(409).json({
+          error: 'PAYMENT_IN_FLIGHT: Customer payment is already processing.',
+          sessionId: s.sessionId
+        });
+      }
+
       const updatedSession = {
         ...s,
         sessionId: s.sessionId || `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`,
         status: 'WAITING_FOR_TIP',
+        paymentStatus: 'UNPAID',
+        editRequested: false,
         tipSelection: null,
         tipCents: 0,
         tipAmount: 0.0,
-        finalTotalCents: s.financials.grandTotalCents,
-        finalTotal: s.financials.grandTotal,
+        finalTotalCents: s.financials?.grandTotalCents || 0,
+        finalTotal: s.financials?.grandTotal || 0,
         paymentNonce: null,
         updatedAt: Date.now(),
         expiresAt: Date.now() + (8 * 60 * 1000)
@@ -1722,7 +2459,9 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         sessionId: updatedSession.sessionId,
         status: 'WAITING_FOR_TIP',
         financials: updatedSession.financials,
-        quoteVersion: updatedSession.quoteVersion
+        quoteVersion: updatedSession.quoteVersion,
+        cartRevision: updatedSession.cartRevision || 1,
+        tipRevision: updatedSession.tipRevision || 0
       });
     }
 
@@ -1934,15 +2673,27 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       } else if (promoReq.type === 'free_drink') {
         // Remove any prior promo free drink
         lines = lines.filter(l => !l.isPromotionalReward);
+        const drinkId = promoReq.drinkId || 'kXWoq1hkNx4azjZcuuf0';
+        let drinkImg = resolveMenuImgUrl(promoReq.drinkImg || '');
+        if (!drinkImg && drinkId) {
+          const drinkSnap = await db.collection('menu').doc(drinkId).get().catch(() => null);
+          if (drinkSnap && drinkSnap.exists) {
+            const dd = drinkSnap.data();
+            drinkImg = resolveMenuImgUrl(dd.img || dd.image || dd.imageUrl || '');
+          }
+        }
         const freeDrinkLine = {
           lineId: `promo_free_drink_${Date.now()}`,
-          itemId: promoReq.drinkId || 'kXWoq1hkNx4azjZcuuf0',
+          itemId: drinkId,
           name: `FREE ${promoReq.drinkName || "Bigi's Doogh"}`,
+          img: drinkImg,
           price: 0.00,
           unitPrice: 0.00,
+          unitPriceCents: 0,
           basePrice: promoReq.drinkPrice || 4.99,
           quantity: 1,
           lineTotal: 0.00,
+          lineTotalCents: 0,
           isPromotionalReward: true,
           notes: 'Customer Promotional Reward'
         };
@@ -2155,6 +2906,91 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       return res.status(200).json({ success: true, status: 'CANCELLED' });
     }
 
+    // ─── ROUTE 5.5: POST /session/reset or /session/close (Cashier selects Next Customer / Reset)
+    if (req.method === 'POST' && (urlPath.includes('/session/reset') || urlPath.includes('/session/close') || urlPath.includes('/nextCustomer'))) {
+      const body = req.body || {};
+      const deviceId = body.deviceId || 'pixel8a_terminal_01';
+      const targetSessionId = body.sessionId;
+
+      const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${deviceId}`);
+      const sSnap = await sessRef.get();
+      const curData = sSnap.exists ? sSnap.data() : {};
+
+      // If a specific sessionId was requested to close, check it
+      if (targetSessionId && curData.sessionId && curData.sessionId !== targetSessionId) {
+        return res.status(200).json({
+          success: true,
+          message: 'Session already closed or superseded',
+          currentStatus: curData.status || 'WELCOME_IDLE'
+        });
+      }
+
+      // Archive / mark previous session as closed in history if it had an order
+      if (curData.completedOrderId || curData.status === 'PAYMENT_SUCCESS') {
+        const closedSessionDoc = {
+          ...curData,
+          status: 'CLOSED',
+          closedAt: Date.now()
+        };
+        db.collection('pos_closed_sessions').doc(curData.sessionId || `closed_${Date.now()}`).set(closedSessionDoc).catch(() => {});
+      }
+
+      // Generate a fresh, distinct session ID for the next customer
+      const newSessionId = `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
+      const cleanSession = {
+        sessionId: newSessionId,
+        registerId: curData.registerId || 'reg_chromebook_01',
+        deviceId,
+        status: 'WELCOME_IDLE',
+        orderType: 'walk_in',
+        customerName: 'Walk-in Guest',
+        lines: [],
+        financials: {
+          baseSubtotal: 0,
+          baseSubtotalCents: 0,
+          discountTotal: 0,
+          discountTotalCents: 0,
+          discountedSubtotal: 0,
+          discountedSubtotalCents: 0,
+          salesTax: 0,
+          salesTaxCents: 0,
+          taxRate: TAX_RATE,
+          tipCents: 0,
+          tipAmount: 0.0,
+          grandTotalCents: 0,
+          grandTotal: 0
+        },
+        quoteVersion: null,
+        promotionRequest: null,
+        promotionStatus: 'IDLE',
+        appliedRewardLabel: '',
+        tipSelection: null,
+        tipCents: 0,
+        tipAmount: 0.0,
+        finalTotalCents: 0,
+        finalTotal: 0,
+        paymentNonce: null,
+        completedOrderId: null,
+        paymentStatus: 'UNPAID',
+        paymentDetails: null,
+        previousClosedOrderId: curData.completedOrderId || null,
+        previousClosedSessionId: curData.sessionId || null,
+        updatedAt: Date.now(),
+        expiresAt: Date.now() + (8 * 60 * 1000)
+      };
+
+      await sessRef.set(cleanSession);
+
+      return res.status(200).json({
+        success: true,
+        status: 'WELCOME_IDLE',
+        previousOrderId: curData.completedOrderId || null,
+        previousSessionId: curData.sessionId || null,
+        newSessionId,
+        session: cleanSession
+      });
+    }
+
     // ─── ROUTE 6: POST /simulateTap (Simulated NFC Tap on Pixel 8a)
     if (req.method === 'POST' && urlPath.includes('/simulateTap')) {
       const body = req.body || {};
@@ -2272,10 +3108,13 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           paymentDetails: s.paymentDetails || null,
           orderType: s.orderType || 'walk_in',
           customerName: s.customerName || 'Walk-in Guest',
+          activeTicketId: s.activeTicketId || null,
           lines: s.lines || [],
           linesCount: (s.lines || []).length,
           itemCount: (s.lines || []).reduce((acc, l) => acc + (l.quantity || 1), 0),
           financials: s.financials || {},
+          quoteVersion: s.quoteVersion || null,
+          cartRevision: s.cartRevision || 0,
           selectedTipType: s.selectedTipType || 'no_tip',
           tipCents: s.tipCents || 0,
           tipAmount: s.tipAmount || 0,
@@ -2284,6 +3123,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           finalTotal: s.finalTotal || (s.financials ? s.financials.grandTotal : 0),
           completedOrderId: s.completedOrderId || null,
           editRequested: Boolean(s.editRequested),
+          editRequestedAt: s.editRequestedAt || null,
+          lastError: s.lastError || null,
           promotionRequest: s.promotionRequest || null,
           promotionStatus: s.promotionStatus || null,
           appliedRewardLabel: s.appliedRewardLabel || null
@@ -2339,62 +3180,127 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         });
       }
 
-      // If Square paymentId provided, check Square Sandbox API
+      const sqToken = process.env.SQUARE_SANDBOX_ACCESS_TOKEN || 'EAAAl-VKojPGWEdgJ3jHChaFDJ7gSZGQtsJ6KFlb2OudCHNRprEmI7vwpmsbxZXN';
+      let matchedSqPayment = null;
+
+      // If Square paymentId provided, inspect Square Sandbox API directly
       if (paymentId) {
-        const squareToken = process.env.SQUARE_SANDBOX_ACCESS_TOKEN || 'EAAAl-VKojPGWEdgJ3jHChaFDJ7gSZGQtsJ6KFlb2OudCHNRprEmI7vwpmsbxZXN';
         const sqRes = await fetch(`https://connect.squareupsandbox.com/v2/payments/${encodeURIComponent(paymentId)}`, {
           headers: {
-            'Authorization': `Bearer ${squareToken}`,
+            'Authorization': `Bearer ${sqToken}`,
             'Square-Version': '2024-05-15',
             'Content-Type': 'application/json'
           }
-        });
-        if (sqRes.ok) {
+        }).catch(() => null);
+        if (sqRes && sqRes.ok) {
           const sqData = await sqRes.json();
           if (sqData.payment && sqData.payment.status === 'COMPLETED') {
-            const orderId = `pos_${Date.now()}_rec_${paymentId.slice(-4)}`;
-            const paidOrderDoc = {
-              id: orderId,
-              orderId,
-              source: 'pos_square_sdk_reconciled',
-              registerId: s.registerId || 'reg_chromebook_01',
-              deviceId: targetDevice,
-              sessionId: s.sessionId,
-              orderType: s.orderType || 'walk_in',
-              customerName: s.customerName || 'Walk-in Guest',
-              items: s.lines || [],
-              lines: s.lines || [],
-              grandTotal: sqData.payment.total_money.amount / 100.0,
-              status: 'received',
-              kdsHidden: false,
-              paymentStatus: 'PAID',
-              paymentDetails: {
-                method: 'Square_MobilePaymentsSDK_Reconciled',
-                paymentId: sqData.payment.id,
-                cardBrand: sqData.payment.card_details?.card?.card_brand || 'CARD',
-                last4: sqData.payment.card_details?.card?.last_4 || 'XXXX',
-                totalCents: sqData.payment.total_money.amount
-              },
-              createdAt: admin.firestore.FieldValue.serverTimestamp(),
-              updatedAt: admin.firestore.FieldValue.serverTimestamp()
-            };
-            await db.collection('orders').doc(orderId).set(paidOrderDoc);
-            await sessRef.update({
-              status: 'PAYMENT_SUCCESS',
-              completedOrderId: orderId,
-              paymentStatus: 'PAID',
-              paymentDetails: paidOrderDoc.paymentDetails,
-              updatedAt: Date.now()
-            });
-            return res.status(200).json({
-              success: true,
-              status: 'PAID',
-              completedOrderId: orderId,
-              finalTotal: paidOrderDoc.grandTotal,
-              reconciledWithSquare: true
-            });
+            matchedSqPayment = sqData.payment;
           }
         }
+      } else if (s.sessionId) {
+        // Fallback reconciliation by searching recent Square Sandbox payments bound to sessionId
+        const beginIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+        const sqListRes = await fetch(
+          `https://connect.squareupsandbox.com/v2/payments?begin_time=${encodeURIComponent(beginIso)}&limit=50`,
+          {
+            headers: {
+              'Authorization': `Bearer ${sqToken}`,
+              'Square-Version': '2024-05-15',
+              'Content-Type': 'application/json'
+            }
+          }
+        ).catch(() => null);
+        if (sqListRes && sqListRes.ok) {
+          const sqListData = await sqListRes.json();
+          const candidates = Array.isArray(sqListData.payments) ? sqListData.payments : [];
+          matchedSqPayment = candidates.find(p =>
+            p.status === 'COMPLETED' &&
+            (p.reference_id === s.sessionId || p.reference_id === sSnap.id || p.reference_id === sessionId)
+          ) || null;
+        }
+      }
+
+      if (matchedSqPayment) {
+        // Re-check replay lock before writing
+        const claimSnap = await db.collection('orders')
+          .where('paymentDetails.paymentId', '==', matchedSqPayment.id)
+          .limit(1)
+          .get();
+        if (!claimSnap.empty) {
+          const existingOrd = claimSnap.docs[0].data();
+          return res.status(200).json({
+            success: true,
+            status: 'PAID',
+            completedOrderId: existingOrd.orderId,
+            finalTotal: existingOrd.grandTotal,
+            reconciledWithSquare: true
+          });
+        }
+
+        const f = s.financials || {};
+        const totalCents = matchedSqPayment.total_money?.amount || 0;
+        const tipCents = matchedSqPayment.tip_money?.amount || 0;
+        const orderId = `pos_${Date.now()}_rec_${matchedSqPayment.id.slice(-4)}`;
+        const paidOrderDoc = {
+          id: orderId,
+          orderId,
+          source: 'pos_square_sdk_reconciled',
+          registerId: s.registerId || 'reg_chromebook_01',
+          deviceId: targetDevice,
+          sessionId: s.sessionId,
+          orderType: s.orderType || 'walk_in',
+          customerName: s.customerName || 'Walk-in Guest',
+          items: s.lines || [],
+          lines: s.lines || [],
+          baseSubtotal: f.baseSubtotal || 0,
+          discountTotal: f.discountTotal || 0,
+          discountedSubtotal: f.discountedSubtotal || f.baseSubtotal || 0,
+          salesTax: f.salesTax || 0,
+          taxRate: f.taxRate || 0.1025,
+          tipAmount: tipCents / 100.0,
+          grandTotal: totalCents / 100.0,
+          financials: {
+            ...f,
+            tipCents,
+            tipAmount: tipCents / 100.0,
+            grandTotalCents: totalCents,
+            grandTotal: totalCents / 100.0
+          },
+          status: 'received',
+          kdsHidden: false,
+          paymentStatus: 'PAID',
+          paymentDetails: {
+            method: 'Square_MobilePaymentsSDK_Reconciled',
+            paymentId: matchedSqPayment.id,
+            cardBrand: matchedSqPayment.card_details?.card?.card_brand || 'CARD',
+            last4: matchedSqPayment.card_details?.card?.last_4 || 'XXXX',
+            totalCents,
+            tipCents
+          },
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp()
+        };
+        await db.collection('orders').doc(orderId).set(paidOrderDoc);
+        await deductInventoryForPaidOrder(orderId, paidOrderDoc);
+        await sessRef.update({
+          status: 'PAYMENT_SUCCESS',
+          completedOrderId: orderId,
+          paymentStatus: 'PAID',
+          paymentDetails: paidOrderDoc.paymentDetails,
+          tipCents,
+          tipAmount: tipCents / 100.0,
+          finalTotalCents: totalCents,
+          finalTotal: totalCents / 100.0,
+          updatedAt: Date.now()
+        });
+        return res.status(200).json({
+          success: true,
+          status: 'PAID',
+          completedOrderId: orderId,
+          finalTotal: paidOrderDoc.grandTotal,
+          reconciledWithSquare: true
+        });
       }
 
       return res.status(200).json({
@@ -2742,6 +3648,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       };
 
       await db.collection('orders').doc(orderId).set(paidOrderDoc);
+      await deductInventoryForPaidOrder(orderId, paidOrderDoc);
 
       await sessRef.update({
         status: 'PAYMENT_SUCCESS',
@@ -2772,6 +3679,12 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
 
 module.exports = {
   validateOrderFinancials,
+  resolveLinePricingFromMenu,
+  synthesizeMenuModifierGroups,
+  isGroupVariantType,
+  isGroupSurchargeMode,
+  resolveMenuImgUrl,
+  deductInventoryForPaidOrder,
   isPosAuthorized,
   validateAndSavePosDraft: exports.validateAndSavePosDraft,
   claimPosDraft: exports.claimPosDraft,

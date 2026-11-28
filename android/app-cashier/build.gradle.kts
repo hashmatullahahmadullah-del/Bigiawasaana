@@ -11,8 +11,8 @@ android {
         applicationId = "com.bigiawasaana.pos.cashier"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0-staging"
+        versionCode = 3
+        versionName = "1.2.0-pixel8a-cashier"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -85,6 +85,7 @@ dependencies {
     // Testing
     testImplementation(libs.junit)
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(composeBom)
