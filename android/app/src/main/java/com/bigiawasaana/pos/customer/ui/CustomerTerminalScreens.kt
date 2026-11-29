@@ -105,16 +105,24 @@ fun CustomerTerminalRoot(
     onSelectFreeDrink: (EligibleDrink) -> Unit = {},
     onSkipPromotion: () -> Unit = {},
     onBackToPromotion: () -> Unit = {},
+    onContinueToTip: () -> Unit = {},
+    onBackToOrderSummary: () -> Unit = {},
     onSelectTip: (TipOption, String) -> Unit = { _, _ -> },
     onPay: () -> Unit = {},
     onEditOrder: () -> Unit = {},
     onRetryPayment: () -> Unit = {},
     onResetToIdle: () -> Unit = {}
 ) {
+    val isDarkWelcome = isOnline && (
+        screenState == ScreenState.WELCOME_IDLE ||
+            screenState == ScreenState.WAITING_FOR_CASHIER ||
+            screenState == ScreenState.SESSION_EXPIRED ||
+            (screenState != ScreenState.PAIRING_CODE_ENTRY && session == null)
+        )
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ColorWhite)
+            .background(if (isDarkWelcome) Color(0xFF0B0B0D) else ColorWhite)
             .safeCutoutPadding()
     ) {
         when {
@@ -162,10 +170,18 @@ fun CustomerTerminalRoot(
                         onRetry = onRetryPayment,
                         onCancel = onResetToIdle
                     )
+                    ScreenState.TIP_SELECTION -> DedicatedTipScreen(
+                        session = session,
+                        customTipWarning = customTipWarning,
+                        onSelectTip = onSelectTip,
+                        onBack = onBackToOrderSummary,
+                        onPay = onPay
+                    )
                     else -> UnifiedCheckoutScreen(
                         session = session,
                         customTipWarning = customTipWarning,
                         onSelectTip = onSelectTip,
+                        onContinueToTip = onContinueToTip,
                         onPay = onPay,
                         onEditOrder = onEditOrder,
                         onBackToPromotion = onBackToPromotion
@@ -179,77 +195,11 @@ fun CustomerTerminalRoot(
 
 // ─── SCREEN: MINIMAL WELCOME IDLE ───────────────────────────────────────────
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WelcomeIdleScreen(
     onLongPressStaffLock: () -> Unit = {}
 ) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ColorWhite)
-            .padding(BigiSpacing.lg)
-    ) {
-        // Discreet Staff Lock Icon (Top-End, 48dp target, deliberate long press only — quick tap does nothing)
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(BigiSizes.TouchTargetMin)
-                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
-                .combinedClickable(
-                    onClick = { /* Deliberately ignored for customers; requires long press */ },
-                    onLongClick = onLongPressStaffLock
-                )
-        ) {
-            Icon(
-                imageVector = Icons.Default.Lock,
-                contentDescription = "Staff Lock Hold",
-                tint = ColorTextMuted,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.align(Alignment.Center)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(84.dp)
-                    .clip(CircleShape)
-                    .background(ColorEmberOrange)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Contactless,
-                    contentDescription = "Ready for Order",
-                    tint = ColorWhite,
-                    modifier = Modifier.size(46.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(BigiSpacing.lg))
-
-            Text(
-                text = "Welcome",
-                color = ColorCharcoal,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Black
-            )
-
-            Spacer(modifier = Modifier.height(BigiSpacing.xs))
-
-            Text(
-                text = "Your order will appear here automatically",
-                color = ColorTextMuted,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center
-            )
-        }
-    }
+    MultilingualAnimatedWelcomeScreen(onLongPressStaffLock = onLongPressStaffLock)
 }
 
 // ─── SCREEN: PAIRING CODE ENTRY (STAFF ACCESSIBLE) ──────────────────────────
@@ -687,22 +637,14 @@ fun UnifiedCheckoutScreen(
     session: CheckoutSession,
     customTipWarning: String? = null,
     onSelectTip: (TipOption, String) -> Unit,
+    onContinueToTip: () -> Unit = {},
     onPay: () -> Unit,
     onEditOrder: () -> Unit,
     onBackToPromotion: () -> Unit = {}
 ) {
-    var showCustomKeypad by remember(session.sessionId) {
-        mutableStateOf(session.selectedTipOption == TipOption.CUSTOM)
-    }
-    var customTipText by remember(session.sessionId) { mutableStateOf(session.customTipInput) }
     var editRequestedLocal by remember(session.sessionId) { mutableStateOf(session.editRequested) }
     val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(session.customTipInput) {
-        if (session.selectedTipOption == TipOption.CUSTOM) {
-            customTipText = session.customTipInput
-        }
-    }
     LaunchedEffect(session.editRequested) {
         editRequestedLocal = session.editRequested
     }
@@ -1000,246 +942,215 @@ fun UnifiedCheckoutScreen(
             }
         }
 
-        // RIGHT COLUMN: Tip Presets / In-App Custom Tip Keypad + Current Tip + Final Total + Pay Button
+        // RIGHT COLUMN: Order Summary Totals & Single Forward Action (Continue to Tip OR Pay Now when tip locked)
         Column(
             modifier = Modifier
                 .weight(0.95f)
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            if (showCustomKeypad && !isSplitFrozenTip) {
-                // ── IN-APP CUSTOM TIP KEYPAD (NEVER OPENS BROKEN SOFT IME OR AUTO-PAYS) ──
-                CustomTipKeypadPanel(
-                    tipInputText = customTipText,
-                    tipAmount = tip,
-                    grandTotal = grandTotal,
-                    warningMessage = customTipWarning,
-                    onDigitOrDot = { ch ->
-                        val next = customTipText + ch
-                        val parsed = CustomTipValidator.sanitizeInput(next)
-                        customTipText = parsed.sanitizedText
-                        onSelectTip(TipOption.CUSTOM, parsed.sanitizedText)
-                    },
-                    onBackspace = {
-                        val next = customTipText.dropLast(1)
-                        val parsed = CustomTipValidator.sanitizeInput(next)
-                        customTipText = parsed.sanitizedText
-                        onSelectTip(TipOption.CUSTOM, parsed.sanitizedText)
-                    },
-                    onClear = {
-                        customTipText = ""
-                        onSelectTip(TipOption.CUSTOM, "")
-                    },
-                    onBackToNoTip = {
-                        showCustomKeypad = false
-                        customTipText = ""
-                        onSelectTip(TipOption.NO_TIP, "")
-                    },
-                    onCloseKeypad = {
-                        showCustomKeypad = false
-                        if (customTipText.isBlank()) {
-                            onSelectTip(TipOption.NO_TIP, "")
-                        }
-                    }
-                )
-            } else {
-                // ── PRESET TIP SELECTOR (NO TIP, 10%, 15%, 20%, CUSTOM) ──
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (splitActive != null) {
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
-                                .background(ColorOrangeAccessible)
-                                .padding(horizontal = BigiSpacing.sm, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "SPLIT CARD #${splitActive.sequence}",
-                                color = ColorWhite,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                            Text(
-                                text = "Portion: \$${String.format(Locale.US, "%.2f", splitActive.amountCents / 100.0)}",
-                                color = ColorWhite,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    if (isSplitFrozenTip && splitActive != null) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
-                                .background(ColorLightGray)
-                                .border(1.5.dp, ColorCharcoal, RoundedCornerShape(BigiSizes.RadiusSm))
-                                .padding(BigiSpacing.md)
-                        ) {
-                            Text(
-                                text = "Tip Already Applied on Order",
-                                color = ColorCharcoal,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                            Text(
-                                text = "Order Tip: \$${String.format(Locale.US, "%.2f", (ledger?.frozenTipCents ?: 0L) / 100.0)} • Allocated to this card: \$${String.format(Locale.US, "%.2f", splitActive.frozenTipShareCents / 100.0)}",
-                                color = ColorTextMuted,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    } else {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                modifier = Modifier.weight(1f)
+            ) {
+                if (splitActive != null) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                            .background(ColorOrangeAccessible)
+                            .padding(horizontal = BigiSpacing.sm, vertical = 8.dp)
+                    ) {
                         Text(
-                            text = if (splitActive != null) "Add Tip for This Card" else "Tip",
-                            color = ColorCharcoal,
-                            fontSize = 18.sp,
+                            text = "SPLIT CARD #${splitActive.sequence}",
+                            color = ColorWhite,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Black
                         )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
-                        ) {
-                            TipChoiceButton(
-                                label = "No Tip",
-                                subLabel = "\$0.00",
-                                isSelected = session.selectedTipOption == TipOption.NO_TIP,
-                                onClick = { onSelectTip(TipOption.NO_TIP, "") },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TipChoiceButton(
-                                label = "10%",
-                                subLabel = "\$${String.format(Locale.US, "%.2f", tipBasisDollars * 0.10)}",
-                                isSelected = session.selectedTipOption == TipOption.TIP_10,
-                                onClick = { onSelectTip(TipOption.TIP_10, "") },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TipChoiceButton(
-                                label = "15%",
-                                subLabel = "\$${String.format(Locale.US, "%.2f", tipBasisDollars * 0.15)}",
-                                isSelected = session.selectedTipOption == TipOption.TIP_15,
-                                onClick = { onSelectTip(TipOption.TIP_15, "") },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
-                        ) {
-                            TipChoiceButton(
-                                label = "20%",
-                                subLabel = "\$${String.format(Locale.US, "%.2f", tipBasisDollars * 0.20)}",
-                                isSelected = session.selectedTipOption == TipOption.TIP_20,
-                                onClick = { onSelectTip(TipOption.TIP_20, "") },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TipChoiceButton(
-                                label = "Custom",
-                                subLabel = if (session.selectedTipOption == TipOption.CUSTOM && tip > 0.0) {
-                                    "\$${String.format(Locale.US, "%.2f", tip)}"
-                                } else "Enter \$",
-                                isSelected = session.selectedTipOption == TipOption.CUSTOM,
-                                onClick = { showCustomKeypad = true },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        Text(
+                            text = "Amount to Pay Now: \$${String.format(Locale.US, "%.2f", splitActive.amountCents / 100.0)}",
+                            color = ColorWhite,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
+                } else {
+                    Text(
+                        text = "Order Summary",
+                        color = ColorCharcoal,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                }
 
-                    Spacer(modifier = Modifier.weight(1f, fill = true))
-
-                    // Current Tip & Grand Total Card (Permanent, Never Truncated)
+                if (isSplitFrozenTip && splitActive != null) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                             .background(ColorLightGray)
-                            .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                            .border(1.5.dp, ColorCharcoal, RoundedCornerShape(BigiSizes.RadiusSm))
                             .padding(BigiSpacing.md)
                     ) {
-                        if (splitActive != null) {
+                        Text(
+                            text = "Tip Already Applied on Order",
+                            color = ColorCharcoal,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Text(
+                            text = "Order Tip: \$${String.format(Locale.US, "%.2f", (ledger?.frozenTipCents ?: 0L) / 100.0)} • Allocated to this card: \$${String.format(Locale.US, "%.2f", splitActive.frozenTipShareCents / 100.0)}",
+                            color = ColorTextMuted,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else if (session.selectedTipOption != TipOption.NOT_SELECTED) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                            .background(ColorWhite)
+                            .border(1.5.dp, ColorOrangeAccessible, RoundedCornerShape(BigiSizes.RadiusSm))
+                            .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.sm)
+                    ) {
+                        Text(
+                            text = "Saved Tip Selection: ${session.selectedTipOption.label} (\$${String.format(Locale.US, "%.2f", tip)})",
+                            color = ColorOrangeAccessible,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Review your order items on the left, then tap Continue to choose your tip.",
+                        color = ColorTextMuted,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f, fill = true))
+
+                // Order Totals Breakdown Card
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                        .background(ColorLightGray)
+                        .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                        .padding(BigiSpacing.md)
+                ) {
+                    if (splitActive != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Amount to Pay Now", color = ColorTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "\$${String.format(Locale.US, "%.2f", splitActive.principalAmountCents / 100.0)}",
+                                color = ColorCharcoal,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (ledger != null) {
+                            val remainingAfter = maxOf(0L, ledger.remainingBalanceCents - splitActive.amountCents)
                             Row(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Card Portion", color = ColorTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("Remaining Order Balance", color = ColorTextMuted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    text = "\$${String.format(Locale.US, "%.2f", splitActive.principalAmountCents / 100.0)}",
+                                    text = "\$${String.format(Locale.US, "%.2f", remainingAfter / 100.0)}",
                                     color = ColorCharcoal,
-                                    fontSize = 14.sp,
+                                    fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
+                    } else {
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
+                            Text("Subtotal", color = ColorTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text(
-                                text = if (isSplitFrozenTip) "Allocated Tip" else "Tip",
-                                color = ColorTextMuted,
-                                fontSize = 13.sp,
+                                text = "\$${String.format(Locale.US, "%.2f", session.financials.discountedSubtotal)}",
+                                color = ColorCharcoal,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Sales Tax (10.25%)", color = ColorTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "\$${String.format(Locale.US, "%.2f", tax)}",
+                                color = ColorCharcoal,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (isSplitFrozenTip) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Allocated Tip", color = ColorTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text(
                                 text = "\$${String.format(Locale.US, "%.2f", tip)}",
                                 color = if (tip > 0.0) ColorSuccess else ColorCharcoal,
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        HorizontalDivider(color = ColorSurfaceBorder)
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = if (splitActive != null) "PAY NOW" else "Total",
-                                color = ColorCharcoal,
-                                fontSize = 16.sp,
                                 fontWeight = FontWeight.Black
                             )
-                            Text(
-                                text = "\$${String.format(Locale.US, "%.2f", grandTotal)}",
-                                color = ColorCharcoal,
-                                fontSize = 24.sp,
-                                fontWeight = FontWeight.Black,
-                                maxLines = 1,
-                                softWrap = false
-                            )
                         }
-                        if (splitActive != null && ledger != null) {
-                            val remainingAfter = maxOf(0L, ledger.remainingBalanceCents - splitActive.amountCents)
-                            Text(
-                                text = "Remaining Order Balance After Card: \$${String.format(Locale.US, "%.2f", remainingAfter / 100.0)}",
-                                color = ColorTextMuted,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                    }
+
+                    HorizontalDivider(color = ColorSurfaceBorder)
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (splitActive != null) "PAY NOW" else "Order Total",
+                            color = ColorCharcoal,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        val orderSummaryTotal = if (splitActive != null) {
+                            if (isSplitFrozenTip) grandTotal else splitActive.principalAmountCents / 100.0
+                        } else {
+                            session.financials.discountedSubtotal + tax
                         }
+                        Text(
+                            text = "\$${String.format(Locale.US, "%.2f", orderSummaryTotal)}",
+                            color = ColorCharcoal,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(BigiSpacing.sm))
 
-            // PERMANENT PAY BUTTON (Alone initiates Square payment)
             Button(
                 onClick = {
                     focusManager.clearFocus()
-                    onPay()
+                    if (isSplitFrozenTip) onPay() else onContinueToTip()
                 },
                 shape = RoundedCornerShape(BigiSizes.RadiusSm),
                 colors = ButtonDefaults.buttonColors(
@@ -1250,13 +1161,17 @@ fun UnifiedCheckoutScreen(
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = BigiSizes.ActionButtonHeight)
             ) {
-                Icon(Icons.Default.Contactless, contentDescription = null, modifier = Modifier.size(22.dp))
+                Icon(
+                    imageVector = if (isSplitFrozenTip) Icons.Default.Contactless else Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp)
+                )
                 Spacer(modifier = Modifier.width(BigiSpacing.sm))
                 Text(
-                    text = if (splitActive != null) {
+                    text = if (isSplitFrozenTip) {
                         "Pay Now \$${String.format(Locale.US, "%.2f", grandTotal)}"
                     } else {
-                        "Pay \$${String.format(Locale.US, "%.2f", grandTotal)}"
+                        "Continue to Tip"
                     },
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black,

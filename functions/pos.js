@@ -2538,6 +2538,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         promotionStatus: isNewSession ? 'IDLE' : (curData.promotionStatus || 'IDLE'),
         appliedRewardLabel: isNewSession ? '' : (curData.appliedRewardLabel || ''),
         tipSelection: null,
+        selectedTipType: 'tip_not_selected',
         tipCents: 0,
         tipAmount: 0.0,
         finalTotalCents: grandTotalCents,
@@ -2608,6 +2609,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         paymentAttemptId: null,
         paymentStartedAt: null,
         tipSelection: null,
+        selectedTipType: 'tip_not_selected',
         tipCents: 0,
         tipAmount: 0.0,
         finalTotalCents: s.financials?.grandTotalCents || 0,
@@ -2683,6 +2685,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         tipCents = Math.round(subtotalCents * 0.10);
       } else if (selectedTipType === '15%') {
         tipCents = Math.round(subtotalCents * 0.15);
+      } else if (selectedTipType === '18%') {
+        tipCents = Math.round(subtotalCents * 0.18);
       } else if (selectedTipType === '20%') {
         tipCents = Math.round(subtotalCents * 0.20);
       } else if (selectedTipType === 'custom') {
@@ -2903,13 +2907,19 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         return res.status(400).json({ error: 'No pending promotion request to approve' });
       }
 
-      // Check manager pin if configured
+      // Check manager pin if configured (verified against Firestore config / active manager employees, no hardcoded fallback)
       const configSnap = await db.collection('pos_promotions_config').doc('default').get();
       const config = configSnap.exists ? configSnap.data() : {};
       if (config.requireManagerPin) {
-        const requiredPin = config.managerPin || '1234';
-        if (String(managerPin).trim() !== requiredPin) {
-          return res.status(403).json({ error: 'INVALID_MANAGER_PIN: Manager PIN required for promotion override.' });
+        const pinCheck = await splitEngine.verifyManagerPinServer({ db, candidatePin: managerPin });
+        if (!pinCheck.valid) {
+          const errCode = pinCheck.reason === 'NOT_CONFIGURED'
+            ? 'MANAGER_PIN_NOT_CONFIGURED'
+            : (pinCheck.reason === 'MISSING_PIN' ? 'MANAGER_PIN_REQUIRED' : 'INVALID_MANAGER_PIN');
+          return res.status(403).json({
+            error: `${errCode}: Manager PIN verification failed for promotion override.`,
+            code: errCode
+          });
         }
       }
 
@@ -3134,16 +3144,17 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       const configRef = db.collection('pos_promotions_config').doc('default');
       if (req.method === 'GET') {
         const snap = await configRef.get();
-        const conf = snap.exists ? snap.data() : {
+        const rawConf = snap.exists ? { ...snap.data() } : {
           enabled: true,
           discountAmount: 2.00,
           eligibleDrinkIds: ['kXWoq1hkNx4azjZcuuf0', 'dK5c0LLrWSIspnaykCGo', 'umtvEZ6d98Rb4K0conY1', '9LXen2r7xbZMFFk9MVxG'],
           requireManagerPin: false,
-          managerPin: '1234',
           showGoogleReviewQr: true,
           googleReviewUrl: 'https://g.page/r/CXEcJzTgaJCvEBE/review'
         };
-        return res.status(200).json({ success: true, config: conf });
+        const pinConfigured = Boolean(rawConf.managerPin);
+        delete rawConf.managerPin;
+        return res.status(200).json({ success: true, config: { ...rawConf, pinConfigured } });
       } else if (req.method === 'POST') {
         const body = req.body || {};
         await configRef.set(body, { merge: true });
@@ -3279,6 +3290,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         promotionStatus: 'IDLE',
         appliedRewardLabel: '',
         tipSelection: null,
+        selectedTipType: 'tip_not_selected',
         tipCents: 0,
         tipAmount: 0.0,
         finalTotalCents: 0,

@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
@@ -162,8 +163,14 @@ fun CategoryFilterBar(
                 contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 6.dp),
                 modifier = Modifier.defaultMinSize(minHeight = 40.dp)
             ) {
+                Icon(
+                    imageVector = Icons.Default.Calculate,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "+ Custom",
+                    text = "+ Custom Item",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Black,
                     maxLines = 1,

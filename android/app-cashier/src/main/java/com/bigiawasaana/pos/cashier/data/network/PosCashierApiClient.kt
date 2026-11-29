@@ -70,6 +70,8 @@ object PosApiErrorParser {
                 "Cart synced with newer terminal update. Please retry."
             "MANAGER_PIN_REQUIRED" ->
                 "Manager PIN is required for this custom item or reversal."
+            "MANAGER_PIN_NOT_CONFIGURED" ->
+                "Manager PIN is not configured on staging POS settings. Configure a manager PIN in Firestore or Employees first."
             "INVALID_MANAGER_PIN" ->
                 "Incorrect Manager PIN. Verify and try again."
             "CUSTOM_ITEM_EXCEEDS_MAX_LIMIT" ->
@@ -1203,7 +1205,8 @@ open class PosCashierApiClient(
                         maxCashierUnitPriceCents = c.optLong("maxCashierUnitPriceCents", 10000L),
                         maxManagerUnitPriceCents = c.optLong("maxManagerUnitPriceCents", 100000L),
                         requirePinForTaxExempt = c.optBoolean("requirePinForTaxExempt", true),
-                        requireManagerPinAlways = c.optBoolean("requireManagerPinAlways", false)
+                        requireManagerPinAlways = c.optBoolean("requireManagerPinAlways", false),
+                        pinConfigured = c.optBoolean("pinConfigured", true)
                     )
                 )
             } else {
@@ -1307,6 +1310,17 @@ open class PosCashierApiClient(
             if (shareIndex != null) put("shareIndex", shareIndex)
         }
         return postJsonEndpoint("/split/card/start", body, readTimeoutMs = 9000).map { json ->
+            parsePaymentLedger(json.optJSONObject("paymentLedger")) ?: PaymentLedgerState()
+        }
+    }
+
+    open suspend fun cancelSplitCardTender(
+        deviceId: String
+    ): Result<PaymentLedgerState> {
+        val body = JSONObject().apply {
+            put("deviceId", deviceId)
+        }
+        return postJsonEndpoint("/split/card/cancel", body, readTimeoutMs = 8000).map { json ->
             parsePaymentLedger(json.optJSONObject("paymentLedger")) ?: PaymentLedgerState()
         }
     }

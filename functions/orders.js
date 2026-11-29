@@ -1123,6 +1123,32 @@ exports.handleSquareWebhook = functions.https.onRequest(async (req, res) => {
       return res.status(200).send('Unpaid draft order, ignoring.');
     }
 
+    // ── PREVENT DUPLICATE ORDER FOR POS SPLIT / SESSION ORDERS ALREADY RECORDED BY posDeviceApi ──
+    const refIdStr = String(orderData.referenceId || orderData.reference_id || '');
+    if (refIdStr.startsWith('sess_')) {
+      const existingPosSnap = await db.collection('orders')
+        .where('squareOrderId', '==', orderData.id)
+        .limit(1)
+        .get()
+        .catch(() => null);
+      if (existingPosSnap && !existingPosSnap.empty) {
+        console.log(`[Square Webhook] Ignoring duplicate order event for POS split Square Order ${orderData.id} (owned by ${existingPosSnap.docs[0].id}).`);
+        await markCompleted();
+        return res.status(200).send('OK (POS split order already tracked)');
+      }
+      // Also check if order exists by sessionId (non-split or early settlement)
+      const existingSessOrderSnap = await db.collection('orders')
+        .where('sessionId', '==', refIdStr)
+        .limit(1)
+        .get()
+        .catch(() => null);
+      if (existingSessOrderSnap && !existingSessOrderSnap.empty) {
+        console.log(`[Square Webhook] Ignoring duplicate order event for POS session ${refIdStr} (owned by ${existingSessOrderSnap.docs[0].id}).`);
+        await markCompleted();
+        return res.status(200).send('OK (POS session order already tracked)');
+      }
+    }
+
     // Determine source
     let source = 'pos';
     if (sourceName.includes('doordash')) source = 'doordash';

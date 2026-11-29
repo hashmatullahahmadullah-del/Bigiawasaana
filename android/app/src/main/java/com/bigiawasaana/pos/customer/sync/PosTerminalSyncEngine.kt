@@ -1033,7 +1033,7 @@ open class PosTerminalSyncEngine(
                 frozenTipShareCents = activeObj.optLong("frozenTipShareCents", 0L),
                 allocatedPreTaxBasisCents = activeObj.optLong("allocatedPreTaxBasisCents", 0L),
                 allowCustomerTip = activeObj.optBoolean("allowCustomerTip", true),
-                selectedTipType = activeObj.optString("selectedTipType", "no_tip"),
+                selectedTipType = activeObj.optString("selectedTipType", "tip_not_selected"),
                 tipCents = activeObj.optLong("tipCents", 0L),
                 tipRevision = activeObj.optInt("tipRevision", 0),
                 totalToTapCents = activeObj.optLong("totalToTapCents", 0L),

@@ -246,9 +246,10 @@ class SquareSandboxPaymentsBridge(
                 val paymentParamsBuilder = PaymentParameters.Builder(
                     amountMoney,
                     ProcessingMode.ONLINE_ONLY,
-                    autocomplete,
+                    false,
                     paymentAttemptId
                 )
+                    .autocomplete(autocomplete)
                     .tipMoney(tipMoney)
                     .locationId(effectiveLocationId)
                     .referenceId((splitActive?.tenderId ?: session.sessionId).take(40))
@@ -286,73 +287,51 @@ class SquareSandboxPaymentsBridge(
                             when (res) {
                                 is SquareResult.Success<*, *> -> {
                                     val paymentObj = res.value
-                                    val onlinePayment = try {
-                                        paymentObj?.javaClass?.getMethod("asOnlinePayment")?.invoke(paymentObj) ?: paymentObj
-                                    } catch (e: Throwable) {
-                                        paymentObj
-                                    }
+                                    val onlinePayment = runCatching {
+                                        paymentObj?.javaClass?.getMethod("asOnlinePayment")?.invoke(paymentObj)
+                                    }.getOrNull() ?: paymentObj
 
-                                    val paymentId = try {
+                                    val paymentId = runCatching {
                                         onlinePayment?.javaClass?.getMethod("getId")?.invoke(onlinePayment) as? String
-                                    } catch (e: Throwable) {
-                                        null
-                                    } ?: "UNKNOWN_SQ_ID"
+                                    }.getOrNull() ?: "UNKNOWN_SQ_ID"
 
-                                    val totalMoneyVal = try {
+                                    val totalMoneyVal = runCatching {
                                         val m = onlinePayment?.javaClass?.getMethod("getTotalMoney")?.invoke(onlinePayment)
                                         m?.javaClass?.getMethod("getAmount")?.invoke(m) as? Long
-                                    } catch (e: Throwable) {
-                                        null
-                                    } ?: grandTotalCents
+                                    }.getOrNull() ?: grandTotalCents
 
-                                    val tipMoneyVal = try {
+                                    val tipMoneyVal = runCatching {
                                         val m = onlinePayment?.javaClass?.getMethod("getTipMoney")?.invoke(onlinePayment)
                                         m?.javaClass?.getMethod("getAmount")?.invoke(m) as? Long
-                                    } catch (e: Throwable) {
-                                        null
-                                    } ?: tipCents
+                                    }.getOrNull() ?: tipCents
 
-                                    val cardDetails = try {
+                                    val cardDetails = runCatching {
                                         onlinePayment?.javaClass?.getMethod("getCardDetails")?.invoke(onlinePayment)
-                                    } catch (e: Throwable) {
-                                        null
-                                    }
+                                    }.getOrNull()
 
-                                    val card = try {
+                                    val card = runCatching {
                                         cardDetails?.javaClass?.getMethod("getCard")?.invoke(cardDetails)
-                                    } catch (e: Throwable) {
-                                        null
-                                    }
+                                    }.getOrNull()
 
-                                    val brand = try {
-                                        card?.javaClass?.getMethod("getBrand")?.invoke(card)?.toString() ?: "VISA"
-                                    } catch (e: Throwable) {
-                                        "VISA"
-                                    }
+                                    val brand = runCatching {
+                                        card?.javaClass?.getMethod("getBrand")?.invoke(card)?.toString()
+                                    }.getOrNull() ?: "VISA"
 
-                                    val last4 = try {
-                                        card?.javaClass?.getMethod("getLastFourDigits")?.invoke(card)?.toString() ?: "1111"
-                                    } catch (e: Throwable) {
-                                        "1111"
-                                    }
+                                    val last4 = runCatching {
+                                        card?.javaClass?.getMethod("getLastFourDigits")?.invoke(card)?.toString()
+                                    }.getOrNull() ?: "1111"
 
-                                    val entry = try {
-                                        cardDetails?.javaClass?.getMethod("getEntryMethod")?.invoke(cardDetails)?.toString() ?: "CONTACTLESS"
-                                    } catch (e: Throwable) {
-                                        "CONTACTLESS"
-                                    }
+                                    val entry = runCatching {
+                                        cardDetails?.javaClass?.getMethod("getEntryMethod")?.invoke(cardDetails)?.toString()
+                                    }.getOrNull() ?: "CONTACTLESS"
 
                                     val authCode = paymentId.takeLast(6)
-                                    val sqOrderId = try {
+                                    val sqOrderId = runCatching {
                                         onlinePayment?.javaClass?.getMethod("getOrderId")?.invoke(onlinePayment) as? String
-                                    } catch (_: Throwable) {
-                                        null
-                                    } ?: splitOrderId ?: session.sessionId
-                                    val sqPayStatus = try {
+                                    }.getOrNull() ?: splitOrderId ?: session.sessionId
+                                    val sqPayStatus = runCatching {
                                         onlinePayment?.javaClass?.getMethod("getStatus")?.invoke(onlinePayment)?.toString()
-                                    } catch (_: Throwable) {
-                                        null
-                                    } ?: if (autocomplete) "COMPLETED" else "APPROVED"
+                                    }.getOrNull() ?: if (autocomplete) "COMPLETED" else "APPROVED"
 
                                     Log.i(TAG, "Square SDK payment callback SUCCESS: paymentId=$paymentId, status=$sqPayStatus, total=$totalMoneyVal, brand=$brand, last4=$last4, entry=$entry")
 

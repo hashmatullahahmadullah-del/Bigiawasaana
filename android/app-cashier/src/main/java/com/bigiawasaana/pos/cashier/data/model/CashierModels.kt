@@ -127,7 +127,8 @@ data class CustomItemConfig(
     val maxCashierUnitPriceCents: Long = 10000L,
     val maxManagerUnitPriceCents: Long = 100000L,
     val requirePinForTaxExempt: Boolean = true,
-    val requireManagerPinAlways: Boolean = false
+    val requireManagerPinAlways: Boolean = false,
+    val pinConfigured: Boolean = true
 )
 
 object SplitMathEngine {

@@ -24,6 +24,7 @@ enum class ScreenState {
 }
 
 enum class TipOption(val label: String, val percentage: Double?) {
+    NOT_SELECTED("Tip Not Selected", null),
     NO_TIP("No Tip", 0.0),
     TIP_10("10%", 0.10),
     TIP_15("15%", 0.15),
@@ -176,7 +177,7 @@ data class CheckoutSession(
     val financials: FinancialSnapshot = FinancialSnapshot(),
     val quoteVersion: String = "",
     val cartRevision: Long = 0L,
-    val selectedTipOption: TipOption = TipOption.NO_TIP,
+    val selectedTipOption: TipOption = TipOption.NOT_SELECTED,
     val customTipInput: String = "",
     val tipRevision: Int = 0,
     val calculatedTipCents: Long = 0L,

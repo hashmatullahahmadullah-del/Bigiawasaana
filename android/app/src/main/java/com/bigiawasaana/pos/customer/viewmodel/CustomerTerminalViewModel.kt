@@ -311,21 +311,22 @@ class CustomerTerminalViewModel(
             return
         }
 
-        // No Tip is strictly the default at fresh session / split card start (preserve frozen tip in Mode A)
+        // Tip starts NOT_SELECTED at fresh session / split card start so Pay stays disabled until explicit choice
         val initialTipOpt = if (activeSplit != null) {
             if (!activeSplit.allowCustomerTip) TipOption.NO_TIP
             else when (activeSplit.selectedTipType) {
+                "no_tip" -> TipOption.NO_TIP
                 "10%" -> TipOption.TIP_10
                 "15%" -> TipOption.TIP_15
                 "18%" -> TipOption.TIP_18
                 "20%" -> TipOption.TIP_20
                 "custom" -> TipOption.CUSTOM
-                else -> TipOption.NO_TIP
+                else -> TipOption.NOT_SELECTED
             }
         } else if (session.financials.tipCents > 0L && session.status == "READY_FOR_PAYMENT") {
             TipOption.CUSTOM
         } else {
-            TipOption.NO_TIP
+            TipOption.NOT_SELECTED
         }
         val initialCustomInput = if (initialTipOpt == TipOption.CUSTOM) {
             val cents = activeSplit?.tipCents ?: session.financials.tipCents
@@ -417,7 +418,21 @@ class CustomerTerminalViewModel(
             current.financials.discountedSubtotalCents != updatedSession.financials.discountedSubtotalCents ||
                 current.quoteVersion != updatedSession.quoteVersion
 
-        val fresh = recalculateFinancials(updatedSession, current.selectedTipOption, current.customTipInput)
+        val curActiveSplit = current.paymentLedger?.activeSplitTender
+        val newActiveSplit = updatedSession.paymentLedger?.activeSplitTender
+        val splitClearedWithoutPayment = curActiveSplit != null && newActiveSplit == null && updatedSession.status != "PAYMENT_SUCCESS"
+
+        // Order updates invalidate stale tip selection if subtotal or quoteVersion changed, requiring re-confirmation
+        val resetStaleTip = subtotalOrQuoteChanged &&
+            current.selectedTipOption != TipOption.NOT_SELECTED &&
+            newActiveSplit?.allowCustomerTip != false &&
+            _screenState.value != ScreenState.PAYMENT_PROCESSING &&
+            _screenState.value != ScreenState.PAYMENT_SUCCESS
+
+        val effectiveOption = if (resetStaleTip) TipOption.NOT_SELECTED else current.selectedTipOption
+        val effectiveCustom = if (resetStaleTip) "" else current.customTipInput
+
+        val fresh = recalculateFinancials(updatedSession, effectiveOption, effectiveCustom)
         _currentSession.value = fresh.copy(
             promotionState = updatedSession.promotionState,
             appliedRewardLabel = updatedSession.appliedRewardLabel,
@@ -425,13 +440,12 @@ class CustomerTerminalViewModel(
             lastPartialTenderApproved = current.lastPartialTenderApproved
         )
 
-        // If subtotal/quote changed while synced to backend & customer had a tip chosen, keep server & Cashier synchronized
-        if (syncEngine != null && subtotalOrQuoteChanged &&
-            current.selectedTipOption != TipOption.NO_TIP &&
-            _screenState.value != ScreenState.PAYMENT_PROCESSING &&
-            _screenState.value != ScreenState.PAYMENT_SUCCESS
-        ) {
-            syncTipSelectionToBackend(fresh, current.selectedTipOption, current.customTipInput)
+        if (splitClearedWithoutPayment && _screenState.value == ScreenState.TIP_SELECTION) {
+            _screenState.value = ScreenState.ORDER_REVIEW
+        } else if (resetStaleTip && _screenState.value == ScreenState.TIP_SELECTION) {
+            // Reset tip nonce tracking so customer must re-select tip on updated total before paying
+            currentTipRevision++
+            acknowledgedTipRevision = 0
         }
     }
 
@@ -574,6 +588,21 @@ class CustomerTerminalViewModel(
         _screenState.value = ScreenState.PROMOTION
     }
 
+    fun proceedToTipSelection() {
+        val session = _currentSession.value ?: return
+        val splitActive = session.paymentLedger?.activeSplitTender
+        if (splitActive != null && !splitActive.allowCustomerTip) {
+            startPayment()
+        } else {
+            _screenState.value = ScreenState.TIP_SELECTION
+        }
+    }
+
+    fun navigateBackToOrderReview() {
+        // Preserves current selectedTipOption & customTipInput so returning to Choose a Tip restores it
+        _screenState.value = ScreenState.ORDER_REVIEW
+    }
+
     // ─── TIP SELECTION & PRE-TAX CALCULATION (NEVER AUTO-NAVIGATES) ────────────
 
     fun selectTip(option: TipOption, customTipString: String = "") {
@@ -665,6 +694,7 @@ class CustomerTerminalViewModel(
     }
 
     private fun tipTypeCode(option: TipOption): String = when (option) {
+        TipOption.NOT_SELECTED -> "tip_not_selected"
         TipOption.NO_TIP -> "no_tip"
         TipOption.TIP_10 -> "10%"
         TipOption.TIP_15 -> "15%"
@@ -678,6 +708,10 @@ class CustomerTerminalViewModel(
     fun startPayment() {
         val session = _currentSession.value ?: return
         if (_screenState.value == ScreenState.PAYMENT_PROCESSING) return
+        val splitActiveGuard = session.paymentLedger?.activeSplitTender
+        if (splitActiveGuard?.allowCustomerTip != false && session.selectedTipOption == TipOption.NOT_SELECTED) {
+            return
+        }
 
         // If a prior Square card charge succeeded on-device but backend confirmation stalled, reconcile instead of double charging
         val existingPending = pendingVerifiedPayment
@@ -822,7 +856,11 @@ class CustomerTerminalViewModel(
                             engine?.notifyPaymentCanceled(latestSession.sessionId)
                         }
                     } catch (_: Exception) {}
-                    _screenState.value = ScreenState.ORDER_REVIEW
+                    _screenState.value = if (latestActiveSplit?.allowCustomerTip == false) {
+                        ScreenState.ORDER_REVIEW
+                    } else {
+                        ScreenState.TIP_SELECTION
+                    }
                 }
             }
         }
@@ -965,7 +1003,7 @@ class CustomerTerminalViewModel(
             } else {
                 val basisCents = splitActive.allocatedPreTaxBasisCents
                 when (option) {
-                    TipOption.NO_TIP -> 0L
+                    TipOption.NOT_SELECTED, TipOption.NO_TIP -> 0L
                     TipOption.TIP_10 -> (basisCents * 0.10).roundToLong()
                     TipOption.TIP_15 -> (basisCents * 0.15).roundToLong()
                     TipOption.TIP_18 -> (basisCents * 0.18).roundToLong()
@@ -998,7 +1036,7 @@ class CustomerTerminalViewModel(
         val taxCents = session.financials.salesTaxCents
 
         val tipCents: Long = when (option) {
-            TipOption.NO_TIP -> 0L
+            TipOption.NOT_SELECTED, TipOption.NO_TIP -> 0L
             TipOption.TIP_10 -> (subtotalCents * 0.10).roundToLong()
             TipOption.TIP_15 -> (subtotalCents * 0.15).roundToLong()
             TipOption.TIP_18 -> (subtotalCents * 0.18).roundToLong()
@@ -1083,7 +1121,8 @@ class CustomerTerminalViewModel(
         ) {
             _screenState.value = ScreenState.PARTIAL_PAYMENT_APPROVED
         } else {
-            _screenState.value = ScreenState.ORDER_REVIEW
+            val allowTip = session?.paymentLedger?.activeSplitTender?.allowCustomerTip != false
+            _screenState.value = if (allowTip) ScreenState.TIP_SELECTION else ScreenState.ORDER_REVIEW
         }
     }
 

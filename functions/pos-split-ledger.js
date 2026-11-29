@@ -24,7 +24,7 @@ const DEFAULT_CUSTOM_ITEM_CONFIG = {
   maxManagerUnitPriceCents: 100000, // $1,000.00 ceiling
   requirePinForTaxExempt: true,
   requireManagerPinAlways: false,
-  managerPin: '1234'
+  managerPin: null
 };
 
 function normalizeTaxClass(rawClass, taxableFlag) {
@@ -52,28 +52,74 @@ function isLineTaxable(line) {
   return true;
 }
 
+function timingSafePinEquals(a, b) {
+  const sA = String(a || '').trim();
+  const sB = String(b || '').trim();
+  if (!sA || !sB || sA.length !== sB.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(sA), Buffer.from(sB));
+}
+
 async function getCustomItemConfig(db) {
-  const [customSnap, promoSnap] = await Promise.all([
+  const [customSnap, promoSnap, kdsSnap, empSnap] = await Promise.all([
     db.collection('pos_custom_item_config').doc('default').get().catch(() => null),
-    db.collection('pos_promotions_config').doc('default').get().catch(() => null)
+    db.collection('pos_promotions_config').doc('default').get().catch(() => null),
+    db.collection('settings').doc('kds').get().catch(() => null),
+    db.collection('employees').where('status', '==', 'active').limit(50).get().catch(() => null)
   ]);
   const cData = customSnap && customSnap.exists ? customSnap.data() : {};
   const pData = promoSnap && promoSnap.exists ? promoSnap.data() : {};
+  const kdsData = kdsSnap && kdsSnap.exists ? kdsSnap.data() : {};
+  const resolvedPin = String(cData.managerPin || pData.managerPin || kdsData.managerPin || kdsData.pin || '').trim();
+  let hasEmployeeManagerPin = false;
+  if (empSnap && !empSnap.empty) {
+    empSnap.forEach(doc => {
+      const e = doc.data() || {};
+      const roleLower = String(e.role || e.title || '').trim().toLowerCase();
+      const isMgr = Boolean(e.isManager || e.canOverridePos || roleLower.includes('manager') || roleLower.includes('admin') || roleLower.includes('owner'));
+      const empPin = String(e.timeClockPin || e.pin || '').trim();
+      if (isMgr && empPin.length >= 4) hasEmployeeManagerPin = true;
+    });
+  }
+  const digestSecret = String(cData.authSecret || resolvedPin || kdsData.pin || pData.managerPin || 'bigi_pos_auth_hmac').trim();
+
   return {
     ...DEFAULT_CUSTOM_ITEM_CONFIG,
     ...cData,
-    managerPin: String(cData.managerPin || pData.managerPin || DEFAULT_CUSTOM_ITEM_CONFIG.managerPin).trim()
+    managerPin: resolvedPin || null,
+    pinConfigured: Boolean(resolvedPin || hasEmployeeManagerPin),
+    authSecret: digestSecret
   };
 }
 
 async function verifyManagerPinServer({ db, candidatePin }) {
   const cfg = await getCustomItemConfig(db);
   const provided = String(candidatePin || '').trim();
-  const expected = String(cfg.managerPin || '1234').trim();
+
+  // Also check active manager/admin/owner employee PINs configured in Payroll/Timeclock
+  let managerPins = [];
+  if (cfg.managerPin) managerPins.push(cfg.managerPin);
+  try {
+    const empSnap = await db.collection('employees').where('status', '==', 'active').limit(50).get();
+    empSnap.forEach(doc => {
+      const e = doc.data() || {};
+      const roleLower = String(e.role || e.title || '').trim().toLowerCase();
+      const isMgr = Boolean(e.isManager || e.canOverridePos || roleLower.includes('manager') || roleLower.includes('admin') || roleLower.includes('owner'));
+      const empPin = String(e.timeClockPin || e.pin || '').trim();
+      if (isMgr && empPin.length >= 4) {
+        managerPins.push(empPin);
+      }
+    });
+  } catch (_) {}
+
+  managerPins = [...new Set(managerPins.filter(Boolean))];
+  if (managerPins.length === 0) {
+    return { valid: false, reason: 'MANAGER_PIN_NOT_CONFIGURED', config: cfg };
+  }
   if (!provided) {
     return { valid: false, reason: 'MISSING_PIN', config: cfg };
   }
-  return { valid: provided === expected, reason: provided === expected ? 'OK' : 'MISMATCH', config: cfg };
+  const matched = managerPins.some(pin => timingSafePinEquals(provided, pin));
+  return { valid: matched, reason: matched ? 'OK' : 'MISMATCH', config: cfg };
 }
 
 function parseCustomSaleLine(line) {
@@ -108,7 +154,9 @@ function parseCustomSaleLine(line) {
     isCustomItem: true,
     taxClass,
     taxable,
-    approvedByManager: Boolean(line.approvedByManager || line.managerPin)
+    approvedByManager: Boolean(line.approvedByManager || line.managerAuthorized || line.managerPin),
+    managerAuthorized: Boolean(line.managerAuthorized),
+    ...(line.managerAuthDigest ? { managerAuthDigest: String(line.managerAuthDigest) } : {})
   };
 }
 
@@ -126,7 +174,7 @@ async function validateCustomLinesAuthorization({ db, lines, bodyManagerPin = ''
 
   const maxCashierCents = Math.max(0, Number(cfg.maxCashierUnitPriceCents ?? 10000));
   const maxManagerCents = Math.max(maxCashierCents, Number(cfg.maxManagerUnitPriceCents ?? 100000));
-  const expectedPin = String(cfg.managerPin || '1234').trim();
+  const digestSecret = String(cfg.authSecret || 'bigi_pos_auth_hmac');
   const resolved = [];
 
   for (const rawLine of customLines) {
@@ -159,21 +207,32 @@ async function validateCustomLinesAuthorization({ db, lines, bodyManagerPin = ''
 
     if (needsManagerApproval) {
       const providedPin = String(rawLine.managerPin || bodyManagerPin || '').trim();
-      const alreadyVerifiedFlag = rawLine.managerAuthorized === true && rawLine.managerAuthDigest ===
-        crypto.createHmac('sha256', expectedPin).update(`${parsed.name}:${parsed.unitPriceCents}:${parsed.taxClass}`).digest('hex').slice(0, 16);
+      const expectedDigest = crypto
+        .createHmac('sha256', digestSecret)
+        .update(`${parsed.name}:${parsed.unitPriceCents}:${parsed.taxClass}`)
+        .digest('hex')
+        .slice(0, 16);
+      const alreadyVerifiedFlag = rawLine.managerAuthorized === true && rawLine.managerAuthDigest === expectedDigest;
 
       if (!alreadyVerifiedFlag) {
-        if (!providedPin) {
-          const err = new Error(
-            !parsed.taxable
-              ? 'Manager PIN is required to add a tax-exempt custom item.'
-              : `Manager PIN is required for custom items over $${(maxCashierCents / 100).toFixed(2)}.`
-          );
-          err.code = 'MANAGER_PIN_REQUIRED';
-          err.httpStatus = 403;
-          throw err;
-        }
-        if (providedPin !== expectedPin) {
+        const pinCheck = await verifyManagerPinServer({ db, candidatePin: providedPin });
+        if (!pinCheck.valid) {
+          if (pinCheck.reason === 'MANAGER_PIN_NOT_CONFIGURED') {
+            const err = new Error('Manager PIN is not configured in Admin POS Settings.');
+            err.code = 'MANAGER_PIN_NOT_CONFIGURED';
+            err.httpStatus = 403;
+            throw err;
+          }
+          if (pinCheck.reason === 'MISSING_PIN') {
+            const err = new Error(
+              !parsed.taxable
+                ? 'Manager PIN is required to add a tax-exempt custom item.'
+                : `Manager PIN is required for custom items over $${(maxCashierCents / 100).toFixed(2)}.`
+            );
+            err.code = 'MANAGER_PIN_REQUIRED';
+            err.httpStatus = 403;
+            throw err;
+          }
           const err = new Error('Invalid Manager PIN for custom item authorization.');
           err.code = 'INVALID_MANAGER_PIN';
           err.httpStatus = 403;
@@ -183,11 +242,7 @@ async function validateCustomLinesAuthorization({ db, lines, bodyManagerPin = ''
 
       parsed.approvedByManager = true;
       parsed.managerAuthorized = true;
-      parsed.managerAuthDigest = crypto
-        .createHmac('sha256', expectedPin)
-        .update(`${parsed.name}:${parsed.unitPriceCents}:${parsed.taxClass}`)
-        .digest('hex')
-        .slice(0, 16);
+      parsed.managerAuthDigest = expectedDigest;
 
       if (!skipAudit) {
         db.collection('pos_custom_item_audits').add({
@@ -477,8 +532,13 @@ async function ensureSquareOrderForSession(sessRef, session, sqToken, locationId
   const discountCents = Number(f.discountCents || 0);
   const salesTaxCents = Number(f.salesTaxCents || 0);
 
+  const orderIdempotencyKey = `sqo_${crypto
+    .createHash('md5')
+    .update(`${session.sessionId}_${expectedBaseTotalCents}_${(ledger.tenders || []).length}`)
+    .digest('hex')
+    .slice(0, 32)}`;
   const orderPayload = {
-    idempotency_key: `sqord_${session.sessionId}_${expectedBaseTotalCents}_${(ledger.tenders || []).length}`,
+    idempotency_key: orderIdempotencyKey,
     order: {
       location_id: locationId,
       reference_id: String(session.sessionId || sessRef.id).slice(0, 40),
@@ -821,7 +881,7 @@ async function handleSplitAndCustomRoutes({
     const ref = db.collection('pos_custom_item_config').doc('default');
     if (req.method === 'GET') {
       const cfg = await getCustomItemConfig(db);
-      const { managerPin: _redacted, ...safeConfig } = cfg;
+      const { managerPin: _redactedPin, authSecret: _redactedSec, ...safeConfig } = cfg;
       return res.status(200).json({
         success: true,
         config: safeConfig
@@ -839,7 +899,7 @@ async function handleSplitAndCustomRoutes({
       allowedPatch.updatedAt = Date.now();
       await ref.set(allowedPatch, { merge: true });
       const updated = await getCustomItemConfig(db);
-      const { managerPin: _redacted, ...safeConfig } = updated;
+      const { managerPin: _redactedPin, authSecret: _redactedSec, ...safeConfig } = updated;
       return res.status(200).json({ success: true, config: safeConfig });
     }
   }
@@ -1228,7 +1288,7 @@ async function handleSplitAndCustomRoutes({
         frozenTipShareCents,
         allocatedPreTaxBasisCents,
         allowCustomerTip,
-        selectedTipType: allowCustomerTip ? 'no_tip' : 'frozen',
+        selectedTipType: allowCustomerTip ? 'tip_not_selected' : 'frozen',
         tipCents: initialTipCents,
         tipRevision: 0,
         totalToTapCents,
@@ -1389,6 +1449,46 @@ async function handleSplitAndCustomRoutes({
     });
 
     return res.status(200).json({ success: true, activeSplitTender: updatedActive, paymentLedger: nextLedger });
+  }
+
+  // ─── 7.5. CANCEL PENDING UNCHARGED SPLIT CARD PROMPT ───────────────────────
+  if (req.method === 'POST' && urlPath.includes('/split/card/cancel')) {
+    const body = req.body || {};
+    const deviceId = String(body.deviceId || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
+    const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${deviceId}`);
+    const snap = await sessRef.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Session not found.' });
+    const s = snap.data();
+
+    const ledger = recalculateLedgerTotals(s.paymentLedger || buildEmptyLedger(s), s);
+    const active = ledger.activeSplitTender;
+    if (!active) {
+      return res.status(200).json({ success: true, alreadyIdle: true, paymentLedger: ledger });
+    }
+    if (active.status === 'PAYMENT_PROCESSING' || s.status === 'PAYMENT_PROCESSING') {
+      return res.status(409).json({
+        error: 'PAYMENT_IN_FLIGHT',
+        code: 'PAYMENT_IN_FLIGHT',
+        message: 'Card tap is processing. Verify payment status before canceling.'
+      });
+    }
+
+    const nextLedger = recalculateLedgerTotals({ ...ledger, activeSplitTender: null }, s);
+    const nextStatus = nextLedger.hasCompletedOrAuthorizedTenders ? 'PARTIALLY_PAID' : 'DRAFT';
+
+    await sessRef.update({
+      status: nextStatus,
+      paymentLedger: nextLedger,
+      paymentAttemptId: null,
+      lastError: null,
+      updatedAt: Date.now()
+    });
+
+    return res.status(200).json({
+      success: true,
+      status: nextStatus,
+      paymentLedger: nextLedger
+    });
   }
 
   // ─── 8. COMPLETE / AUTHORIZE SPLIT CARD PAYMENT & SETTLE IF BALANCE == 0 ────
@@ -1724,10 +1824,15 @@ async function handleSplitAndCustomRoutes({
     if (activeTenders.length > 0 || ledger.settled) {
       const pinCheck = await verifyManagerPinServer({ db, candidatePin: body.managerPin });
       if (!pinCheck.valid) {
+        const errCode = pinCheck.reason === 'MANAGER_PIN_NOT_CONFIGURED'
+          ? 'MANAGER_PIN_NOT_CONFIGURED'
+          : (pinCheck.reason === 'MISSING_PIN' ? 'MANAGER_PIN_REQUIRED' : 'INVALID_MANAGER_PIN');
         return res.status(403).json({
-          error: pinCheck.reason === 'MISSING_PIN' ? 'MANAGER_PIN_REQUIRED' : 'INVALID_MANAGER_PIN',
-          code: pinCheck.reason === 'MISSING_PIN' ? 'MANAGER_PIN_REQUIRED' : 'INVALID_MANAGER_PIN',
-          message: 'Manager PIN is required to void or reverse collected payments.'
+          error: errCode,
+          code: errCode,
+          message: pinCheck.reason === 'MANAGER_PIN_NOT_CONFIGURED'
+            ? 'Manager PIN is not configured in POS settings or employee records.'
+            : 'Manager PIN is required to void or reverse collected payments.'
         });
       }
     }

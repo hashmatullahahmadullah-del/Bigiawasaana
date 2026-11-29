@@ -6,6 +6,7 @@ import com.bigiawasaana.pos.cashier.data.network.PosApiErrorParser
 import com.bigiawasaana.pos.cashier.data.network.PosCashierApiClient
 import com.bigiawasaana.pos.cashier.data.network.SplitCashApiResult
 import com.bigiawasaana.pos.cashier.data.repository.PosCatalogRepository
+import com.bigiawasaana.pos.cashier.ui.components.applyDollarKeypadInput
 import com.bigiawasaana.pos.cashier.util.PosOrderNotificationHelper
 import com.bigiawasaana.pos.cashier.viewmodel.CashierRegisterViewModel
 import kotlinx.coroutines.Dispatchers
@@ -1208,5 +1209,28 @@ class CashierRegisterViewModelTest {
         } finally {
             viewModel.stopPollersForTest()
         }
+    }
+
+    @Test
+    fun testKeypadReplaceOnNextDigitAfterPrefillAndQuickShortcuts() {
+        // Simulates opening Split dialog prefilled with "50.00" (replaceOnNextDigit = true)
+        val (step1, rep1) = applyDollarKeypadInput("50.00", "2", replaceOnNextDigit = true)
+        assertEquals("2", step1)
+        assertFalse(rep1)
+
+        val (step2, rep2) = applyDollarKeypadInput(step1, "0", rep1)
+        assertEquals("20", step2)
+        assertFalse(rep2)
+
+        val (step3, rep3) = applyDollarKeypadInput(step2, ".", rep2)
+        val (step4, rep4) = applyDollarKeypadInput(step3, "5", rep3)
+        assertEquals("20.5", step4)
+        assertFalse(rep4)
+
+        // Simulates tapping "DEL" right from prefill or normal edit
+        val (clearedOnDel, _) = applyDollarKeypadInput("25.00", "DEL", replaceOnNextDigit = true)
+        assertEquals("", clearedOnDel)
+        val (delLast, _) = applyDollarKeypadInput("20.5", "DEL", replaceOnNextDigit = false)
+        assertEquals("20.", delLast)
     }
 }

@@ -297,6 +297,8 @@ class MainActivity : ComponentActivity() {
                             onSelectFreeDrink = { drink -> viewModel.selectFreeDrink(drink) },
                             onSkipPromotion = { viewModel.skipPromotion() },
                             onBackToPromotion = { viewModel.navigateBackToPromotion() },
+                            onContinueToTip = { viewModel.proceedToTipSelection() },
+                            onBackToOrderSummary = { viewModel.navigateBackToOrderReview() },
                             onSelectTip = { opt, custom -> viewModel.selectTip(opt, custom) },
                             onPay = { viewModel.startPayment() },
                             onEditOrder = { viewModel.requestEditOrder() },

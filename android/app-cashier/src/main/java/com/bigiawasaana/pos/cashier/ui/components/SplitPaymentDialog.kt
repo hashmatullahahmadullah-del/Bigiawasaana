@@ -35,6 +35,7 @@ import com.bigiawasaana.pos.cashier.data.model.*
 import com.bigiawasaana.pos.cashier.ui.theme.*
 import com.bigiawasaana.pos.design.BigiSizes
 import com.bigiawasaana.pos.design.BigiSpacing
+import java.util.Locale
 import kotlin.math.roundToLong
 
 @Composable
@@ -50,6 +51,7 @@ fun SplitPaymentDialog(
     onRecordCashSplit: (amountCents: Long, cashReceivedCents: Long, shareIndex: Int?) -> Unit,
     onChargeCardSplit: (amountCents: Long, shareIndex: Int?) -> Unit,
     onCheckPaymentStatus: () -> Unit,
+    onCancelSplitCardPrompt: () -> Unit,
     onOpenVoidPinModal: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -61,9 +63,11 @@ fun SplitPaymentDialog(
     val activeTenders = ledger.tenders.filter { it.status != "CANCELED" || it.errorMessage.isNotBlank() }
 
     var rawAmountInput by remember(remainingCents) {
-        mutableStateOf("%.2f".format(remainingCents / 100.0))
+        mutableStateOf(String.format(Locale.US, "%.2f", remainingCents / 100.0))
     }
+    var replaceAmountOnNextDigit by remember(remainingCents) { mutableStateOf(true) }
     var selectedShareIndex by remember { mutableStateOf<Int?>(null) }
+    var splitMode by remember { mutableStateOf(if (ledger.equalSplitPlan != null) "EQUAL" else "REMAINING") }
     var showEqualPanel by remember { mutableStateOf(ledger.equalSplitPlan != null) }
     var selectedEqualCount by remember(ledger.equalSplitPlan?.splitCount) {
         mutableStateOf((ledger.equalSplitPlan?.splitCount ?: 2).coerceIn(2, 12))
@@ -72,6 +76,7 @@ fun SplitPaymentDialog(
     // Inline Cash Split Confirmation mode (allocated portion vs physical bills received + change due)
     var cashStepActive by remember { mutableStateOf(false) }
     var rawCashReceivedInput by remember { mutableStateOf("") }
+    var replaceCashOnNextDigit by remember { mutableStateOf(true) }
 
     val parsedAmountCents = remember(rawAmountInput) {
         val cleaned = rawAmountInput.trim()
@@ -89,8 +94,7 @@ fun SplitPaymentDialog(
     val cashChangeCents = if (isCashReceivedValid) (parsedCashReceivedCents - parsedAmountCents) else 0L
 
     val activePixelCardPending = ledger.activeSplitTender != null ||
-        paymentState == PaymentState.PAYMENT_PROCESSING ||
-        isChargingOnPixel
+        paymentState == PaymentState.PAYMENT_PROCESSING
 
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
@@ -173,7 +177,7 @@ fun SplitPaymentDialog(
                         .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.xs)
                 ) {
                     LedgerMetricCell(
-                        label = "Order",
+                        label = "Order Total",
                         amountCents = orderTotalWithTipsCents,
                         valueColor = BigiTextPrimary,
                         modifier = Modifier.weight(1f)
@@ -202,7 +206,7 @@ fun SplitPaymentDialog(
                 if (activePixelCardPending) {
                     val activeTender = ledger.activeSplitTender
                     Row(
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -212,7 +216,7 @@ fun SplitPaymentDialog(
                     ) {
                         Text(
                             text = if (activeTender != null) {
-                                "Pixel 8a Card #${activeTender.sequence} active: $${"%.2f".format(activeTender.totalToTapCents / 100.0)}"
+                                "Pixel 8a Card #${activeTender.sequence} active: $${String.format(Locale.US, "%.2f", activeTender.totalToTapCents / 100.0)}"
                             } else {
                                 "Customer card payment active on Pixel 8a..."
                             },
@@ -224,7 +228,18 @@ fun SplitPaymentDialog(
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedButton(
+                            onClick = onCancelSplitCardPrompt,
+                            enabled = !isNetworkLoading,
+                            border = BorderStroke(1.dp, BigiRed),
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                        ) {
+                            Text("Cancel Prompt", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BigiRed, maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(
                             onClick = onCheckPaymentStatus,
+                            enabled = !isNetworkLoading,
                             border = BorderStroke(1.dp, BigiBorderDark),
                             shape = RoundedCornerShape(BigiSizes.RadiusSm),
                             contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
@@ -275,7 +290,11 @@ fun SplitPaymentDialog(
                         isSufficient = isCashReceivedValid,
                         isLoading = isNetworkLoading,
                         isLandscape = isLandscape,
-                        onRawReceivedChanged = { rawCashReceivedInput = it },
+                        replaceOnNextDigit = replaceCashOnNextDigit,
+                        onRawReceivedChanged = { raw, replaceNext ->
+                            rawCashReceivedInput = raw
+                            replaceCashOnNextDigit = replaceNext
+                        },
                         onBack = { cashStepActive = false },
                         onConfirmCash = {
                             cashStepActive = false
@@ -302,9 +321,30 @@ fun SplitPaymentDialog(
                             TipModeAndEqualToggleRow(
                                 tipMode = ledger.tipMode,
                                 canChangeTipMode = !ledger.hasCompletedOrAuthorizedTenders,
-                                showEqualPanel = showEqualPanel,
+                                splitMode = splitMode,
                                 onSelectTipMode = onTipModeSelected,
-                                onToggleEqual = { showEqualPanel = !showEqualPanel }
+                                onSelectSplitMode = { mode ->
+                                    splitMode = mode
+                                    when (mode) {
+                                        "EQUAL" -> {
+                                            showEqualPanel = true
+                                            if (ledger.equalSplitPlan == null && remainingCents > 0L) {
+                                                onCreateEqualPlan(selectedEqualCount)
+                                            }
+                                        }
+                                        "REMAINING" -> {
+                                            showEqualPanel = false
+                                            selectedShareIndex = null
+                                            rawAmountInput = String.format(Locale.US, "%.2f", remainingCents / 100.0)
+                                            replaceAmountOnNextDigit = true
+                                        }
+                                        else -> {
+                                            showEqualPanel = false
+                                            selectedShareIndex = null
+                                            replaceAmountOnNextDigit = true
+                                        }
+                                    }
+                                }
                             )
 
                             if (showEqualPanel) {
@@ -319,7 +359,8 @@ fun SplitPaymentDialog(
                                     },
                                     onSelectShare = { sh ->
                                         selectedShareIndex = sh.shareIndex
-                                        rawAmountInput = "%.2f".format(sh.amountCents / 100.0)
+                                        rawAmountInput = String.format(Locale.US, "%.2f", sh.amountCents / 100.0)
+                                        replaceAmountOnNextDigit = true
                                     }
                                 )
                             }
@@ -349,16 +390,25 @@ fun SplitPaymentDialog(
                                 parsedAmountCents = parsedAmountCents,
                                 remainingCents = remainingCents,
                                 isValid = isAmountValid,
-                                onAmountChanged = {
+                                onAmountChanged = { raw ->
                                     selectedShareIndex = null
-                                    rawAmountInput = it
+                                    splitMode = if (raw == String.format(Locale.US, "%.2f", remainingCents / 100.0)) "REMAINING" else "CUSTOM"
+                                    rawAmountInput = raw
+                                    replaceAmountOnNextDigit = true
                                 }
                             )
 
                             SplitTouchKeypad(
                                 onKeyPress = { k ->
                                     selectedShareIndex = null
-                                    rawAmountInput = appendDollarKeypadKey(rawAmountInput, k)
+                                    splitMode = "CUSTOM"
+                                    val (nextRaw, nextReplace) = applyDollarKeypadInput(
+                                        current = rawAmountInput,
+                                        key = k,
+                                        replaceOnNextDigit = replaceAmountOnNextDigit
+                                    )
+                                    rawAmountInput = nextRaw
+                                    replaceAmountOnNextDigit = nextReplace
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -368,7 +418,8 @@ fun SplitPaymentDialog(
                                 enabled = isAmountValid && !activePixelCardPending && !isNetworkLoading,
                                 pixelOnline = isPixelConnected,
                                 onCashClick = {
-                                    rawCashReceivedInput = "%.2f".format(parsedAmountCents / 100.0)
+                                    rawCashReceivedInput = String.format(Locale.US, "%.2f", parsedAmountCents / 100.0)
+                                    replaceCashOnNextDigit = true
                                     cashStepActive = true
                                 },
                                 onCardPixelClick = {
@@ -396,9 +447,30 @@ fun SplitPaymentDialog(
                             TipModeAndEqualToggleRow(
                                 tipMode = ledger.tipMode,
                                 canChangeTipMode = !ledger.hasCompletedOrAuthorizedTenders,
-                                showEqualPanel = showEqualPanel,
+                                splitMode = splitMode,
                                 onSelectTipMode = onTipModeSelected,
-                                onToggleEqual = { showEqualPanel = !showEqualPanel }
+                                onSelectSplitMode = { mode ->
+                                    splitMode = mode
+                                    when (mode) {
+                                        "EQUAL" -> {
+                                            showEqualPanel = true
+                                            if (ledger.equalSplitPlan == null && remainingCents > 0L) {
+                                                onCreateEqualPlan(selectedEqualCount)
+                                            }
+                                        }
+                                        "REMAINING" -> {
+                                            showEqualPanel = false
+                                            selectedShareIndex = null
+                                            rawAmountInput = String.format(Locale.US, "%.2f", remainingCents / 100.0)
+                                            replaceAmountOnNextDigit = true
+                                        }
+                                        else -> {
+                                            showEqualPanel = false
+                                            selectedShareIndex = null
+                                            replaceAmountOnNextDigit = true
+                                        }
+                                    }
+                                }
                             )
 
                             if (showEqualPanel) {
@@ -413,7 +485,8 @@ fun SplitPaymentDialog(
                                     },
                                     onSelectShare = { sh ->
                                         selectedShareIndex = sh.shareIndex
-                                        rawAmountInput = "%.2f".format(sh.amountCents / 100.0)
+                                        rawAmountInput = String.format(Locale.US, "%.2f", sh.amountCents / 100.0)
+                                        replaceAmountOnNextDigit = true
                                     }
                                 )
                             }
@@ -423,16 +496,25 @@ fun SplitPaymentDialog(
                                 parsedAmountCents = parsedAmountCents,
                                 remainingCents = remainingCents,
                                 isValid = isAmountValid,
-                                onAmountChanged = {
+                                onAmountChanged = { raw ->
                                     selectedShareIndex = null
-                                    rawAmountInput = it
+                                    splitMode = if (raw == String.format(Locale.US, "%.2f", remainingCents / 100.0)) "REMAINING" else "CUSTOM"
+                                    rawAmountInput = raw
+                                    replaceAmountOnNextDigit = true
                                 }
                             )
 
                             SplitTouchKeypad(
                                 onKeyPress = { k ->
                                     selectedShareIndex = null
-                                    rawAmountInput = appendDollarKeypadKey(rawAmountInput, k)
+                                    splitMode = "CUSTOM"
+                                    val (nextRaw, nextReplace) = applyDollarKeypadInput(
+                                        current = rawAmountInput,
+                                        key = k,
+                                        replaceOnNextDigit = replaceAmountOnNextDigit
+                                    )
+                                    rawAmountInput = nextRaw
+                                    replaceAmountOnNextDigit = nextReplace
                                 },
                                 fixedRowHeight = 46
                             )
@@ -462,7 +544,8 @@ fun SplitPaymentDialog(
                                 enabled = isAmountValid && !activePixelCardPending && !isNetworkLoading,
                                 pixelOnline = isPixelConnected,
                                 onCashClick = {
-                                    rawCashReceivedInput = "%.2f".format(parsedAmountCents / 100.0)
+                                    rawCashReceivedInput = String.format(Locale.US, "%.2f", parsedAmountCents / 100.0)
+                                    replaceCashOnNextDigit = true
                                     cashStepActive = true
                                 },
                                 onCardPixelClick = {
@@ -495,14 +578,14 @@ private fun LedgerMetricCell(
     ) {
         Text(
             text = label.uppercase(),
-            fontSize = 9.5.sp,
+            fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             color = BigiTextSecondary,
             maxLines = 1,
-            softWrap = false
+            overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = "$${"%.2f".format(amountCents / 100.0)}",
+            text = "$${String.format(Locale.US, "%.2f", amountCents / 100.0)}",
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Black,
             color = valueColor,
@@ -516,35 +599,56 @@ private fun LedgerMetricCell(
 private fun TipModeAndEqualToggleRow(
     tipMode: String,
     canChangeTipMode: Boolean,
-    showEqualPanel: Boolean,
+    splitMode: String,
     onSelectTipMode: (String) -> Unit,
-    onToggleEqual: () -> Unit
+    onSelectSplitMode: (String) -> Unit
 ) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-    ) {
-        val perCardSelected = tipMode != "ORDER_FROZEN"
-        SplitChipButton(
-            text = "Tip Per Card",
-            selected = perCardSelected,
-            enabled = canChangeTipMode,
-            onClick = { onSelectTipMode("PER_TENDER") }
-        )
-        SplitChipButton(
-            text = "One Order Tip",
-            selected = !perCardSelected,
-            enabled = canChangeTipMode,
-            onClick = { onSelectTipMode("ORDER_FROZEN") }
-        )
-        SplitChipButton(
-            text = "Split Equally",
-            selected = showEqualPanel,
-            enabled = true,
-            onClick = onToggleEqual
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            SplitChipButton(
+                text = "Custom Amount",
+                selected = splitMode == "CUSTOM",
+                enabled = true,
+                onClick = { onSelectSplitMode("CUSTOM") }
+            )
+            SplitChipButton(
+                text = "Split Equally",
+                selected = splitMode == "EQUAL",
+                enabled = true,
+                onClick = { onSelectSplitMode("EQUAL") }
+            )
+            SplitChipButton(
+                text = "Pay Remaining",
+                selected = splitMode == "REMAINING",
+                enabled = true,
+                onClick = { onSelectSplitMode("REMAINING") }
+            )
+        }
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+        ) {
+            val perCardSelected = tipMode != "ORDER_FROZEN"
+            SplitChipButton(
+                text = "Tip Per Card",
+                selected = perCardSelected,
+                enabled = canChangeTipMode,
+                onClick = { onSelectTipMode("PER_TENDER") }
+            )
+            SplitChipButton(
+                text = "One Order Tip",
+                selected = !perCardSelected,
+                enabled = canChangeTipMode,
+                onClick = { onSelectTipMode("ORDER_FROZEN") }
+            )
+        }
     }
 }
 
@@ -851,7 +955,7 @@ private fun SplitAmountInputAndShortcuts(
             "$10" to 1000L,
             "$20" to 2000L,
             "Half" to halfCents,
-            "Full" to remainingCents
+            "Remaining" to remainingCents
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
@@ -868,7 +972,7 @@ private fun SplitAmountInputAndShortcuts(
                         .background(if (usable) BigiSurface else BigiDisabledBg)
                         .border(1.dp, if (usable) BigiBorderDark else BigiBorder, RoundedCornerShape(BigiSizes.RadiusSm))
                         .clickable(enabled = usable) {
-                            onAmountChanged("%.2f".format(amtCents / 100.0))
+                            onAmountChanged(String.format(Locale.US, "%.2f", amtCents / 100.0))
                         }
                 ) {
                     Text(
@@ -971,7 +1075,7 @@ private fun SplitTenderActionRow(
 
         Button(
             onClick = onCardPixelClick,
-            enabled = enabled && pixelOnline,
+            enabled = enabled,
             colors = ButtonDefaults.buttonColors(
                 containerColor = BigiAccessibleOrange,
                 contentColor = Color.White,
@@ -986,7 +1090,7 @@ private fun SplitTenderActionRow(
             Icon(Icons.Default.Smartphone, contentDescription = null, modifier = Modifier.size(17.dp))
             Spacer(modifier = Modifier.width(BigiSpacing.xs))
             Text(
-                text = if (pixelOnline) "Card Pixel • $labelAmt" else "Pixel Offline",
+                text = if (pixelOnline) "Card • $labelAmt" else "Card (Sync) • $labelAmt",
                 fontWeight = FontWeight.Black,
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -1005,7 +1109,8 @@ private fun SplitCashCollectionBody(
     isSufficient: Boolean,
     isLoading: Boolean,
     isLandscape: Boolean,
-    onRawReceivedChanged: (String) -> Unit,
+    replaceOnNextDigit: Boolean,
+    onRawReceivedChanged: (String, Boolean) -> Unit,
     onBack: () -> Unit,
     onConfirmCash: () -> Unit,
     modifier: Modifier = Modifier
@@ -1038,7 +1143,7 @@ private fun SplitCashCollectionBody(
                             .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                             .background(BigiSurface)
                             .border(1.dp, BigiBorderDark, RoundedCornerShape(BigiSizes.RadiusSm))
-                            .clickable { onRawReceivedChanged("%.2f".format(cents / 100.0)) }
+                            .clickable { onRawReceivedChanged(String.format(Locale.US, "%.2f", cents / 100.0), true) }
                     ) {
                         Text(label, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = BigiTextPrimary, maxLines = 1)
                     }
@@ -1047,7 +1152,10 @@ private fun SplitCashCollectionBody(
         }
 
         SplitTouchKeypad(
-            onKeyPress = { k -> onRawReceivedChanged(appendDollarKeypadKey(rawReceivedInput, k)) },
+            onKeyPress = { k ->
+                val (nextRaw, nextReplace) = applyDollarKeypadInput(rawReceivedInput, k, replaceOnNextDigit)
+                onRawReceivedChanged(nextRaw, nextReplace)
+            },
             fixedRowHeight = if (isLandscape) null else 46,
             modifier = if (isLandscape) Modifier.weight(1f) else Modifier.fillMaxWidth()
         )

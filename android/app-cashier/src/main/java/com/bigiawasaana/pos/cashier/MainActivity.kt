@@ -255,7 +255,7 @@ class MainActivity : ComponentActivity() {
                             if (uiState.activeCustomItemModal) {
                                 CustomSaleItemDialog(
                                     config = uiState.customItemConfig,
-                                    isLoading = uiState.isNetworkLoading,
+                                    isLoading = uiState.isCustomItemSubmitting,
                                     onDismiss = { viewModel.closeCustomItemModal() },
                                     onSubmit = { desc, unitCents, qty, taxClass, notes, pin, onErr ->
                                         viewModel.submitCustomSaleItem(
@@ -289,6 +289,7 @@ class MainActivity : ComponentActivity() {
                                             viewModel.startSplitCardOnPixel(amtCents, shareIdx)
                                         },
                                         onCheckPaymentStatus = { viewModel.reconcileActivePayment() },
+                                        onCancelSplitCardPrompt = { viewModel.cancelPendingSplitCard() },
                                         onOpenVoidPinModal = { viewModel.openSplitVoidPinModal() },
                                         onDismiss = { viewModel.closeSplitPaymentModal() }
                                     )

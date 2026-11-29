@@ -36,6 +36,7 @@ import com.bigiawasaana.pos.cashier.data.model.TaxClassification
 import com.bigiawasaana.pos.cashier.ui.theme.*
 import com.bigiawasaana.pos.design.BigiSizes
 import com.bigiawasaana.pos.design.BigiSpacing
+import java.util.Locale
 import kotlin.math.roundToLong
 
 @Composable
@@ -55,6 +56,7 @@ fun CustomSaleItemDialog(
 ) {
     var description by remember { mutableStateOf("") }
     var rawPriceInput by remember { mutableStateOf("") }
+    var replacePriceOnNextDigit by remember { mutableStateOf(false) }
     var quantity by remember { mutableStateOf(1) }
     var selectedTax by remember { mutableStateOf(TaxClassification.PREPARED_FOOD_TAXABLE) }
     var notes by remember { mutableStateOf("") }
@@ -149,6 +151,7 @@ fun CustomSaleItemDialog(
                                     notes = notes,
                                     onNotesChange = { notes = it },
                                     needsManagerPin = needsManagerPin,
+                                    pinConfigured = config.pinConfigured,
                                     maxCashierCents = config.maxCashierUnitPriceCents,
                                     managerPin = managerPin,
                                     onManagerPinChange = { managerPin = it; errorMsg = null }
@@ -164,7 +167,17 @@ fun CustomSaleItemDialog(
                                     rawPriceInput = rawPriceInput,
                                     unitPriceCents = unitPriceCents,
                                     lineTotalCents = lineTotalCents,
-                                    onRawChange = { rawPriceInput = it; errorMsg = null },
+                                    onQuickAddCents = { cents ->
+                                        rawPriceInput = String.format(Locale.US, "%.2f", (unitPriceCents + cents) / 100.0)
+                                        replacePriceOnNextDigit = true
+                                        errorMsg = null
+                                    },
+                                    onKeyPress = { key ->
+                                        val (nextRaw, nextReplace) = applyDollarKeypadInput(rawPriceInput, key, replacePriceOnNextDigit)
+                                        rawPriceInput = nextRaw
+                                        replacePriceOnNextDigit = nextReplace
+                                        errorMsg = null
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -180,7 +193,17 @@ fun CustomSaleItemDialog(
                                 rawPriceInput = rawPriceInput,
                                 unitPriceCents = unitPriceCents,
                                 lineTotalCents = lineTotalCents,
-                                onRawChange = { rawPriceInput = it; errorMsg = null },
+                                onQuickAddCents = { cents ->
+                                    rawPriceInput = String.format(Locale.US, "%.2f", (unitPriceCents + cents) / 100.0)
+                                    replacePriceOnNextDigit = true
+                                    errorMsg = null
+                                },
+                                onKeyPress = { key ->
+                                    val (nextRaw, nextReplace) = applyDollarKeypadInput(rawPriceInput, key, replacePriceOnNextDigit)
+                                    rawPriceInput = nextRaw
+                                    replacePriceOnNextDigit = nextReplace
+                                    errorMsg = null
+                                },
                                 compactMode = true
                             )
                             CustomItemDetailsFields(
@@ -193,6 +216,7 @@ fun CustomSaleItemDialog(
                                 notes = notes,
                                 onNotesChange = { notes = it },
                                 needsManagerPin = needsManagerPin,
+                                pinConfigured = config.pinConfigured,
                                 maxCashierCents = config.maxCashierUnitPriceCents,
                                 managerPin = managerPin,
                                 onManagerPinChange = { managerPin = it; errorMsg = null }
@@ -236,6 +260,15 @@ fun CustomSaleItemDialog(
                         }
                         Button(
                             onClick = {
+                                if (needsManagerPin && !config.pinConfigured) {
+                                    errorMsg = "Manager PIN is not configured in staging POS settings."
+                                    return@Button
+                                }
+                                if (needsManagerPin && managerPin.isBlank()) {
+                                    errorMsg = "Enter Manager PIN to authorize this custom item."
+                                    return@Button
+                                }
+                                errorMsg = null
                                 onSubmit(
                                     description,
                                     unitPriceCents,
@@ -283,6 +316,7 @@ private fun CustomItemDetailsFields(
     notes: String,
     onNotesChange: (String) -> Unit,
     needsManagerPin: Boolean,
+    pinConfigured: Boolean,
     maxCashierCents: Long,
     managerPin: String,
     onManagerPinChange: (String) -> Unit
@@ -371,14 +405,16 @@ private fun CustomItemDetailsFields(
                     .padding(BigiSpacing.sm)
             ) {
                 Text(
-                    text = if (!selectedTax.taxable) {
+                    text = if (!pinConfigured) {
+                        "Manager PIN not configured on staging settings. Set PIN in Firestore first."
+                    } else if (!selectedTax.taxable) {
                         "Manager Approval Required (Tax-Exempt Classification)"
                     } else {
-                        "Manager Approval Required (Over $${"%.2f".format(maxCashierCents / 100.0)})"
+                        "Manager Approval Required (Over $${String.format(Locale.US, "%.2f", maxCashierCents / 100.0)})"
                     },
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.5.sp,
-                    color = BigiAccessibleOrange
+                    color = if (pinConfigured) BigiAccessibleOrange else BigiRed
                 )
                 OutlinedTextField(
                     value = managerPin,
@@ -398,7 +434,8 @@ private fun CustomPriceKeypadSection(
     rawPriceInput: String,
     unitPriceCents: Long,
     lineTotalCents: Long,
-    onRawChange: (String) -> Unit,
+    onQuickAddCents: (Long) -> Unit,
+    onKeyPress: (String) -> Unit,
     compactMode: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -453,7 +490,7 @@ private fun CustomPriceKeypadSection(
                         .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                         .background(BigiSurface)
                         .border(1.dp, BigiBorderDark, RoundedCornerShape(BigiSizes.RadiusSm))
-                        .clickable { onRawChange("%.2f".format((unitPriceCents + cents) / 100.0)) }
+                        .clickable { onQuickAddCents(cents) }
                 ) {
                     Text(
                         text = "+$label",
@@ -493,10 +530,7 @@ private fun CustomPriceKeypadSection(
                                 .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                                 .background(BigiSurface)
                                 .border(1.dp, BigiBorder, RoundedCornerShape(BigiSizes.RadiusSm))
-                                .clickable {
-                                    val updated = appendDollarKeypadKey(rawPriceInput, k)
-                                    onRawChange(updated)
-                                }
+                                .clickable { onKeyPress(k) }
                         ) {
                             when (k) {
                                 "DEL" -> Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace", tint = BigiTextPrimary, modifier = Modifier.size(18.dp))
@@ -539,6 +573,20 @@ private fun FlatTextBox(
             modifier = Modifier.fillMaxWidth()
         )
     }
+}
+
+internal fun applyDollarKeypadInput(
+    current: String,
+    key: String,
+    replaceOnNextDigit: Boolean
+): Pair<String, Boolean> {
+    if (key == "CLR") return "" to false
+    if (key == "DEL") {
+        val next = if (replaceOnNextDigit) "" else current.dropLast(1)
+        return next to false
+    }
+    val base = if (replaceOnNextDigit) "" else current
+    return appendDollarKeypadKey(base, key) to false
 }
 
 internal fun appendDollarKeypadKey(current: String, key: String): String {

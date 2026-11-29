@@ -3,6 +3,9 @@ package com.bigiawasaana.pos.customer
 import com.bigiawasaana.pos.customer.model.*
 import com.bigiawasaana.pos.customer.sdk.SquarePaymentResult
 import com.bigiawasaana.pos.customer.sdk.SquarePaymentsSdkBridge
+import com.bigiawasaana.pos.customer.ui.WELCOME_GREETINGS
+import com.bigiawasaana.pos.customer.ui.WelcomeScript
+import com.bigiawasaana.pos.customer.ui.buildWelcomeLanes
 import com.bigiawasaana.pos.customer.viewmodel.CustomerTerminalViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -175,7 +178,7 @@ class CustomerTerminalViewModelTest {
         assertTrue(viewModel.lastPaymentResult.value is SquarePaymentResult.Failure)
 
         viewModel.retryPaymentAfterFailure()
-        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
+        assertEquals(ScreenState.TIP_SELECTION, viewModel.screenState.value)
     }
 
     @Test
@@ -186,7 +189,7 @@ class CustomerTerminalViewModelTest {
         assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
         assertEquals(400L, viewModel.currentSession.value?.calculatedTipCents)
 
-        // Cashier modifies cart on Chromebook (adds item, total subtotal becomes $38.00)
+        // Cashier modifies cart (adds item, total subtotal becomes $24.50)
         val updatedSession = sampleSession.copy(
             quoteVersion = "qv_new_version_456",
             lines = sampleSession.lines + LineItem(
@@ -211,12 +214,11 @@ class CustomerTerminalViewModelTest {
 
         viewModel.onSessionUpdated(updatedSession)
 
-        // Screen remains ORDER_REVIEW and tip is smoothly recalculated on new subtotal
-        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
+        // Stale tip selection is invalidated on order subtotal/quoteVersion change, requiring re-confirmation
         assertEquals("qv_new_version_456", viewModel.currentSession.value?.quoteVersion)
-        // 20% of $24.50 = $4.90 (490 cents)
-        assertEquals(490L, viewModel.currentSession.value?.calculatedTipCents)
-        assertEquals(3191L, viewModel.currentSession.value?.calculatedGrandTotalCents)
+        assertEquals(TipOption.NOT_SELECTED, viewModel.currentSession.value?.selectedTipOption)
+        assertEquals(0L, viewModel.currentSession.value?.calculatedTipCents)
+        assertEquals(2701L, viewModel.currentSession.value?.calculatedGrandTotalCents)
     }
 
     @Test
@@ -329,14 +331,26 @@ class CustomerTerminalViewModelTest {
         val vm = CustomerTerminalViewModel(paymentSdkBridge = cancelBridge, autoReturnDelaySeconds = 5)
         vm.syncEngine = fakeSync
         vm.startSession(sampleSession)
+        assertEquals(TipOption.NOT_SELECTED, vm.currentSession.value?.selectedTipOption)
 
-        // 1. User cancels Square prompt -> notifies server READY_FOR_PAYMENT & returns to ORDER_REVIEW
+        // Pay MUST remain blocked until customer explicitly selects a tip or No Tip
+        vm.startPayment()
+        assertEquals(ScreenState.ORDER_REVIEW, vm.screenState.value)
+
+        // Move to dedicated Tip screen & explicitly select No Tip -> Pay triggers Square prompt
+        vm.proceedToTipSelection()
+        assertEquals(ScreenState.TIP_SELECTION, vm.screenState.value)
+        vm.selectTip(TipOption.NO_TIP)
+        testDispatcher.scheduler.advanceTimeBy(150)
+        testDispatcher.scheduler.runCurrent()
+
+        // 1. User cancels Square prompt -> notifies server READY_FOR_PAYMENT & returns to TIP_SELECTION
         vm.startPayment()
         testDispatcher.scheduler.advanceTimeBy(200)
         testDispatcher.scheduler.runCurrent()
-        assertEquals(ScreenState.ORDER_REVIEW, vm.screenState.value)
+        assertEquals(ScreenState.TIP_SELECTION, vm.screenState.value)
         assertEquals(1, cancelNotifyCalls)
-        assertEquals(1, confirmTipCalls)
+        assertTrue(confirmTipCalls >= 1)
 
         // 2. Card succeeds locally, backend verification transiently unavailable -> MUST NOT fake PAYMENT_SUCCESS
         vm.startPayment()
@@ -722,5 +736,60 @@ class CustomerTerminalViewModelTest {
         } finally {
             vm.stopSyncForTest()
         }
+    }
+
+    @Test
+    fun testDedicatedTipScreenPreservesSelectionAcrossBackNavAndEnforcesExplicitChoice() = runTest(testDispatcher) {
+        viewModel.startSession(sampleSession)
+        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
+        assertEquals(TipOption.NOT_SELECTED, viewModel.currentSession.value?.selectedTipOption)
+
+        viewModel.proceedToTipSelection()
+        assertEquals(ScreenState.TIP_SELECTION, viewModel.screenState.value)
+
+        // Cannot startPayment while TIP_NOT_SELECTED
+        viewModel.startPayment()
+        assertEquals(ScreenState.TIP_SELECTION, viewModel.screenState.value)
+
+        // Select Custom tip $4.25
+        viewModel.selectTip(TipOption.CUSTOM, "4.25")
+        assertEquals(TipOption.CUSTOM, viewModel.currentSession.value?.selectedTipOption)
+        assertEquals(425L, viewModel.currentSession.value?.calculatedTipCents)
+
+        // Navigate Back to Order Summary -> tip selection & custom string MUST remain preserved
+        viewModel.navigateBackToOrderReview()
+        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
+        assertEquals(TipOption.CUSTOM, viewModel.currentSession.value?.selectedTipOption)
+        assertEquals("4.25", viewModel.currentSession.value?.customTipInput)
+        assertEquals(425L, viewModel.currentSession.value?.calculatedTipCents)
+
+        // Forward again restores dedicated Tip screen with same saved tip
+        viewModel.proceedToTipSelection()
+        assertEquals(ScreenState.TIP_SELECTION, viewModel.screenState.value)
+        assertEquals(TipOption.CUSTOM, viewModel.currentSession.value?.selectedTipOption)
+        assertEquals(2630L, viewModel.currentSession.value?.calculatedGrandTotalCents)
+    }
+
+    @Test
+    fun testMultilingualWelcomeScreenAllSixGreetingsAndAlternatingLanes() {
+        val expected = listOf(
+            "WELCOME",
+            "BIENVENIDOS",
+            "\u0938\u094D\u0935\u093E\u0917\u0924 \u0939\u0948",
+            "\u062E\u0648\u0634 \u0622\u0645\u062F\u06CC\u062F",
+            "\u069A\u0647 \u0631\u0627\u063A\u0644\u0627\u0633\u062A",
+            "\u0623\u0647\u0644\u0627\u064B \u0648\u0633\u0647\u0644\u0627\u064B"
+        )
+        assertEquals(6, WELCOME_GREETINGS.size)
+        assertEquals(expected, WELCOME_GREETINGS.map { it.text })
+
+        val arabicScripts = WELCOME_GREETINGS.filter { it.script == WelcomeScript.ARABIC_SCRIPT }
+        assertEquals(3, arabicScripts.size)
+        assertTrue(arabicScripts.all { it.isRtl })
+
+        val lanes = buildWelcomeLanes()
+        assertEquals(4, lanes.size)
+        assertEquals(listOf(true, false, true, false), lanes.map { it.scrollUp })
+        assertTrue(lanes.all { it.greetings.size == 6 })
     }
 }

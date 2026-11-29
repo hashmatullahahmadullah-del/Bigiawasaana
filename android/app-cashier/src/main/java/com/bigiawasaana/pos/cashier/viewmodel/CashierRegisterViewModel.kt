@@ -41,6 +41,7 @@ data class CashierUiState(
     val activeCashTenderModal: Boolean = false,
     val activeSplitModal: Boolean = false,
     val activeSplitVoidPinModal: Boolean = false,
+    val isCustomItemSubmitting: Boolean = false,
     val customItemConfig: CustomItemConfig = CustomItemConfig(),
     val paymentLedger: PaymentLedgerState? = null,
     val settledReceiptTenders: List<SplitTenderRecord> = emptyList(),
@@ -1018,16 +1019,16 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             showToast("Cannot add items after partial or active payment.")
             return
         }
+        _uiState.update { it.copy(activeCustomItemModal = true, isCustomItemSubmitting = false) }
         viewModelScope.launch {
             apiClient.fetchCustomItemConfig().onSuccess { cfg ->
                 _uiState.update { it.copy(customItemConfig = cfg) }
             }
         }
-        _uiState.update { it.copy(activeCustomItemModal = true) }
     }
 
     fun closeCustomItemModal() {
-        _uiState.update { it.copy(activeCustomItemModal = false) }
+        _uiState.update { it.copy(activeCustomItemModal = false, isCustomItemSubmitting = false) }
     }
 
     fun submitCustomSaleItem(
@@ -1045,7 +1046,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             return
         }
         if (unitPriceCents <= 0L) {
-            onValidationFailed("Unit price must be greater than $0.00.")
+            onValidationFailed("Unit price must be greater than \$0.00.")
             return
         }
         val safeQty = quantity.coerceIn(1, 99)
@@ -1064,34 +1065,38 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         )
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isNetworkLoading = true) }
-            val res = apiClient.validateCustomSaleItem(draftLine, managerPin.trim())
-            _uiState.update { it.copy(isNetworkLoading = false) }
-            if (res.isSuccess) {
-                val authorizedLine = res.getOrThrow()
-                _uiState.update { current ->
-                    val updatedLines = current.cartLines + authorizedLine
-                    pendingCashIdempotencyKey = null
-                    val newFinancials = calculateFinancials(updatedLines, current.discountPercent, current.discountAmount, 0.0)
-                    current.copy(
-                        cartLines = updatedLines,
-                        financials = newFinancials,
-                        activeCustomItemModal = false,
-                        isPaid = false,
-                        paymentState = PaymentState.UNPAID,
-                        customerTipAmount = 0.0,
-                        customerTipPercent = "",
-                        lastPaymentError = null
-                    )
+            _uiState.update { it.copy(isCustomItemSubmitting = true) }
+            try {
+                val res = apiClient.validateCustomSaleItem(draftLine, managerPin.trim())
+                if (res.isSuccess) {
+                    val authorizedLine = res.getOrThrow()
+                    _uiState.update { current ->
+                        val updatedLines = current.cartLines + authorizedLine
+                        pendingCashIdempotencyKey = null
+                        val newFinancials = calculateFinancials(updatedLines, current.discountPercent, current.discountAmount, 0.0)
+                        current.copy(
+                            cartLines = updatedLines,
+                            financials = newFinancials,
+                            activeCustomItemModal = false,
+                            isCustomItemSubmitting = false,
+                            isPaid = false,
+                            paymentState = PaymentState.UNPAID,
+                            customerTipAmount = 0.0,
+                            customerTipPercent = "",
+                            lastPaymentError = null
+                        )
+                    }
+                    logDiagnostic("Added custom item: ${authorizedLine.name} ($${"%.2f".format(authorizedLine.unitPrice)} x${authorizedLine.quantity}, ${authorizedLine.taxClass})")
+                    showToast("Added custom item: ${authorizedLine.name}")
+                    syncCartToBackend()
+                } else {
+                    val err = res.exceptionOrNull()
+                    val msg = sanitizeUserError(err, "Custom item authorization failed.")
+                    logDiagnostic("Custom item rejected: ${toDiagnosticError(err)}")
+                    onValidationFailed(msg)
                 }
-                logDiagnostic("Added custom item: ${authorizedLine.name} ($${"%.2f".format(authorizedLine.unitPrice)} x${authorizedLine.quantity}, ${authorizedLine.taxClass})")
-                showToast("Added custom item: ${authorizedLine.name}")
-                syncCartToBackend()
-            } else {
-                val err = res.exceptionOrNull()
-                val msg = sanitizeUserError(err, "Custom item authorization failed.")
-                logDiagnostic("Custom item rejected: ${toDiagnosticError(err)}")
-                onValidationFailed(msg)
+            } finally {
+                _uiState.update { it.copy(isCustomItemSubmitting = false) }
             }
         }
     }
@@ -1110,58 +1115,65 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isNetworkLoading = true) }
-            if (state.activeSessionId.isNullOrBlank() || state.paymentLedger == null) {
-                localCartRevision += 1L
-                val syncRes = apiClient.updateCart(
-                    deviceId = state.pairedDeviceId,
-                    sessionId = state.activeSessionId,
-                    lines = state.cartLines,
-                    discountPercent = state.discountPercent,
-                    discountAmount = state.discountAmount,
-                    orderType = state.orderType.code,
-                    customerName = state.customerName,
-                    cartRevision = localCartRevision,
-                    isDraft = true
-                )
-                if (syncRes.isSuccess) {
-                    val synced = syncRes.getOrThrow()
-                    val baseFin = calculateFinancials(state.cartLines, state.discountPercent, state.discountAmount, state.customerTipAmount)
-                    val baseCents = ((baseFin.discountedSubtotal + baseFin.salesTax) * 100.0).roundToLong()
-                    val ledger = synced.paymentLedger ?: PaymentLedgerState(
-                        baseTotalCents = baseCents,
-                        splitTargetCents = baseCents,
-                        remainingBalanceCents = baseCents
+            try {
+                if (state.activeSessionId.isNullOrBlank() || state.paymentLedger == null) {
+                    localCartRevision += 1L
+                    val syncRes = apiClient.updateCart(
+                        deviceId = state.pairedDeviceId,
+                        sessionId = state.activeSessionId,
+                        lines = state.cartLines,
+                        discountPercent = state.discountPercent,
+                        discountAmount = state.discountAmount,
+                        orderType = state.orderType.code,
+                        customerName = state.customerName,
+                        cartRevision = localCartRevision,
+                        isDraft = true
                     )
-                    _uiState.update {
-                        it.copy(
-                            activeSessionId = synced.sessionId.ifBlank { it.activeSessionId },
-                            paymentLedger = ledger,
-                            activeSplitModal = true,
-                            isNetworkLoading = false
+                    if (syncRes.isSuccess) {
+                        val synced = syncRes.getOrThrow()
+                        val baseFin = calculateFinancials(state.cartLines, state.discountPercent, state.discountAmount, state.customerTipAmount)
+                        val baseCents = ((baseFin.discountedSubtotal + baseFin.salesTax) * 100.0).roundToLong()
+                        val ledger = synced.paymentLedger ?: PaymentLedgerState(
+                            baseTotalCents = baseCents,
+                            splitTargetCents = baseCents,
+                            remainingBalanceCents = baseCents
                         )
+                        _uiState.update {
+                            it.copy(
+                                activeSessionId = synced.sessionId.ifBlank { it.activeSessionId },
+                                paymentLedger = ledger,
+                                activeSplitModal = true,
+                                isNetworkLoading = false
+                            )
+                        }
+                        return@launch
+                    } else {
+                        val err = syncRes.exceptionOrNull()
+                        logDiagnostic("Split open pre-sync warning: ${toDiagnosticError(err)}")
                     }
-                    return@launch
                 }
-            }
-            val baseCents = ((state.financials.discountedSubtotal + state.financials.salesTax) * 100.0).roundToLong()
-            val frozenTipCents = if (state.paymentLedger?.tipMode == "ORDER_FROZEN") {
-                state.paymentLedger.frozenTipCents
-            } else {
-                (state.customerTipAmount * 100.0).roundToLong()
-            }
-            val defaultTarget = baseCents + frozenTipCents
-            _uiState.update {
-                it.copy(
-                    paymentLedger = it.paymentLedger ?: PaymentLedgerState(
-                        baseTotalCents = baseCents,
-                        tipMode = if (frozenTipCents > 0L) "ORDER_FROZEN" else "PER_TENDER",
-                        frozenTipCents = frozenTipCents,
-                        splitTargetCents = defaultTarget,
-                        remainingBalanceCents = defaultTarget
-                    ),
-                    activeSplitModal = true,
-                    isNetworkLoading = false
-                )
+                val baseCents = ((state.financials.discountedSubtotal + state.financials.salesTax) * 100.0).roundToLong()
+                val frozenTipCents = if (state.paymentLedger?.tipMode == "ORDER_FROZEN") {
+                    state.paymentLedger.frozenTipCents
+                } else {
+                    (state.customerTipAmount * 100.0).roundToLong()
+                }
+                val defaultTarget = baseCents + frozenTipCents
+                _uiState.update {
+                    it.copy(
+                        paymentLedger = it.paymentLedger ?: PaymentLedgerState(
+                            baseTotalCents = baseCents,
+                            tipMode = if (frozenTipCents > 0L) "ORDER_FROZEN" else "PER_TENDER",
+                            frozenTipCents = frozenTipCents,
+                            splitTargetCents = defaultTarget,
+                            remainingBalanceCents = defaultTarget
+                        ),
+                        activeSplitModal = true,
+                        isNetworkLoading = false
+                    )
+                }
+            } finally {
+                _uiState.update { it.copy(isNetworkLoading = false) }
             }
         }
     }
@@ -1287,26 +1299,64 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isNetworkLoading = true) }
-            val res = apiClient.startSplitCardTender(state.pairedDeviceId, amountCents, shareIndex)
-            _uiState.update { it.copy(isNetworkLoading = false) }
-            if (res.isSuccess) {
-                val ledger = res.getOrThrow()
-                _uiState.update {
-                    it.copy(
-                        paymentLedger = ledger,
-                        isChargingOnPixel = true,
-                        paymentState = PaymentState.WAITING_FOR_CUSTOMER,
-                        pixelSessionStatus = "SPLIT_CARD_PAYMENT",
-                        lastPaymentError = null
-                    )
+            try {
+                val res = apiClient.startSplitCardTender(state.pairedDeviceId, amountCents, shareIndex)
+                if (res.isSuccess) {
+                    val ledger = res.getOrThrow()
+                    _uiState.update {
+                        it.copy(
+                            paymentLedger = ledger,
+                            isChargingOnPixel = true,
+                            paymentState = PaymentState.WAITING_FOR_CUSTOMER,
+                            pixelSessionStatus = "SPLIT_CARD_PAYMENT",
+                            lastPaymentError = null
+                        )
+                    }
+                    startCustomerDisplayPoller()
+                    logDiagnostic("Sent partial card request $${"%.2f".format(amountCents / 100.0)} to Pixel 8a")
+                    showToast("Sent $${"%.2f".format(amountCents / 100.0)} card prompt to Pixel 8a.")
+                } else {
+                    val err = res.exceptionOrNull()
+                    logDiagnostic("Split card start failed: ${toDiagnosticError(err)}")
+                    showToast(sanitizeUserError(err, "Unable to send card prompt to Pixel 8a."))
                 }
-                startCustomerDisplayPoller()
-                logDiagnostic("Sent partial card request $${"%.2f".format(amountCents / 100.0)} to Pixel 8a")
-                showToast("Sent $${"%.2f".format(amountCents / 100.0)} card prompt to Pixel 8a.")
-            } else {
-                val err = res.exceptionOrNull()
-                logDiagnostic("Split card start failed: ${toDiagnosticError(err)}")
-                showToast(sanitizeUserError(err, "Unable to send card prompt to Pixel 8a."))
+            } finally {
+                _uiState.update { it.copy(isNetworkLoading = false) }
+            }
+        }
+    }
+
+    fun cancelPendingSplitCard() {
+        val state = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            try {
+                val res = apiClient.cancelSplitCardTender(state.pairedDeviceId)
+                if (res.isSuccess) {
+                    val ledger = res.getOrThrow()
+                    val fallbackState = if (ledger.hasCompletedOrAuthorizedTenders) {
+                        PaymentState.PARTIALLY_PAID
+                    } else {
+                        PaymentState.UNPAID
+                    }
+                    _uiState.update {
+                        it.copy(
+                            paymentLedger = ledger,
+                            isChargingOnPixel = false,
+                            paymentState = fallbackState,
+                            pixelSessionStatus = if (ledger.hasCompletedOrAuthorizedTenders) "PARTIAL_PAYMENT_APPROVED" else "ORDER_REVIEW",
+                            lastPaymentError = null
+                        )
+                    }
+                    logDiagnostic("Canceled pending card prompt on Pixel 8a")
+                    showToast("Pending card prompt canceled. Ready for Cash or Card.")
+                } else {
+                    val err = res.exceptionOrNull()
+                    logDiagnostic("Cancel split card prompt failed: ${toDiagnosticError(err)}")
+                    showToast(sanitizeUserError(err, "Unable to cancel card prompt right now."))
+                }
+            } finally {
+                _uiState.update { it.copy(isNetworkLoading = false) }
             }
         }
     }

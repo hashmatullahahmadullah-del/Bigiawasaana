@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -468,7 +469,10 @@ fun ActiveCartPanel(
                         }
                         FinancialRow("Sales Tax (10.25%)", financials.salesTax)
                         if (customerTipAmount > 0.0 || isChargingOnPixel || paymentState == PaymentState.WAITING_FOR_CUSTOMER) {
-                            val tipSuffix = if (customerTipPercent.isNotBlank() && customerTipPercent != "no_tip") {
+                            val tipSuffix = if (customerTipPercent.isNotBlank() &&
+                                customerTipPercent != "no_tip" &&
+                                customerTipPercent != "tip_not_selected"
+                            ) {
                                 " ($customerTipPercent)"
                             } else ""
                             FinancialRow(
@@ -676,7 +680,7 @@ fun ActiveCartPanel(
                                 )
                                 Spacer(modifier = Modifier.width(BigiSpacing.xs))
                                 Text(
-                                    text = if (isChargingOnPixel && cartLines.isNotEmpty()) "Waiting..." else "Charge Pixel 8a",
+                                    text = if (isChargingOnPixel && cartLines.isNotEmpty()) "Waiting..." else "Pay by Card",
                                     fontWeight = FontWeight.Black,
                                     fontSize = 13.5.sp,
                                     maxLines = 1,
@@ -719,7 +723,7 @@ fun ActiveCartPanel(
                                 )
                                 Spacer(modifier = Modifier.width(BigiSpacing.xs))
                                 Text(
-                                    text = "Cash",
+                                    text = "Pay by Cash",
                                     fontWeight = FontWeight.Black,
                                     fontSize = 13.5.sp,
                                     maxLines = 1,
@@ -772,13 +776,24 @@ fun ActiveCartPanel(
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = BigiSizes.SecondaryButtonHeight)
                         ) {
-                            Text(
-                                text = "Split Pay / Custom Amounts",
-                                fontWeight = FontWeight.Black,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.CallSplit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(BigiSpacing.xs))
+                                Text(
+                                    text = "Split Payment",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
