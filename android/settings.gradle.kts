@@ -23,5 +23,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "BigiAwasaanaPosSystem"
+include(":pos-design")
 include(":app")
 include(":app-cashier")

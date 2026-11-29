@@ -1,5 +1,6 @@
 package com.bigiawasaana.pos.cashier.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -22,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bigiawasaana.pos.cashier.data.model.SyncConnectionState
 import com.bigiawasaana.pos.cashier.ui.theme.*
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
 
 @Composable
 fun DevicePairingScreen(
@@ -47,7 +50,7 @@ fun DevicePairingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+                .padding(BigiSpacing.lg)
         ) {
             Text(
                 text = "Customer Terminal Management (Google Pixel 8a)",
@@ -61,18 +64,19 @@ fun DevicePairingScreen(
                 color = BigiTextSecondary
             )
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(BigiSpacing.lg))
 
-            // Paired Device Card
             Surface(
                 color = BigiSurface,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(BigiSizes.RadiusMd),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(8.dp))
-                    .padding(18.dp)
+                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusMd))
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.md),
+                    modifier = Modifier.padding(BigiSpacing.lg)
+                ) {
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -83,20 +87,20 @@ fun DevicePairingScreen(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .size(48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(BigiOrangeLight)
+                                    .clip(RoundedCornerShape(BigiSizes.RadiusMd))
+                                    .background(BigiCharcoal)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Smartphone,
                                     contentDescription = null,
-                                    tint = BigiOrange,
-                                    modifier = Modifier.size(28.dp)
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp)
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(BigiSpacing.md))
 
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Google Pixel 8a Customer Terminal",
                                     fontWeight = FontWeight.Bold,
@@ -104,94 +108,97 @@ fun DevicePairingScreen(
                                     color = BigiTextPrimary
                                 )
                                 Text(
-                                    text = "Device: $pairedDeviceId • Session State: $pixelSessionStatus",
+                                    text = "Device: $pairedDeviceId • Session: $pixelSessionStatus",
                                     fontSize = 12.sp,
                                     color = BigiTextSecondary
                                 )
                                 if (!activeSessionId.isNullOrBlank() || lastSyncLatencyMs > 0L) {
                                     Text(
                                         text = "Session: ${activeSessionId ?: "Idle"} • Last RTT: ${lastSyncLatencyMs}ms",
-                                        fontSize = 11.sp,
+                                        fontSize = 11.5.sp,
                                         color = BigiTextSecondary
                                     )
                                 }
                             }
                         }
 
+                        Spacer(modifier = Modifier.width(BigiSpacing.sm))
+
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (isPixelConnected) BigiGreen.copy(alpha = 0.15f) else BigiRed.copy(alpha = 0.15f))
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(if (isPixelConnected) BigiGreen else BigiRed)
+                                .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.xs)
                         ) {
                             Text(
                                 text = syncState.label.uppercase(),
-                                color = if (isPixelConnected) BigiGreen else BigiRed,
+                                color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
                             )
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)) {
                         Button(
                             onClick = onCheckStatus,
                             colors = ButtonDefaults.buttonColors(containerColor = BigiCharcoal),
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.height(44.dp)
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Ping Pixel 8a", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(BigiSpacing.xs))
+                            Text("Ping Pixel 8a", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                         }
 
                         OutlinedButton(
                             onClick = onReconcilePayment,
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.height(44.dp)
+                            border = BorderStroke(1.dp, BigiBorderDark),
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                         ) {
-                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Reconcile Active Payment", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BigiTextPrimary)
+                            Icon(Icons.Default.Sync, contentDescription = null, tint = BigiTextPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(BigiSpacing.xs))
+                            Text("Reconcile Active Payment", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = BigiTextPrimary)
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(BigiSpacing.lg))
 
-            // Pairing Code Generator Box
             Surface(
                 color = BigiSurface,
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(BigiSizes.RadiusMd),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(8.dp))
-                    .padding(18.dp)
+                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusMd))
             ) {
-                Column {
+                Column(modifier = Modifier.padding(BigiSpacing.lg)) {
                     Text(
-                        text = "Register Pairing & Authorization",
+                        text = "Register Pairing & Owner Terminal Recovery",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         color = BigiTextPrimary
                     )
+                    Spacer(modifier = Modifier.height(BigiSpacing.xs))
                     Text(
-                        text = "To link a new or reinstalled Pixel 8a customer device, generate a secure 6-digit one-time pairing code below and enter it on the Pixel.",
-                        fontSize = 12.sp,
+                        text = "Generate a 6-digit one-time pairing & owner recovery code valid for 5 minutes for the Customer Pixel.",
+                        fontSize = 12.5.sp,
                         color = BigiTextSecondary
                     )
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(BigiSpacing.md))
 
                     if (generatedCode != null) {
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(BigiOrangeLight)
-                                .border(width = 1.5.dp, color = BigiOrange, shape = RoundedCornerShape(6.dp))
-                                .padding(horizontal = 24.dp, vertical = 14.dp)
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BigiSizes.RadiusMd))
+                                .background(BigiSurface)
+                                .border(width = 2.dp, color = BigiAccessibleOrange, shape = RoundedCornerShape(BigiSizes.RadiusMd))
+                                .padding(horizontal = BigiSpacing.lg, vertical = BigiSpacing.md)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text(
@@ -199,14 +206,23 @@ fun DevicePairingScreen(
                                     fontSize = 32.sp,
                                     fontWeight = FontWeight.Black,
                                     letterSpacing = 6.sp,
-                                    color = BigiDarkOrange
+                                    color = BigiAccessibleOrange
                                 )
+                                Spacer(modifier = Modifier.height(BigiSpacing.xs))
                                 Text(
-                                    text = "Valid for 5 minutes. Enter this code on the Pixel 8a pairing screen.",
-                                    fontSize = 11.sp,
+                                    text = "Valid for 5 minutes on Pixel 8a pairing or PIN recovery.",
+                                    fontSize = 11.5.sp,
                                     color = BigiTextSecondary
                                 )
                             }
+                        }
+                        Spacer(modifier = Modifier.height(BigiSpacing.sm))
+                        OutlinedButton(
+                            onClick = { generatedCode = null },
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
+                        ) {
+                            Text("Done / Generate Another", fontWeight = FontWeight.SemiBold, color = BigiTextPrimary)
                         }
                     } else {
                         Button(
@@ -218,16 +234,16 @@ fun DevicePairingScreen(
                                 }
                             },
                             enabled = !isGenerating,
-                            colors = ButtonDefaults.buttonColors(containerColor = BigiOrange),
-                            shape = RoundedCornerShape(4.dp),
-                            modifier = Modifier.height(46.dp)
+                            colors = ButtonDefaults.buttonColors(containerColor = BigiAccessibleOrange),
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                         ) {
-                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(BigiSpacing.sm))
                             Text(
-                                text = if (isGenerating) "Generating..." else "Generate 6-Digit Pairing Code",
+                                text = if (isGenerating) "Generating..." else "Generate 6-Digit Code",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.5.sp,
+                                fontSize = 13.sp,
                                 color = Color.White
                             )
                         }

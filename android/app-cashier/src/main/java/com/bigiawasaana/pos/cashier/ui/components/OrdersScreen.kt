@@ -1,5 +1,6 @@
 package com.bigiawasaana.pos.cashier.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,6 +32,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.bigiawasaana.pos.cashier.data.model.PosOrder
 import com.bigiawasaana.pos.cashier.ui.theme.*
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -78,48 +81,53 @@ fun OrdersScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp)
+                .padding(BigiSpacing.md)
         ) {
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = BigiSpacing.md)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = BigiSpacing.sm)) {
                     Text(
                         text = "Orders & Kitchen Fulfillment",
                         fontWeight = FontWeight.Black,
                         fontSize = 17.sp,
-                        color = BigiTextPrimary
+                        color = BigiTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${orders.size} total • ${orders.count { it.status == "pending" || it.status == "new" }} pending • ${orders.count { it.isCatering }} catering",
-                        fontSize = 11.5.sp,
-                        color = BigiTextSecondary
+                        fontSize = 12.sp,
+                        color = BigiTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 Button(
                     onClick = onRefresh,
                     colors = ButtonDefaults.buttonColors(containerColor = BigiCharcoal),
-                    shape = RoundedCornerShape(4.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                    modifier = Modifier.height(42.dp)
+                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                    contentPadding = PaddingValues(horizontal = BigiSpacing.md, vertical = BigiSpacing.sm),
+                    modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh", modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "Refresh", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(BigiSpacing.xs))
+                    Text(text = "Refresh", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
-            // Horizontally Scrollable Filter Chips Row (Supports Portrait & Landscape cleanly)
             val filterScrollState = rememberScrollState()
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(filterScrollState)
-                    .padding(bottom = 10.dp)
+                    .padding(bottom = BigiSpacing.md)
             ) {
                 listOf("All", "Pending", "Preparing", "Ready", "Scheduled", "Catering", "Completed", "Canceled").forEach { filter ->
                     val isSelected = selectedFilter == filter
@@ -134,21 +142,23 @@ fun OrdersScreen(
                         else -> orders.size
                     }
                     Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (isSelected) BigiOrange else BigiSurface)
+                            .defaultMinSize(minHeight = 40.dp)
+                            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                            .background(if (isSelected) BigiAccessibleOrange else BigiSurface)
                             .border(
-                                width = 1.dp,
-                                color = if (isSelected) BigiOrange else BigiBorder,
-                                shape = RoundedCornerShape(4.dp)
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) BigiAccessibleOrange else BigiBorder,
+                                shape = RoundedCornerShape(BigiSizes.RadiusSm)
                             )
                             .clickable { selectedFilter = filter }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                            .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.sm)
                     ) {
                         Text(
                             text = if (filter == "All") "All ($count)" else "$filter ($count)",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             color = if (isSelected) Color.White else BigiTextPrimary,
                             maxLines = 1,
                             softWrap = false
@@ -170,7 +180,7 @@ fun OrdersScreen(
                 }
             } else {
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) {
                     items(filteredOrders, key = { "${it.collectionName}_${it.orderId}" }) { order ->
@@ -203,6 +213,7 @@ fun OrdersScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OrderSummaryCard(
     order: PosOrder,
@@ -210,12 +221,12 @@ private fun OrderSummaryCard(
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val statusColor = when (order.status.lowercase()) {
+    val statusBg = when (order.status.lowercase()) {
         "completed" -> BigiGreen
-        "ready" -> Color(0xFF0284C7)
-        "preparing" -> BigiOrange
+        "ready" -> BigiInfo
+        "preparing" -> BigiAccessibleOrange
         "canceled", "cancelled" -> BigiRed
-        else -> BigiDarkOrange
+        else -> BigiAccessibleOrange
     }
 
     val channelLabel = when {
@@ -233,38 +244,39 @@ private fun OrderSummaryCard(
 
     Surface(
         color = BigiSurface,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(BigiSizes.RadiusMd),
         modifier = Modifier
             .fillMaxWidth()
-            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(6.dp))
+            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusMd))
+            .clip(RoundedCornerShape(BigiSizes.RadiusMd))
             .clickable(onClick = onClick)
-            .padding(12.dp)
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(BigiSpacing.md)
         ) {
-            // Item Preview Thumbnail
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(4.dp))
+                    .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                     .background(BigiLightGray)
-                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
+                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
             ) {
                 Icon(
                     imageVector = Icons.Default.Fastfood,
                     contentDescription = null,
-                    tint = BigiMediumGray,
+                    tint = BigiTextSecondary,
                     modifier = Modifier.size(20.dp)
                 )
                 if (previewImg.isNotBlank()) {
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(previewImg)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build(),
                         contentDescription = order.customerName,
                         contentScale = ContentScale.Crop,
@@ -273,84 +285,62 @@ private fun OrderSummaryCard(
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.horizontalScroll(rememberScrollState())
+            Column(
+                verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                modifier = Modifier.weight(1f)
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs)
                 ) {
                     Text(
                         text = "#$numLabel",
                         fontWeight = FontWeight.Black,
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         color = BigiTextPrimary
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (isOnlineChannel) Color(0xFFEFF6FF) else BigiOrangeLight)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = channelLabel,
-                            color = if (isOnlineChannel) Color(0xFF1D4ED8) else BigiDarkOrange,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp
-                        )
-                    }
+                    SolidBadge(
+                        text = channelLabel,
+                        background = if (isOnlineChannel) BigiCharcoal else BigiAccessibleOrange,
+                        textColor = Color.White
+                    )
 
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(statusColor.copy(alpha = 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = order.status.uppercase(),
-                            color = statusColor,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp
-                        )
-                    }
+                    SolidBadge(
+                        text = order.status.uppercase(),
+                        background = statusBg,
+                        textColor = Color.White
+                    )
 
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(if (order.paymentStatus == "PAID") BigiGreenLight else BigiOrangeLight)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "${order.paymentStatus} • ${order.tenderType}",
-                            color = if (order.paymentStatus == "PAID") BigiGreen else BigiDarkOrange,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.5.sp
-                        )
-                    }
+                    SolidBadge(
+                        text = "${order.paymentStatus} • ${order.tenderType}",
+                        background = if (order.paymentStatus == "PAID") BigiGreen else BigiSurface,
+                        textColor = if (order.paymentStatus == "PAID") Color.White else BigiAccessibleOrange,
+                        borderColor = if (order.paymentStatus == "PAID") BigiGreen else BigiAccessibleOrange
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "${order.customerName} • ${order.itemCount} items • ${dateFormat.format(Date(order.createdAt))}",
-                    fontSize = 11.5.sp,
+                    fontSize = 12.sp,
                     color = BigiTextSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 if (order.scheduledTime.isNotBlank()) {
                     Text(
                         text = "Scheduled: ${order.scheduledTime}",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = BigiOrange
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BigiAccessibleOrange
                     )
                 }
                 if (order.deliveryAddress.isNotBlank()) {
                     Text(
                         text = "Deliver to: ${order.deliveryAddress}",
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         color = BigiTextSecondary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -360,19 +350,48 @@ private fun OrderSummaryCard(
                 Text(
                     text = "$${"%.2f".format(order.grandTotal)}",
                     fontWeight = FontWeight.Black,
-                    fontSize = 15.5.sp,
-                    color = BigiDarkOrange
+                    fontSize = 16.sp,
+                    color = BigiAccessibleOrange,
+                    maxLines = 1,
+                    softWrap = false
                 )
                 if (order.isCatering && order.balanceDue > 0.0) {
                     Text(
                         text = "Due: $${"%.2f".format(order.balanceDue)}",
-                        fontSize = 10.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = BigiTextSecondary
+                        color = BigiTextSecondary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SolidBadge(
+    text: String,
+    background: Color,
+    textColor: Color,
+    borderColor: Color = background
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+            .background(background)
+            .border(1.dp, borderColor, RoundedCornerShape(BigiSizes.RadiusSm))
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            color = textColor,
+            fontWeight = FontWeight.Bold,
+            fontSize = 10.sp,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -392,15 +411,15 @@ fun OrderDetailsDialog(
     ) {
         Surface(
             color = BigiSurface,
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(BigiSizes.RadiusMd),
             modifier = Modifier
                 .fillMaxWidth(0.94f)
                 .fillMaxHeight(0.88f)
-                .padding(10.dp)
-                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(8.dp))
+                .widthIn(max = 720.dp)
+                .padding(BigiSpacing.sm)
+                .border(width = 1.dp, color = BigiBorderDark, shape = RoundedCornerShape(BigiSizes.RadiusMd))
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                // Header
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -408,56 +427,61 @@ fun OrderDetailsDialog(
                         .fillMaxWidth()
                         .background(BigiLightGray)
                         .border(width = 1.dp, color = BigiBorder)
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .padding(horizontal = BigiSpacing.lg, vertical = BigiSpacing.md)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Order #$numLabel (${order.orderType.uppercase()})",
                             fontWeight = FontWeight.Black,
                             fontSize = 15.sp,
-                            color = BigiTextPrimary
+                            color = BigiTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${order.customerName} • ${dateFormat.format(Date(order.createdAt))}",
                             fontSize = 12.sp,
-                            color = BigiTextSecondary
+                            color = BigiTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(BigiSizes.TouchTargetMin)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = BigiTextSecondary,
+                            tint = BigiTextPrimary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
                 }
 
-                // Body: Metadata, Item Thumbnails & Modifiers, Financial Summary
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = BigiSpacing.lg, vertical = BigiSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
                 ) {
                     item {
                         Surface(
                             color = BigiLightGray,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
-                                .padding(10.dp)
+                                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                                modifier = Modifier.padding(BigiSpacing.md)
+                            ) {
                                 Text(
                                     text = "Channel: ${order.source.uppercase()} • Status: ${order.status.uppercase()} • Payment: ${order.paymentStatus} (${order.tenderType})",
-                                    fontSize = 11.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = BigiTextPrimary
                                 )
@@ -468,7 +492,7 @@ fun OrderDetailsDialog(
                                     Text("Email: ${order.customerEmail}", fontSize = 12.sp, color = BigiTextSecondary)
                                 }
                                 if (order.scheduledTime.isNotBlank()) {
-                                    Text("Scheduled Time: ${order.scheduledTime}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BigiDarkOrange)
+                                    Text("Scheduled Time: ${order.scheduledTime}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = BigiAccessibleOrange)
                                 }
                                 if (order.deliveryAddress.isNotBlank()) {
                                     Text("Delivery Address: ${order.deliveryAddress}", fontSize = 12.sp, color = BigiTextPrimary)
@@ -477,7 +501,7 @@ fun OrderDetailsDialog(
                                     Text("Delivery Note: ${order.driverNote}", fontSize = 11.5.sp, color = BigiTextSecondary)
                                 }
                                 if (order.notes.isNotBlank()) {
-                                    Text("Order Notes: ${order.notes}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = BigiDarkOrange)
+                                    Text("Order Notes: ${order.notes}", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = BigiAccessibleOrange)
                                 }
                             }
                         }
@@ -485,32 +509,32 @@ fun OrderDetailsDialog(
 
                     items(order.lines) { line ->
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.md),
                             verticalAlignment = Alignment.Top,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
-                                .padding(8.dp)
+                                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
+                                .padding(BigiSpacing.sm)
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                                     .background(BigiLightGray)
-                                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
+                                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Fastfood,
                                     contentDescription = null,
-                                    tint = BigiMediumGray,
+                                    tint = BigiTextSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 if (line.img.isNotBlank()) {
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
                                             .data(line.img)
-                                            .crossfade(true)
+                                            .crossfade(false)
                                             .build(),
                                         contentDescription = line.name,
                                         contentScale = ContentScale.Crop,
@@ -523,7 +547,7 @@ fun OrderDetailsDialog(
                                 Text(
                                     text = "${line.quantity}x ${line.name}",
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp,
+                                    fontSize = 13.5.sp,
                                     color = BigiTextPrimary
                                 )
                                 line.modifiers.forEach { mod ->
@@ -535,15 +559,15 @@ fun OrderDetailsDialog(
                                     }
                                     Text(
                                         text = "- $modPriceText",
-                                        fontSize = 11.sp,
+                                        fontSize = 11.5.sp,
                                         color = BigiTextSecondary
                                     )
                                 }
                                 if (line.notes.isNotBlank()) {
                                     Text(
                                         text = "Prep: ${line.notes}",
-                                        fontSize = 11.sp,
-                                        color = BigiDarkOrange
+                                        fontSize = 11.5.sp,
+                                        color = BigiAccessibleOrange
                                     )
                                 }
                             }
@@ -551,33 +575,36 @@ fun OrderDetailsDialog(
                             Text(
                                 text = "$${"%.2f".format(line.lineTotal)}",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = BigiTextPrimary
+                                fontSize = 13.5.sp,
+                                color = BigiTextPrimary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
 
-                    // Order Financial Breakdown Card
                     item {
                         Surface(
                             color = BigiLightGray,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
-                                .padding(10.dp)
+                                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                                modifier = Modifier.padding(BigiSpacing.md)
+                            ) {
                                 OrderMoneyRow("Subtotal", order.baseSubtotal)
                                 if (order.discountTotal > 0.0) {
                                     OrderMoneyRow("Discount", -order.discountTotal, BigiGreen)
                                 }
                                 OrderMoneyRow("Sales Tax", order.salesTax)
                                 if (order.tipAmount > 0.0) {
-                                    OrderMoneyRow("Customer Tip", order.tipAmount, BigiOrange)
+                                    OrderMoneyRow("Customer Tip", order.tipAmount, BigiAccessibleOrange)
                                 }
                                 HorizontalDivider(color = BigiBorder, modifier = Modifier.padding(vertical = 3.dp))
-                                OrderMoneyRow("Grand Total", order.grandTotal, BigiDarkOrange, isBold = true)
+                                OrderMoneyRow("Grand Total", order.grandTotal, BigiAccessibleOrange, isBold = true)
                                 if (order.isCatering) {
                                     OrderMoneyRow("Deposit Paid", order.depositPaid, BigiGreen)
                                     OrderMoneyRow("Remaining Balance Due", order.balanceDue, BigiTextPrimary, isBold = true)
@@ -587,52 +614,52 @@ fun OrderDetailsDialog(
                     }
                 }
 
-                // Footer Actions: Fulfillment Transitions ONLY (never re-charges paid orders)
                 val scrollRow = rememberScrollState()
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(BigiLightGray)
                         .border(width = 1.dp, color = BigiBorder)
                         .horizontalScroll(scrollRow)
-                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .padding(horizontal = BigiSpacing.lg, vertical = BigiSpacing.md)
                 ) {
                     Button(
                         onClick = { onUpdateStatus("preparing") },
-                        colors = ButtonDefaults.buttonColors(containerColor = BigiOrange),
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.height(44.dp)
+                        colors = ButtonDefaults.buttonColors(containerColor = BigiAccessibleOrange),
+                        shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                        modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                     ) {
-                        Text(text = "Preparing", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(text = "Preparing", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
 
                     Button(
                         onClick = { onUpdateStatus("ready") },
                         colors = ButtonDefaults.buttonColors(containerColor = BigiGreen),
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.height(44.dp)
+                        shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                        modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                     ) {
-                        Text(text = "Mark Ready", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(text = "Mark Ready", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
 
                     Button(
                         onClick = { onUpdateStatus("completed") },
                         colors = ButtonDefaults.buttonColors(containerColor = BigiCharcoal),
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.height(44.dp)
+                        shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                        modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                     ) {
-                        Text(text = "Completed", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text(text = "Completed", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
                     }
 
                     OutlinedButton(
                         onClick = { onUpdateStatus("canceled") },
+                        border = BorderStroke(1.dp, BigiRed),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = BigiRed),
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.height(44.dp)
+                        shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                        modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                     ) {
-                        Text(text = "Cancel Order", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(text = "Cancel Order", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -653,15 +680,17 @@ private fun OrderMoneyRow(
     ) {
         Text(
             text = label,
-            fontSize = if (isBold) 13.5.sp else 12.sp,
+            fontSize = if (isBold) 14.sp else 12.5.sp,
             fontWeight = if (isBold) FontWeight.Black else FontWeight.Medium,
             color = color
         )
         Text(
             text = if (amount < 0) "-$${"%.2f".format(-amount)}" else "$${"%.2f".format(amount)}",
-            fontSize = if (isBold) 13.5.sp else 12.sp,
+            fontSize = if (isBold) 14.sp else 12.5.sp,
             fontWeight = if (isBold) FontWeight.Black else FontWeight.Bold,
-            color = color
+            color = color,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

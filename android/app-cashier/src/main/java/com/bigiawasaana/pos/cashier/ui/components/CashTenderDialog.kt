@@ -1,12 +1,13 @@
 package com.bigiawasaana.pos.cashier.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Payments
@@ -20,7 +21,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.bigiawasaana.pos.cashier.ui.theme.*
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
 
 @Composable
 fun CashTenderDialog(
@@ -32,22 +36,27 @@ fun CashTenderDialog(
     onDismiss: () -> Unit
 ) {
     var rawInput by remember { mutableStateOf(if (cashReceived > 0) "%.2f".format(cashReceived) else "%.2f".format(grandTotal)) }
+    val isSufficient = cashReceived >= grandTotal && changeDue >= 0.0
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             color = BigiSurface,
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(BigiSizes.RadiusMd),
             modifier = Modifier
-                .width(420.dp)
-                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(8.dp))
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 440.dp)
+                .imePadding()
+                .border(width = 1.dp, color = BigiBorderDark, shape = RoundedCornerShape(BigiSizes.RadiusMd))
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(16.dp)
+                    .padding(BigiSpacing.lg)
             ) {
-                // Header
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -60,35 +69,37 @@ fun CashTenderDialog(
                             tint = BigiGreen,
                             modifier = Modifier.size(22.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(BigiSpacing.sm))
                         Text(
                             text = "Cash Tender",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp,
+                            fontSize = 17.sp,
                             color = BigiTextPrimary
                         )
                     }
 
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Close",
-                        tint = BigiMediumGray,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clickable(onClick = onDismiss)
-                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(BigiSizes.TouchTargetMin)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = BigiTextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(BigiSpacing.md))
 
-                // Amount Due Box
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                         .background(BigiLightGray)
-                        .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(6.dp))
-                        .padding(10.dp)
+                        .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
+                        .padding(BigiSpacing.md)
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -98,23 +109,24 @@ fun CashTenderDialog(
                         Text(
                             text = "AMOUNT DUE",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             color = BigiTextSecondary
                         )
                         Text(
                             text = "$${"%.2f".format(grandTotal)}",
                             fontWeight = FontWeight.Black,
-                            fontSize = 18.sp,
-                            color = BigiDarkOrange
+                            fontSize = 19.sp,
+                            color = BigiAccessibleOrange,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(BigiSpacing.md))
 
-                // Quick Bills Row
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val bills = listOf(
@@ -131,29 +143,31 @@ fun CashTenderDialog(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(34.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .defaultMinSize(minHeight = BigiSizes.SecondaryButtonHeight)
+                                    .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                                     .background(BigiSurface)
-                                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
+                                    .border(width = 1.dp, color = BigiBorderDark, shape = RoundedCornerShape(BigiSizes.RadiusSm))
                                     .clickable {
                                         rawInput = "%.2f".format(amount)
                                         onCashReceivedChanged(amount)
                                     }
+                                    .padding(horizontal = BigiSpacing.xs)
                             ) {
                                 Text(
                                     text = label,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 11.5.sp,
-                                    color = BigiTextPrimary
+                                    fontSize = 12.sp,
+                                    color = BigiTextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(BigiSpacing.md))
 
-                // Cash Received Input
                 OutlinedTextField(
                     value = rawInput,
                     onValueChange = { newVal ->
@@ -171,20 +185,15 @@ fun CashTenderDialog(
                     )
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(BigiSpacing.md))
 
-                // Change Due Box
+                // Change Due Box (Opaque white + thick solid green/red border, zero pastel fills)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (changeDue >= 0.0 && cashReceived >= grandTotal) BigiGreenLight else BigiRedLight)
-                        .border(
-                            width = 1.dp,
-                            color = if (changeDue >= 0.0 && cashReceived >= grandTotal) BigiGreen else BigiRed,
-                            shape = RoundedCornerShape(6.dp)
-                        )
-                        .padding(10.dp)
+                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                        .background(if (isSufficient) BigiGreen else BigiRed)
+                        .padding(BigiSpacing.md)
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -194,38 +203,42 @@ fun CashTenderDialog(
                         Text(
                             text = "CHANGE DUE",
                             fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
-                            color = if (changeDue >= 0.0 && cashReceived >= grandTotal) BigiGreen else BigiRed
+                            fontSize = 12.sp,
+                            color = Color.White
                         )
                         Text(
-                            text = if (cashReceived >= grandTotal) "$${"%.2f".format(changeDue)}" else "Insufficient Cash",
+                            text = if (isSufficient) "$${"%.2f".format(changeDue)}" else "Insufficient Cash",
                             fontWeight = FontWeight.Black,
                             fontSize = 18.sp,
-                            color = if (changeDue >= 0.0 && cashReceived >= grandTotal) BigiGreen else BigiRed
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(BigiSpacing.lg))
 
-                // Confirm Tender Button
                 Button(
                     onClick = onCompleteCashPayment,
-                    enabled = cashReceived >= grandTotal,
+                    enabled = isSufficient,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = BigiGreen,
-                        disabledContainerColor = BigiMediumGray
+                        contentColor = Color.White,
+                        disabledContainerColor = BigiDisabledBg,
+                        disabledContentColor = BigiDisabledText
                     ),
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(42.dp)
+                        .defaultMinSize(minHeight = BigiSizes.ActionButtonHeight)
                 ) {
                     Text(
                         text = "Complete Cash Payment • $${"%.2f".format(grandTotal)}",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = Color.White
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

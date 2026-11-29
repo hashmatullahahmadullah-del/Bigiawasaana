@@ -240,4 +240,121 @@ class CustomerTerminalViewModelTest {
         viewModel.resetToIdle()
         assertEquals(ScreenState.WELCOME_IDLE, viewModel.screenState.value)
     }
+
+    @Test
+    fun testUnlimitedRepeatedTipChangesStayOnCheckoutScreen() = runTest {
+        viewModel.startSession(sampleSession)
+        assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
+
+        val steps = listOf(
+            TipOption.TIP_10 to "" to 200L,
+            TipOption.TIP_15 to "" to 300L,
+            TipOption.NO_TIP to "" to 0L,
+            TipOption.TIP_20 to "" to 400L,
+            TipOption.CUSTOM to "3.50" to 350L,
+            TipOption.CUSTOM to "5.00" to 500L,
+            TipOption.NO_TIP to "" to 0L
+        )
+        for ((pair, expectedCents) in steps) {
+            viewModel.selectTip(pair.first, pair.second)
+            assertEquals(ScreenState.ORDER_REVIEW, viewModel.screenState.value)
+            assertEquals(expectedCents, viewModel.currentSession.value?.calculatedTipCents)
+        }
+    }
+
+    @Test
+    fun testPaymentApprovedRequiresBackendVerificationAndAutoReturnsWithoutServerReset() = runTest {
+        var resetServerCalls = 0
+        var confirmTipCalls = 0
+        var cancelNotifyCalls = 0
+        var completeShouldFailFirst = true
+
+        val fakeSync = object : com.bigiawasaana.pos.customer.sync.PosTerminalSyncEngine() {
+            override suspend fun pollSession(): SessionPollResult = SessionPollResult.Idle
+            override suspend fun sendHeartbeat(isOnline: Boolean): Boolean = true
+            override suspend fun requestSdkAuthorization(): com.bigiawasaana.pos.customer.sync.SdkAuthResult =
+                com.bigiawasaana.pos.customer.sync.SdkAuthResult.Failure("unit test")
+            override suspend fun fetchEligibleDrinks(): List<EligibleDrink> = emptyList()
+            override suspend fun confirmTip(
+                sessionId: String,
+                tipType: String,
+                customAmount: Double,
+                quoteVersion: String,
+                tipRevision: Int
+            ): com.bigiawasaana.pos.customer.sync.TipConfirmResult {
+                confirmTipCalls++
+                return com.bigiawasaana.pos.customer.sync.TipConfirmResult.Success(0L, 2205L, "nonce_fresh_$confirmTipCalls", tipRevision)
+            }
+            override suspend fun notifySessionStatus(sessionId: String, status: String, lastError: String?): Boolean {
+                if (status == "READY_FOR_PAYMENT") cancelNotifyCalls++
+                return true
+            }
+            override suspend fun completeSquarePayment(
+                sessionId: String,
+                paymentNonce: String,
+                squareResult: SquarePaymentResult
+            ): com.bigiawasaana.pos.customer.sync.PaymentTapResult {
+                return com.bigiawasaana.pos.customer.sync.PaymentTapResult.Declined("Simulated network timeout")
+            }
+            override suspend fun reconcilePayment(
+                sessionId: String,
+                paymentId: String
+            ): com.bigiawasaana.pos.customer.sync.PaymentTapResult {
+                return if (completeShouldFailFirst) {
+                    completeShouldFailFirst = false
+                    com.bigiawasaana.pos.customer.sync.PaymentTapResult.Declined("Still confirming on server")
+                } else {
+                    com.bigiawasaana.pos.customer.sync.PaymentTapResult.Success("ord_verified_900", false)
+                }
+            }
+            override suspend fun resetSessionOnServer(): Boolean {
+                resetServerCalls++
+                return true
+            }
+        }
+
+        val cancelBridge = object : SquarePaymentsSdkBridge {
+            var cancelFirst = true
+            override suspend fun initializeDeviceAttestation(): Boolean = true
+            override suspend fun executePayment(session: CheckoutSession, simulationShouldSucceed: Boolean): SquarePaymentResult {
+                return if (cancelFirst) {
+                    cancelFirst = false
+                    SquarePaymentResult.Canceled
+                } else {
+                    SquarePaymentResult.Success("sq_pay_123", session.sessionId, 2205L, 0L, "VISA", "1111", "CONTACTLESS", "123456")
+                }
+            }
+        }
+
+        val vm = CustomerTerminalViewModel(paymentSdkBridge = cancelBridge, autoReturnDelaySeconds = 5)
+        vm.syncEngine = fakeSync
+        vm.startSession(sampleSession)
+
+        // 1. User cancels Square prompt -> notifies server READY_FOR_PAYMENT & returns to ORDER_REVIEW
+        vm.startPayment()
+        testDispatcher.scheduler.advanceTimeBy(200)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(ScreenState.ORDER_REVIEW, vm.screenState.value)
+        assertEquals(1, cancelNotifyCalls)
+        assertEquals(1, confirmTipCalls)
+
+        // 2. Card succeeds locally, backend verification transiently unavailable -> MUST NOT fake PAYMENT_SUCCESS
+        vm.startPayment()
+        testDispatcher.scheduler.advanceTimeBy(200)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(ScreenState.PAYMENT_FAILURE, vm.screenState.value)
+        assertEquals(true, vm.currentSession.value?.paymentVerificationPending)
+
+        // 3. Verify payment recovers via /payments/reconcile WITHOUT re-charging card -> enters PAYMENT_SUCCESS
+        vm.retryPaymentVerification()
+        testDispatcher.scheduler.advanceTimeBy(200)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(ScreenState.PAYMENT_SUCCESS, vm.screenState.value)
+        assertEquals("ord_verified_900", vm.currentSession.value?.completedOrderId)
+
+        // 4. Advance 5s -> auto-returns to WELCOME_IDLE without wiping server cart
+        testDispatcher.scheduler.advanceTimeBy(5500)
+        assertEquals(ScreenState.WELCOME_IDLE, vm.screenState.value)
+        assertEquals(0, resetServerCalls)
+    }
 }

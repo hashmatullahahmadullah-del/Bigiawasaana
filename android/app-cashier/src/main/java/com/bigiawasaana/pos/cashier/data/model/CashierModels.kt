@@ -210,6 +210,7 @@ data class PosOrder(
 data class CashTenderResult(
     val success: Boolean,
     val orderId: String,
+    val sessionId: String = "",
     val grandTotal: Double,
     val cashReceived: Double,
     val changeDue: Double

@@ -11,8 +11,8 @@ android {
         applicationId = "com.bigiawasaana.pos.cashier"
         minSdk = 28
         targetSdk = 37
-        versionCode = 3
-        versionName = "1.2.0-pixel8a-cashier"
+        versionCode = 4
+        versionName = "2.0.0-pixel8a-cashier"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -59,8 +59,10 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":pos-design"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation(libs.androidx.activity.compose)
     implementation("androidx.security:security-crypto:1.1.0-alpha06")

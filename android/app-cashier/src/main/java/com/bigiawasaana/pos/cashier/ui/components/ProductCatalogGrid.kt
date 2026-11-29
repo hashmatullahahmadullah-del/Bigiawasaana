@@ -26,6 +26,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.bigiawasaana.pos.cashier.data.model.CatalogItem
 import com.bigiawasaana.pos.cashier.ui.theme.*
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
 
 @Composable
 fun ProductCatalogGrid(
@@ -39,16 +41,16 @@ fun ProductCatalogGrid(
             contentAlignment = Alignment.Center,
             modifier = modifier
                 .fillMaxSize()
-                .padding(24.dp)
+                .padding(BigiSpacing.xl)
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
                     imageVector = Icons.Default.Fastfood,
                     contentDescription = null,
-                    tint = BigiMediumGray,
+                    tint = BigiTextSecondary,
                     modifier = Modifier.size(48.dp)
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(BigiSpacing.sm))
                 Text(
                     text = "No matching dishes found",
                     color = BigiTextSecondary,
@@ -62,9 +64,9 @@ fun ProductCatalogGrid(
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(columns),
-        contentPadding = PaddingValues(8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(BigiSpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
         modifier = modifier.fillMaxSize()
     ) {
         items(
@@ -90,29 +92,25 @@ fun ProductGridCard(
 
     Surface(
         color = BigiSurface,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(BigiSizes.RadiusMd),
         modifier = modifier
             .fillMaxWidth()
-            .height(182.dp)
+            .defaultMinSize(minHeight = 180.dp)
             .border(
                 width = 1.dp,
                 color = BigiBorder,
-                shape = RoundedCornerShape(6.dp)
+                shape = RoundedCornerShape(BigiSizes.RadiusMd)
             )
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(BigiSizes.RadiusMd))
             .clickable(enabled = !isSoldOut, onClick = onClick)
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // Food Image with Sold Out / Modifiers Badge Overlay (Clean Light Background)
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(100.dp)
+                    .height(98.dp)
                     .background(BigiLightGray)
             ) {
-                // Background Placeholder Icon
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
@@ -120,7 +118,7 @@ fun ProductGridCard(
                     Icon(
                         imageVector = Icons.Default.Fastfood,
                         contentDescription = null,
-                        tint = BigiMediumGray.copy(alpha = 0.6f),
+                        tint = BigiTextSecondary,
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -129,7 +127,7 @@ fun ProductGridCard(
                     AsyncImage(
                         model = ImageRequest.Builder(context)
                             .data(item.img)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build(),
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
@@ -137,30 +135,28 @@ fun ProductGridCard(
                     )
                 }
 
-                // Sold Out Overlay
                 if (isSoldOut) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color.Black.copy(alpha = 0.65f))
+                            .background(BigiCharcoal)
                     ) {
                         Text(
                             text = "SOLD OUT",
                             color = Color.White,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Black,
                             fontSize = 12.sp
                         )
                     }
                 } else if (item.hasModifiers) {
-                    // Modifiers indicator tag
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(5.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(BigiOrange)
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                            .padding(BigiSpacing.xs)
+                            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                            .background(BigiAccessibleOrange)
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "+ MODS",
@@ -172,22 +168,24 @@ fun ProductGridCard(
                 }
             }
 
-            // Product Details: Name and Price (High Contrast, Bold, Accessible)
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 82.dp)
+                    .padding(BigiSpacing.sm),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = item.name,
-                    color = if (isSoldOut) BigiMediumGray else BigiTextPrimary,
+                    color = if (isSoldOut) BigiTextSecondary else BigiTextPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 13.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    lineHeight = 16.sp
+                    lineHeight = 17.sp
                 )
+
+                Spacer(modifier = Modifier.height(BigiSpacing.sm))
 
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -196,24 +194,32 @@ fun ProductGridCard(
                 ) {
                     Text(
                         text = "$${"%.2f".format(item.price)}",
-                        color = if (isSoldOut) BigiMediumGray else BigiDarkOrange,
+                        color = if (isSoldOut) BigiTextSecondary else BigiAccessibleOrange,
                         fontWeight = FontWeight.Black,
-                        fontSize = 14.sp
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
 
                     if (!isSoldOut) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(BigiOrangeLight)
-                                .border(width = 1.dp, color = BigiOrange.copy(alpha = 0.3f), shape = RoundedCornerShape(3.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(BigiSurface)
+                                .border(
+                                    width = 1.5.dp,
+                                    color = BigiAccessibleOrange,
+                                    shape = RoundedCornerShape(BigiSizes.RadiusSm)
+                                )
+                                .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
                         ) {
                             Text(
                                 text = "+ ADD",
-                                color = BigiDarkOrange,
+                                color = BigiAccessibleOrange,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

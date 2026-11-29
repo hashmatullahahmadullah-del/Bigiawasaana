@@ -65,7 +65,8 @@ private class FakePosCashierApiClient : PosCashierApiClient(initialBaseUrl = "ht
         discountAmount: Double,
         orderType: String,
         customerName: String,
-        cartRevision: Long
+        cartRevision: Long,
+        isDraft: Boolean
     ): Result<CustomerDisplayState> {
         updateCartCallCount++
         lastCartUpdateLines = lines
@@ -73,7 +74,11 @@ private class FakePosCashierApiClient : PosCashierApiClient(initialBaseUrl = "ht
         val sid = sessionId?.ifBlank { null } ?: "sess_fake_01"
         sessionState = sessionState.copy(
             sessionId = sid,
-            status = if (lines.isEmpty()) "WELCOME_IDLE" else "PROMOTION",
+            status = when {
+                lines.isEmpty() -> "WELCOME_IDLE"
+                isDraft -> "DRAFT"
+                else -> "PROMOTION"
+            },
             lines = lines,
             finalTotal = fin.grandTotal,
             tipAmount = 0.0
@@ -86,7 +91,7 @@ private class FakePosCashierApiClient : PosCashierApiClient(initialBaseUrl = "ht
         return Result.success(true)
     }
 
-    override suspend fun cancelCheckout(deviceId: String): Result<Boolean> {
+    override suspend fun cancelCheckout(deviceId: String, sessionId: String?): Result<Boolean> {
         sessionState = sessionState.copy(status = "CANCELLED", tipAmount = 0.0)
         return Result.success(true)
     }

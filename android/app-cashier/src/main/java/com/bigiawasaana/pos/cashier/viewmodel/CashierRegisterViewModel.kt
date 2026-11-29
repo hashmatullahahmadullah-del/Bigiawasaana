@@ -79,6 +79,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
     private var pollerJob: Job? = null
     private var cartSyncJob: Job? = null
+    private var resetSessionJob: Job? = null
     private var ordersPollerJob: Job? = null
 
     private var lastClosedSessionId: String? = null
@@ -595,6 +596,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         }
 
         viewModelScope.launch {
+            try { resetSessionJob?.join() } catch (_: Throwable) {}
             cartSyncJob?.cancel()
             localCartRevision += 1L
             val current = _uiState.value
@@ -607,7 +609,8 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 discountAmount = current.discountAmount,
                 orderType = current.orderType.code,
                 customerName = current.customerName,
-                cartRevision = localCartRevision
+                cartRevision = localCartRevision,
+                isDraft = false
             )
 
             val resolvedSessionId = if (syncRes.isSuccess) {
@@ -659,7 +662,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     fun cancelPixelCheckout() {
         val state = _uiState.value
         viewModelScope.launch {
-            val res = apiClient.cancelCheckout(state.pairedDeviceId)
+            val res = apiClient.cancelCheckout(state.pairedDeviceId, state.activeSessionId)
             _uiState.update { current ->
                 val recalc = calculateFinancials(current.cartLines, current.discountPercent, current.discountAmount, 0.0)
                 current.copy(
@@ -872,6 +875,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                         isPaid = true,
                         paymentState = PaymentState.PAID,
                         paidMethod = "Cash",
+                        activeSessionId = tender.sessionId.ifBlank { it.activeSessionId },
                         completedOrderId = tender.orderId,
                         isChargingOnPixel = false,
                         financials = baseFin,
@@ -992,7 +996,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         }
 
         val deviceId = current.pairedDeviceId
-        viewModelScope.launch {
+        val prevResetJob = resetSessionJob
+        resetSessionJob = viewModelScope.launch {
+            try { prevResetJob?.join() } catch (_: Throwable) {}
             apiClient.resetSession(deviceId, lastClosedSessionId, lastClosedOrderId)
         }
         showToast("Started new ticket. Ready for next customer.")
@@ -1175,6 +1181,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     private fun syncCartToBackend() {
         cartSyncJob?.cancel()
         cartSyncJob = viewModelScope.launch {
+            try { resetSessionJob?.join() } catch (_: Throwable) {}
             delay(220) // Fast 220ms debounce prevents excessive writes while remaining responsive
             val s = _uiState.value
             if (s.isPaid || s.paymentState == PaymentState.PAYMENT_PROCESSING) return@launch
@@ -1192,7 +1199,8 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 discountAmount = s.discountAmount,
                 orderType = s.orderType.code,
                 customerName = s.customerName,
-                cartRevision = sentRevision
+                cartRevision = sentRevision,
+                isDraft = !s.isChargingOnPixel
             )
             val latency = System.currentTimeMillis() - start
 

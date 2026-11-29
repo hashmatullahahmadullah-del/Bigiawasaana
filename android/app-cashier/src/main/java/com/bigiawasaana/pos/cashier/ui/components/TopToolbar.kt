@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.sp
 import com.bigiawasaana.pos.cashier.data.model.PosRegisterTab
 import com.bigiawasaana.pos.cashier.data.model.SyncConnectionState
 import com.bigiawasaana.pos.cashier.ui.theme.*
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
 
 @Composable
 fun TopToolbar(
@@ -32,40 +34,36 @@ fun TopToolbar(
     syncState: SyncConnectionState = if (isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
     heldCount: Int = 0,
     unreadOrderCount: Int = 0,
+    isFullscreen: Boolean = true,
+    onOpenStaffControls: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val configuration = LocalConfiguration.current
     val isCompactPortrait = configuration.screenWidthDp < 640
     val scrollState = rememberScrollState()
-    val statusColor = when (syncState) {
-        SyncConnectionState.CONNECTED -> BigiGreen
-        SyncConnectionState.CONNECTING, SyncConnectionState.SYNCHRONIZING, SyncConnectionState.RECONCILING -> BigiDarkOrange
-        SyncConnectionState.PAYMENT_PROCESSING -> Color(0xFF1D4ED8)
-        SyncConnectionState.DISCONNECTED -> BigiRed
-    }
+
     val statusBg = when (syncState) {
-        SyncConnectionState.CONNECTED -> Color(0xFFF0FDF4)
-        SyncConnectionState.CONNECTING, SyncConnectionState.SYNCHRONIZING, SyncConnectionState.RECONCILING -> BigiOrangeLight
-        SyncConnectionState.PAYMENT_PROCESSING -> Color(0xFFEFF6FF)
-        SyncConnectionState.DISCONNECTED -> Color(0xFFFEF2F2)
+        SyncConnectionState.CONNECTED -> BigiGreen
+        SyncConnectionState.CONNECTING, SyncConnectionState.SYNCHRONIZING, SyncConnectionState.RECONCILING -> BigiAccessibleOrange
+        SyncConnectionState.PAYMENT_PROCESSING -> BigiInfo
+        SyncConnectionState.DISCONNECTED -> BigiRed
     }
 
     Surface(
         color = BigiSurface,
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
             .border(width = 1.dp, color = BigiBorder)
     ) {
         if (isCompactPortrait) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Tier 1: Brand + Connection Status
+                // Tier 1: Brand + Solid Connection Badge + Staff Display Controls
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.xs)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -74,65 +72,40 @@ fun TopToolbar(
                             fontWeight = FontWeight.Black,
                             fontSize = 13.5.sp,
                             letterSpacing = 0.4.sp,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(BigiSpacing.xs))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(BigiOrange)
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(BigiAccessibleOrange)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = "POS",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 9.5.sp
+                                fontSize = 10.sp
                             )
                         }
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(statusBg)
-                                .border(width = 1.dp, color = statusColor.copy(alpha = 0.35f), shape = RoundedCornerShape(4.dp))
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(6.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                        .background(statusColor)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = syncState.label,
-                                    color = statusColor,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
+                        SolidStatusPill(label = syncState.label, background = statusBg)
 
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(Color(0xFFF1F5F9))
-                                .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
-                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        IconButton(
+                            onClick = onOpenStaffControls,
+                            modifier = Modifier.size(BigiSizes.TouchTargetMin)
                         ) {
-                            Text(
-                                text = "STAGING",
-                                color = Color(0xFF475569),
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 9.5.sp
+                            Icon(
+                                imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                                contentDescription = "Staff Display Controls",
+                                tint = BigiTextPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -141,48 +114,48 @@ fun TopToolbar(
                 // Tier 2: Full-width Navigation Tabs Row
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(scrollState)
-                        .padding(start = 10.dp, end = 10.dp, bottom = 7.dp)
+                        .padding(start = BigiSpacing.sm, end = BigiSpacing.sm, bottom = BigiSpacing.sm)
                 ) {
-                    NavTabButton("Register", Icons.Default.PointOfSale, currentTab == PosRegisterTab.REGISTER) {
+                    NavTabButton("Register", Icons.Default.PointOfSale, currentTab == PosRegisterTab.REGISTER, compact = true) {
                         onTabSelected(PosRegisterTab.REGISTER)
                     }
-                    NavTabButton(if (unreadOrderCount > 0) "Orders ($unreadOrderCount)" else "Orders", Icons.AutoMirrored.Filled.ReceiptLong, currentTab == PosRegisterTab.ORDERS) {
+                    NavTabButton(if (unreadOrderCount > 0) "Orders ($unreadOrderCount)" else "Orders", Icons.AutoMirrored.Filled.ReceiptLong, currentTab == PosRegisterTab.ORDERS, compact = true) {
                         onTabSelected(PosRegisterTab.ORDERS)
                     }
-                    NavTabButton(if (heldCount > 0) "Held ($heldCount)" else "Held", Icons.Default.PauseCircle, currentTab == PosRegisterTab.HELD_ORDERS) {
+                    NavTabButton(if (heldCount > 0) "Held ($heldCount)" else "Held", Icons.Default.PauseCircle, currentTab == PosRegisterTab.HELD_ORDERS, compact = true) {
                         onTabSelected(PosRegisterTab.HELD_ORDERS)
                     }
-                    NavTabButton("Pixel 8a", Icons.Default.Smartphone, currentTab == PosRegisterTab.DEVICES) {
+                    NavTabButton("Pixel 8a", Icons.Default.Smartphone, currentTab == PosRegisterTab.DEVICES, compact = true) {
                         onTabSelected(PosRegisterTab.DEVICES)
                     }
-                    NavTabButton("Diagnostics", Icons.Default.BugReport, currentTab == PosRegisterTab.DIAGNOSTICS) {
+                    NavTabButton("Diagnostics", Icons.Default.BugReport, currentTab == PosRegisterTab.DIAGNOSTICS, compact = true) {
                         onTabSelected(PosRegisterTab.DIAGNOSTICS)
                     }
                 }
             }
         } else {
-            // Landscape Single-Row Top Bar
+            // Landscape Single-Row Header (Adaptive height for Android font scaling)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
-                    .padding(horizontal = 10.dp)
+                    .defaultMinSize(minHeight = BigiSizes.ActionButtonHeight)
+                    .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.xs)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                     modifier = Modifier
                         .weight(1f)
                         .horizontalScroll(scrollState)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 6.dp)
+                        modifier = Modifier.padding(end = BigiSpacing.xs)
                     ) {
                         Text(
                             text = "BIGI AWASAANA",
@@ -193,12 +166,12 @@ fun TopToolbar(
                             maxLines = 1,
                             softWrap = false
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(BigiSpacing.xs))
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(BigiOrange)
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(BigiAccessibleOrange)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
                                 text = "POS",
@@ -226,50 +199,40 @@ fun TopToolbar(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(BigiSpacing.sm))
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(statusBg)
-                            .border(width = 1.dp, color = statusColor.copy(alpha = 0.35f), shape = RoundedCornerShape(4.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(statusColor)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = syncState.label,
-                                color = statusColor,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
+                    SolidStatusPill(label = syncState.label, background = statusBg)
 
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFF1F5F9))
-                            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
-                            .padding(horizontal = 7.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                            .background(BigiLightGray)
+                            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
+                            .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
                     ) {
                         Text(
                             text = "STAGING",
-                            color = Color(0xFF475569),
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.sp
+                            color = BigiTextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onOpenStaffControls,
+                        modifier = Modifier.size(BigiSizes.TouchTargetMin)
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = "Staff Display Controls",
+                            tint = BigiTextPrimary,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -279,37 +242,71 @@ fun TopToolbar(
 }
 
 @Composable
+private fun SolidStatusPill(label: String, background: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+            .background(background)
+            .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White)
+            )
+            Spacer(modifier = Modifier.width(BigiSpacing.xs))
+            Text(
+                text = label,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
 private fun NavTabButton(
     label: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     isSelected: Boolean,
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (isSelected) BigiOrange else Color(0xFFF8FAFC))
+            .defaultMinSize(minHeight = if (compact) 38.dp else 40.dp)
+            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+            .background(if (isSelected) BigiAccessibleOrange else BigiSurface)
             .border(
-                width = 1.dp,
-                color = if (isSelected) BigiOrange else BigiBorder,
-                shape = RoundedCornerShape(4.dp)
+                width = if (isSelected) 1.5.dp else 1.dp,
+                color = if (isSelected) BigiAccessibleOrange else BigiBorder,
+                shape = RoundedCornerShape(BigiSizes.RadiusSm)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 7.dp)
+            .padding(
+                horizontal = if (compact) 7.dp else BigiSpacing.md,
+                vertical = if (compact) 6.dp else BigiSpacing.sm
+            )
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (isSelected) Color.White else BigiTextSecondary,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(if (compact) 13.dp else 15.dp)
             )
-            Spacer(modifier = Modifier.width(5.dp))
+            Spacer(modifier = Modifier.width(if (compact) 3.dp else BigiSpacing.xs))
             Text(
                 text = label,
                 color = if (isSelected) Color.White else BigiTextPrimary,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                fontSize = 12.sp,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                fontSize = if (compact) 11.sp else 12.sp,
                 maxLines = 1,
                 softWrap = false
             )

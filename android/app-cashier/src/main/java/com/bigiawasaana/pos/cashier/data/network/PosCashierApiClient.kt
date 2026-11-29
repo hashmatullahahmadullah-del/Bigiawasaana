@@ -126,7 +126,8 @@ open class PosCashierApiClient(
         discountAmount: Double = 0.0,
         orderType: String = "walk_in",
         customerName: String = "Walk-in Guest",
-        cartRevision: Long = 0L
+        cartRevision: Long = 0L,
+        isDraft: Boolean = false
     ): Result<CustomerDisplayState> = withContext(Dispatchers.IO) {
         try {
             val url = URL("$baseUrl/cart/update")
@@ -142,6 +143,7 @@ open class PosCashierApiClient(
                 put("deviceId", deviceId)
                 if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
                 if (cartRevision > 0L) put("cartRevision", cartRevision)
+                put("isDraft", isDraft)
                 put("orderType", orderType)
                 put("customerName", customerName)
                 put("discountPercent", discountPercent)
@@ -180,7 +182,7 @@ open class PosCashierApiClient(
     /**
      * Cancels an active checkout session on the Customer Pixel without losing local draft capability.
      */
-    open suspend fun cancelCheckout(deviceId: String): Result<Boolean> = withContext(Dispatchers.IO) {
+    open suspend fun cancelCheckout(deviceId: String, sessionId: String? = null): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
             val url = URL("$baseUrl/checkout/cancel")
             val conn = (url.openConnection() as HttpURLConnection).apply {
@@ -191,7 +193,10 @@ open class PosCashierApiClient(
                 readTimeout = 3000
             }
             OutputStreamWriter(conn.outputStream).use {
-                it.write(JSONObject().apply { put("deviceId", deviceId) }.toString())
+                it.write(JSONObject().apply {
+                    put("deviceId", deviceId)
+                    if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
+                }.toString())
                 it.flush()
             }
             Result.success(conn.responseCode == 200)
@@ -360,6 +365,7 @@ open class PosCashierApiClient(
                     CashTenderResult(
                         success = json.optBoolean("success", true),
                         orderId = json.optString("orderId"),
+                        sessionId = json.optString("sessionId", ""),
                         grandTotal = json.optDouble("grandTotal", 0.0),
                         cashReceived = json.optDouble("cashReceived", cashReceived),
                         changeDue = json.optDouble("changeDue", 0.0)

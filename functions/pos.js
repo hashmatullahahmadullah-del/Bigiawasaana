@@ -2306,6 +2306,14 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
 
       const rawLines = Array.isArray(lines) ? lines : [];
+      if (rawLines.length === 0 && body.sessionId && curData.sessionId && body.sessionId !== curData.sessionId) {
+        return res.status(200).json({
+          success: true,
+          ignoredStaleReset: true,
+          session: curData,
+          cartRevision: existingRev
+        });
+      }
       const itemIds = [...new Set(rawLines.filter(l => l && !l.isPromotionalReward).map(l => l.itemId || l.id).filter(Boolean))];
       const menuMap = new Map();
       if (itemIds.length > 0) {
@@ -2367,7 +2375,9 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         .update(`${discountedSubtotalCents}:${salesTaxCents}:${verifiedLines.length}:${nextCartRevision}:${Date.now()}`)
         .digest('hex').slice(0, 16);
 
-      const status = verifiedLines.length === 0 ? 'WELCOME_IDLE' : 'PROMOTION';
+      const status = verifiedLines.length === 0
+        ? 'WELCOME_IDLE'
+        : (body.isDraft === true ? 'DRAFT' : 'PROMOTION');
 
       const sessionDoc = {
         sessionId,
@@ -2480,6 +2490,22 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
 
       const s = sSnap.data();
 
+      if (sessionId && s.sessionId && sessionId !== s.sessionId) {
+        return res.status(409).json({
+          error: 'STALE_SESSION_TIP',
+          message: 'Tip update belongs to an older closed checkout session.',
+          activeSessionId: s.sessionId
+        });
+      }
+
+      if (s.paymentStatus === 'PAID' || s.status === 'PAYMENT_SUCCESS' || s.status === 'PAYMENT_PROCESSING') {
+        return res.status(409).json({
+          error: 'SESSION_LOCKED_FOR_PAYMENT',
+          message: 'Cannot modify tip while payment is processing or completed.',
+          status: s.status
+        });
+      }
+
       // Enforce monotonically increasing revisions: Reject stale out-of-order tip requests
       const incomingRev = Number(tipRevision || 0);
       const existingRev = Number(s.tipRevision || 0);
@@ -2555,6 +2581,13 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       if (!sSnap.exists) {
         return res.status(404).json({ error: 'Checkout session not found.' });
       }
+      const s = sSnap.data();
+      if (sessionId && s.sessionId && sessionId !== s.sessionId) {
+        return res.status(409).json({ error: 'STALE_SESSION_STATUS', message: 'Status update belongs to an older session.' });
+      }
+      if (s.paymentStatus === 'PAID' || s.status === 'PAYMENT_SUCCESS') {
+        return res.status(409).json({ error: 'SESSION_ALREADY_PAID', message: 'Cannot downgrade an already-paid checkout session.' });
+      }
 
       const updateData = {
         status: String(status || 'READY_FOR_PAYMENT'),
@@ -2596,8 +2629,30 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           ? config.eligibleDrinkIds
           : defaultDrinks.map(d => d.id);
 
-        const drinks = defaultDrinks.filter(d => eligibleIds.includes(d.id));
-        return res.status(200).json({ success: true, drinks });
+        const baseDrinks = defaultDrinks.filter(d => eligibleIds.includes(d.id));
+        const extraIds = eligibleIds.filter(id => !baseDrinks.some(d => d.id === id));
+        const allIds = [...new Set([...baseDrinks.map(d => d.id), ...extraIds])];
+        const menuSnaps = await Promise.all(allIds.map(id => db.collection('menu').doc(id).get().catch(() => null)));
+        const menuById = new Map();
+        menuSnaps.forEach(s => {
+          if (s && s.exists) menuById.set(s.id, s.data());
+        });
+
+        const drinks = allIds.map(id => {
+          const fallback = defaultDrinks.find(d => d.id === id);
+          const mData = menuById.get(id);
+          return {
+            id,
+            name: mData?.name || fallback?.name || 'Eligible Drink',
+            price: Number(mData?.price ?? fallback?.price ?? 0),
+            img: resolveMenuImgUrl(mData?.img || mData?.image || mData?.imageUrl || '')
+          };
+        }).filter(d => {
+          const mData = menuById.get(d.id);
+          return !mData || !mData.isSoldOut;
+        });
+
+        return res.status(200).json({ success: true, drinks: drinks.length > 0 ? drinks : baseDrinks });
       } catch (e) {
         return res.status(200).json({ success: true, drinks: defaultDrinks });
       }
@@ -2613,6 +2668,10 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       const sSnap = await sessRef.get();
       if (!sSnap.exists) {
         return res.status(404).json({ error: 'Active session not found' });
+      }
+      const s = sSnap.data();
+      if (sessionId && s.sessionId && sessionId !== s.sessionId) {
+        return res.status(409).json({ error: 'STALE_SESSION_PROMO', message: 'Promotion request belongs to an older session.' });
       }
 
       const promotionRequest = {
@@ -2646,6 +2705,9 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
 
       const s = sSnap.data();
+      if (body.sessionId && s.sessionId && body.sessionId !== s.sessionId) {
+        return res.status(409).json({ error: 'STALE_SESSION_PROMO', message: 'Promotion approval belongs to an older session.' });
+      }
       const promoReq = s.promotionRequest;
       if (!promoReq || promoReq.status !== 'PENDING_APPROVAL') {
         return res.status(400).json({ error: 'No pending promotion request to approve' });
@@ -2703,7 +2765,10 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
 
       const discountedSubtotalCents = Math.max(0, baseSubtotalCents - discountCents);
       const salesTaxCents = Math.round(discountedSubtotalCents * TAX_RATE);
-      const tipCents = s.tipCents || s.financials?.tipCents || 0;
+      let tipCents = s.tipCents || s.financials?.tipCents || 0;
+      if (s.selectedTipType === '10%') tipCents = Math.round(discountedSubtotalCents * 0.10);
+      else if (s.selectedTipType === '15%') tipCents = Math.round(discountedSubtotalCents * 0.15);
+      else if (s.selectedTipType === '20%') tipCents = Math.round(discountedSubtotalCents * 0.20);
       const grandTotalCents = discountedSubtotalCents + salesTaxCents + tipCents;
 
       const financials = {
@@ -2725,6 +2790,9 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       const quoteVersion = crypto.createHash('sha256')
         .update(`${discountedSubtotalCents}:${salesTaxCents}:${lines.length}:${Date.now()}`)
         .digest('hex').slice(0, 16);
+      const paymentNonce = crypto.createHmac('sha256', 'sec_token_pixel8a_abc123xyz789')
+        .update(`${s.sessionId}:${grandTotalCents}:${quoteVersion}:${s.tipRevision || 0}`)
+        .digest('hex');
 
       const updatedPromoRequest = {
         ...promoReq,
@@ -2736,8 +2804,11 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       await sessRef.update({
         lines,
         financials,
+        tipCents,
+        tipAmount: tipCents / 100,
         finalTotal: grandTotalCents / 100,
         finalTotalCents: grandTotalCents,
+        paymentNonce,
         quoteVersion,
         promotionRequest: updatedPromoRequest,
         promotionStatus: 'APPROVED',
@@ -2829,6 +2900,12 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       let salesTaxCents = Math.round(discountedSubtotalCents * TAX_RATE);
       let tipCents = s.tipCents || 0;
       let grandTotalCents = discountedSubtotalCents + salesTaxCents + tipCents;
+      const quoteVersion = crypto.createHash('sha256')
+        .update(`${discountedSubtotalCents}:${salesTaxCents}:${lines.length}:${Date.now()}`)
+        .digest('hex').slice(0, 16);
+      const paymentNonce = crypto.createHmac('sha256', 'sec_token_pixel8a_abc123xyz789')
+        .update(`${s.sessionId}:${grandTotalCents}:${quoteVersion}:${s.tipRevision || 0}`)
+        .digest('hex');
 
       const financials = {
         baseSubtotalCents,
@@ -2851,6 +2928,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         financials,
         finalTotal: grandTotalCents / 100,
         finalTotalCents: grandTotalCents,
+        quoteVersion,
+        paymentNonce,
         promotionRequest: null,
         promotionStatus: 'NONE',
         appliedRewardLabel: '',
@@ -2882,26 +2961,31 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
     }
 
-    // ─── ROUTE 5: POST /checkout/cancel (Cancel session)
+    // ─── ROUTE 5: POST /checkout/cancel (Cancel session safely without clearing cashier cart draft)
     if (req.method === 'POST' && urlPath.includes('/cancel')) {
       const body = req.body || {};
       const deviceId = body.deviceId || 'pixel8a_terminal_01';
+      const targetSessionId = body.sessionId;
       const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${deviceId}`);
+      const sSnap = await sessRef.get();
+      const curData = sSnap.exists ? sSnap.data() : null;
+
+      if (curData && targetSessionId && curData.sessionId && curData.sessionId !== targetSessionId) {
+        return res.status(409).json({ error: 'STALE_SESSION_CANCEL', message: 'Checkout session already superseded.' });
+      }
+      if (curData && (curData.paymentStatus === 'PAID' || curData.status === 'PAYMENT_SUCCESS')) {
+        return res.status(409).json({ error: 'CANNOT_CANCEL_PAID_SESSION', message: 'Order is already PAID.' });
+      }
 
       await sessRef.set({
         status: 'CANCELLED',
+        tipCents: 0,
+        tipAmount: 0.0,
+        selectedTipType: 'no_tip',
         paymentNonce: null,
+        editRequested: false,
         updatedAt: Date.now()
       }, { merge: true });
-
-      setTimeout(async () => {
-        sessRef.set({
-          status: 'WELCOME_IDLE',
-          lines: [],
-          paymentNonce: null,
-          updatedAt: Date.now()
-        }, { merge: true }).catch(() => {});
-      }, 500);
 
       return res.status(200).json({ success: true, status: 'CANCELLED' });
     }

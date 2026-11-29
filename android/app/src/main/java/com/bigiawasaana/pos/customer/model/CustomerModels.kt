@@ -82,8 +82,69 @@ data class LineItem(
     val quantity: Int,
     val lineTotal: Double,
     val modifiers: List<ModifierItem> = emptyList(),
-    val notes: String = ""
+    val notes: String = "",
+    val imageUrl: String = "",
+    val isPromotionalReward: Boolean = false
 )
+
+/**
+ * Validated custom tip input parser (caps at $100.00, 2 decimals max, rejects negative/malformed strings).
+ */
+object CustomTipValidator {
+    const val MAX_TIP_CENTS = 10000L // $100.00
+
+    data class ParseResult(
+        val sanitizedText: String,
+        val tipCents: Long,
+        val warningMessage: String? = null
+    )
+
+    fun sanitizeInput(rawInput: String): ParseResult {
+        val trimmed = rawInput.trim()
+        if (trimmed.startsWith("-")) {
+            return ParseResult(
+                sanitizedText = "",
+                tipCents = 0L,
+                warningMessage = "Negative tip is not allowed"
+            )
+        }
+        val cleaned = buildString {
+            var seenDot = false
+            var decimals = 0
+            for (ch in trimmed) {
+                when {
+                    ch.isDigit() -> {
+                        if (seenDot) {
+                            if (decimals < 2) {
+                                append(ch)
+                                decimals++
+                            }
+                        } else {
+                            if (length == 1 && this[0] == '0') {
+                                clear()
+                            }
+                            if (length < 4) append(ch)
+                        }
+                    }
+                    ch == '.' && !seenDot -> {
+                        if (isEmpty()) append('0')
+                        append('.')
+                        seenDot = true
+                    }
+                }
+            }
+        }
+        val parsed = if (cleaned.isEmpty() || cleaned == ".") 0.0 else (cleaned.toDoubleOrNull() ?: 0.0)
+        val rawCents = Math.round(parsed * 100.0)
+        val clamped = rawCents.coerceIn(0L, MAX_TIP_CENTS)
+        val warning = if (rawCents > MAX_TIP_CENTS) "Maximum custom tip is \$100.00" else null
+        return ParseResult(
+            sanitizedText = if (rawCents > MAX_TIP_CENTS) "100.00" else cleaned,
+            tipCents = clamped,
+            warningMessage = warning
+        )
+    }
+}
 
 data class FinancialSnapshot(
     val baseSubtotalCents: Long = 0L,
@@ -111,6 +172,7 @@ data class CheckoutSession(
     val lines: List<LineItem> = emptyList(),
     val financials: FinancialSnapshot = FinancialSnapshot(),
     val quoteVersion: String = "",
+    val cartRevision: Long = 0L,
     val selectedTipOption: TipOption = TipOption.NO_TIP,
     val customTipInput: String = "",
     val tipRevision: Int = 0,
@@ -118,8 +180,10 @@ data class CheckoutSession(
     val calculatedGrandTotalCents: Long = 0L,
     val promotionState: PromotionState = PromotionState(),
     val appliedRewardLabel: String = "",
+    val editRequested: Boolean = false,
     val paymentNonce: String = "",
     val paymentErrorReason: String = "",
+    val paymentVerificationPending: Boolean = false,
     val completedOrderId: String = "",
     val receiptChoice: ReceiptChoice = ReceiptChoice.NONE,
     val receiptContact: String = "",

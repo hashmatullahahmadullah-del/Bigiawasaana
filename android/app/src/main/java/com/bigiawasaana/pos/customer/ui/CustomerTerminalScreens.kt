@@ -1,24 +1,34 @@
 package com.bigiawasaana.pos.customer.ui
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Contactless
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocalDrink
+import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,17 +38,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.bigiawasaana.pos.customer.R
 import com.bigiawasaana.pos.customer.model.*
 import com.bigiawasaana.pos.customer.theme.*
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
+import com.bigiawasaana.pos.design.safeCutoutPadding
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -46,13 +63,10 @@ import java.util.EnumMap
 import java.util.Locale
 
 /**
- * BIGI AWASAANA CUSTOMER TERMINAL — JETPACK COMPOSE UI
- *
- * Dedicated landscape customer terminal for Google Pixel 8a.
- * Modern Flat UI: White & Ember Orange brand palette.
- * Zero box shadows, zero dark backgrounds, zero emojis.
+ * BIGI AWASAANA CUSTOMER TERMINAL V2 — JETPACK COMPOSE UI
+ * Pure Flat #FFFFFF Canvas, High-Contrast Solid Brand Colors, Zero Admin Clutter,
+ * Landscape Pixel 8a Checkout: IDLE -> OPTIONAL PROMOTION -> ORDER + TIP + PAY -> SQUARE PAYMENT -> PAYMENT APPROVED -> IDLE
  */
-
 object QrCodeGenerator {
     fun generate(content: String, sizePx: Int = 512): ImageBitmap? {
         return try {
@@ -78,41 +92,33 @@ object QrCodeGenerator {
 fun CustomerTerminalRoot(
     screenState: ScreenState,
     session: CheckoutSession?,
-    remainingSeconds: Int,
+    autoReturnSecondsLeft: Int?,
+    customTipWarning: String?,
     isOnline: Boolean,
-    isPaired: Boolean = true,
-    pairedRegisterId: String = "reg_front_01",
     pairingError: String? = null,
     isPairingLoading: Boolean = false,
     eligibleDrinks: List<EligibleDrink> = emptyList(),
-    onOpenPairing: () -> Unit = {},
+    onLongPressStaffLock: () -> Unit = {},
     onCancelPairing: () -> Unit = {},
     onSubmitPairingCode: (String) -> Unit = {},
     onSelectPromotionType: (PromotionRewardType) -> Unit = {},
     onSelectFreeDrink: (EligibleDrink) -> Unit = {},
     onSkipPromotion: () -> Unit = {},
-    onCancelPromotion: () -> Unit = {},
-    onProceedToOrder: () -> Unit = {},
     onBackToPromotion: () -> Unit = {},
     onSelectTip: (TipOption, String) -> Unit = { _, _ -> },
     onPay: () -> Unit = {},
     onEditOrder: () -> Unit = {},
-    onProceedToTip: () -> Unit = {},
-    onProceedToConfirmation: () -> Unit = {},
-    onProceedToTap: () -> Unit = {},
-    onSimulateNfcTap: (Boolean) -> Unit = {},
     onRetryPayment: () -> Unit = {},
-    onProceedToReceipt: () -> Unit = {},
-    onSelectReceipt: (ReceiptChoice, String) -> Unit = { _, _ -> },
     onResetToIdle: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ColorWhite)
+            .safeCutoutPadding()
     ) {
         when {
-            !isOnline -> DisconnectedScreen()
+            !isOnline -> DisconnectedScreen(onLongPressStaffLock = onLongPressStaffLock)
             screenState == ScreenState.PAIRING_CODE_ENTRY -> PairingCodeEntryScreen(
                 errorMessage = pairingError,
                 isLoading = isPairingLoading,
@@ -120,219 +126,127 @@ fun CustomerTerminalRoot(
                 onCancel = onCancelPairing
             )
             screenState == ScreenState.WELCOME_IDLE -> WelcomeIdleScreen(
-                isPaired = isPaired,
-                pairedRegisterId = pairedRegisterId,
-                onOpenPairing = onOpenPairing
+                onLongPressStaffLock = onLongPressStaffLock
             )
-            screenState == ScreenState.WAITING_FOR_CASHIER -> WaitingForCashierScreen()
-            screenState == ScreenState.SESSION_EXPIRED -> SessionExpiredScreen(onReset = onResetToIdle)
+            screenState == ScreenState.WAITING_FOR_CASHIER -> WelcomeIdleScreen(
+                onLongPressStaffLock = onLongPressStaffLock
+            )
+            screenState == ScreenState.SESSION_EXPIRED -> WelcomeIdleScreen(
+                onLongPressStaffLock = onLongPressStaffLock
+            )
             session != null -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(ColorWhite)
-                ) {
-                    when (screenState) {
-                        ScreenState.PROMOTION -> PromotionScreen(
-                            session = session,
-                            eligibleDrinks = eligibleDrinks,
-                            onSelectType = onSelectPromotionType,
-                            onSelectDrink = onSelectFreeDrink,
-                            onSkip = onSkipPromotion,
-                            onCancelPending = onCancelPromotion,
-                            onContinue = onProceedToOrder
-                        )
-                        ScreenState.PAYMENT_PROCESSING -> PaymentProcessingScreen()
-                        ScreenState.PAYMENT_SUCCESS -> PaymentSuccessScreen(
-                            session = session,
-                            onDone = onResetToIdle
-                        )
-                        ScreenState.PAYMENT_FAILURE -> PaymentFailureScreen(
-                            session = session,
-                            onRetry = onRetryPayment,
-                            onCancel = onResetToIdle
-                        )
-                        ScreenState.RECEIPT_SELECTION -> ReceiptSelectionScreen(
-                            onSelectReceipt = onSelectReceipt
-                        )
-                        else -> UnifiedCheckoutScreen(
-                            session = session,
-                            remainingSeconds = remainingSeconds,
-                            onSelectTip = onSelectTip,
-                            onPay = onPay,
-                            onEditOrder = onEditOrder,
-                            onBackToPromotion = onBackToPromotion
-                        )
-                    }
+                when (screenState) {
+                    ScreenState.PROMOTION -> PromotionScreen(
+                        session = session,
+                        eligibleDrinks = eligibleDrinks,
+                        onSelectType = onSelectPromotionType,
+                        onSelectDrink = onSelectFreeDrink,
+                        onSkip = onSkipPromotion
+                    )
+                    ScreenState.PAYMENT_PROCESSING -> PaymentProcessingScreen(
+                        grandTotal = session.financials.grandTotal
+                    )
+                    ScreenState.PAYMENT_SUCCESS -> PaymentSuccessScreen(
+                        session = session,
+                        autoReturnSecondsLeft = autoReturnSecondsLeft,
+                        onDone = onResetToIdle
+                    )
+                    ScreenState.PAYMENT_FAILURE -> PaymentFailureScreen(
+                        session = session,
+                        onRetry = onRetryPayment,
+                        onCancel = onResetToIdle
+                    )
+                    else -> UnifiedCheckoutScreen(
+                        session = session,
+                        customTipWarning = customTipWarning,
+                        onSelectTip = onSelectTip,
+                        onPay = onPay,
+                        onEditOrder = onEditOrder,
+                        onBackToPromotion = onBackToPromotion
+                    )
                 }
             }
-            else -> WelcomeIdleScreen(
-                isPaired = isPaired,
-                pairedRegisterId = pairedRegisterId,
-                onOpenPairing = onOpenPairing
-            )
+            else -> WelcomeIdleScreen(onLongPressStaffLock = onLongPressStaffLock)
         }
     }
 }
 
-// ─── TOP BAR COMPONENT ───────────────────────────────────────────────────────
+// ─── SCREEN: MINIMAL WELCOME IDLE ───────────────────────────────────────────
 
-@Composable
-fun TerminalTopBar(
-    orderType: String,
-    remainingSeconds: Int
-) {
-    val mins = remainingSeconds / 60
-    val secs = remainingSeconds % 60
-    val timeFormatted = String.format(Locale.US, "%02d:%02d", mins, secs)
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .background(ColorWhite)
-            .border(width = 1.dp, color = ColorSurfaceBorder)
-            .padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(
-                painter = painterResource(id = R.drawable.logo),
-                contentDescription = "Logo",
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "BIGI AWASAANA",
-                color = ColorCharcoal,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.2.sp
-            )
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(ColorLightGray)
-                    .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = orderType.replace("_", " ").uppercase(Locale.US),
-                    color = ColorCharcoal,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Spacer(modifier = Modifier.width(10.dp))
-
-            Text(
-                text = timeFormatted,
-                color = if (remainingSeconds < 60) ColorDestructive else ColorTextMuted,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}
-
-// ─── SCREEN: WELCOME IDLE ───────────────────────────────────────────────────
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WelcomeIdleScreen(
-    isPaired: Boolean = true,
-    pairedRegisterId: String = "reg_front_01",
-    onOpenPairing: () -> Unit = {}
+    onLongPressStaffLock: () -> Unit = {}
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ColorWhite)
-            .padding(horizontal = 24.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .padding(BigiSpacing.lg)
     ) {
-        // Official Bigi Awasaana Logo
-        Image(
-            painter = painterResource(id = R.drawable.logo),
-            contentDescription = "Bigi Awasaana Official Logo",
-            modifier = Modifier.size(110.dp)
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-            text = "BIGI AWASAANA",
-            color = ColorCharcoal,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 2.sp
-        )
-
-        Spacer(modifier = Modifier.height(4.dp))
-
-        Text(
-            text = "From the Silk Road, Only",
-            color = ColorEmberOrange,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Ready & Connected Indicator
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        // Discreet Staff Lock Icon (Top-End, 48dp target, deliberate long press only — quick tap does nothing)
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
-                .background(Color(0xFFECFDF5))
-                .border(1.dp, Color(0xFFA7F3D0), RoundedCornerShape(4.dp))
-                .padding(horizontal = 12.dp, vertical = 5.dp)
-                .clickable { onOpenPairing() }
+                .align(Alignment.TopEnd)
+                .size(BigiSizes.TouchTargetMin)
+                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                .combinedClickable(
+                    onClick = { /* Deliberately ignored for customers; requires long press */ },
+                    onLongClick = onLongPressStaffLock
+                )
         ) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(if (isPaired) ColorSuccess else ColorEmberOrange)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = if (isPaired) "Ready • Connected to Register" else "Terminal Unpaired • Tap to Pair",
-                color = if (isPaired) ColorSuccess else ColorEmberOrange,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = "Staff Lock Hold",
+                tint = ColorTextMuted,
+                modifier = Modifier.size(18.dp)
             )
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // Small staging badge
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color(0x11FF6A00))
-                .border(1.dp, Color(0x33FF6A00), RoundedCornerShape(2.dp))
-                .padding(horizontal = 8.dp, vertical = 2.dp)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.align(Alignment.Center)
         ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(84.dp)
+                    .clip(CircleShape)
+                    .background(ColorEmberOrange)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Contactless,
+                    contentDescription = "Ready for Order",
+                    tint = ColorWhite,
+                    modifier = Modifier.size(46.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(BigiSpacing.lg))
+
             Text(
-                text = "STAGING • SQUARE SANDBOX",
-                color = ColorEmberOrange,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.5.sp
+                text = "Welcome",
+                color = ColorCharcoal,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Black
+            )
+
+            Spacer(modifier = Modifier.height(BigiSpacing.xs))
+
+            Text(
+                text = "Your order will appear here automatically",
+                color = ColorTextMuted,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
             )
         }
     }
 }
 
-// ─── SCREEN: PAIRING CODE ENTRY ─────────────────────────────────────────────
+// ─── SCREEN: PAIRING CODE ENTRY (STAFF ACCESSIBLE) ──────────────────────────
 
 @Composable
 fun PairingCodeEntryScreen(
@@ -346,61 +260,42 @@ fun PairingCodeEntryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .background(ColorWhite)
+            .padding(BigiSpacing.lg)
+            .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        // Environment Badge
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(2.dp))
-                .background(Color(0x22FF6A00))
-                .border(1.dp, ColorEmberOrange, RoundedCornerShape(2.dp))
-                .padding(horizontal = 10.dp, vertical = 4.dp)
-        ) {
-            Text(
-                text = "STAGING MODE • REGISTER PAIRING",
-                color = ColorEmberOrange,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
         Text(
-            text = "Enter Pairing Code",
-            color = ColorWhite,
+            text = "Register Pairing",
+            color = ColorCharcoal,
             fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Black
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(BigiSpacing.xs))
 
         Text(
-            text = "Click \"Pair Device\" on your Chromebook POS (http://localhost:5173/admin) and enter the 6-digit code shown on screen.",
+            text = "Enter the 6-digit code shown on the Cashier POS Pixel 8a screen.",
             color = ColorTextMuted,
-            fontSize = 12.sp,
-            textAlign = TextAlign.Center,
-            lineHeight = 18.sp
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(28.dp))
+        Spacer(modifier = Modifier.height(BigiSpacing.md))
 
-        // 6-digit numeric input
         OutlinedTextField(
             value = codeText,
             onValueChange = { input ->
                 val digitsOnly = input.filter { it.isDigit() }
-                if (digitsOnly.length <= 6) {
-                    codeText = digitsOnly
-                }
+                if (digitsOnly.length <= 6) codeText = digitsOnly
             },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 360.dp),
             textStyle = androidx.compose.ui.text.TextStyle(
-                color = ColorWhite,
-                fontSize = 32.sp,
+                color = ColorCharcoal,
+                fontSize = 28.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 letterSpacing = 8.sp
@@ -410,8 +305,8 @@ fun PairingCodeEntryScreen(
                     text = "000000",
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
-                    color = Color(0xFF404040),
-                    fontSize = 32.sp,
+                    color = ColorTextMuted,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 8.sp
                 )
@@ -419,128 +314,76 @@ fun PairingCodeEntryScreen(
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = ColorEmberOrange,
+                focusedBorderColor = ColorEmberOrangeDark,
                 unfocusedBorderColor = ColorSurfaceBorder,
-                focusedContainerColor = ColorSurface,
-                unfocusedContainerColor = ColorSurface
+                focusedContainerColor = ColorWhite,
+                unfocusedContainerColor = ColorWhite,
+                focusedTextColor = ColorCharcoal,
+                unfocusedTextColor = ColorCharcoal
             ),
-            shape = RoundedCornerShape(4.dp)
+            shape = RoundedCornerShape(BigiSizes.RadiusSm)
         )
 
         if (errorMessage != null) {
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(BigiSpacing.sm))
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(0x22EF4444))
-                    .border(1.dp, ColorDestructive, RoundedCornerShape(4.dp))
-                    .padding(10.dp)
+                    .widthIn(max = 420.dp)
+                    .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                    .background(ColorDestructive)
+                    .padding(BigiSpacing.sm)
             ) {
                 Text(
                     text = errorMessage,
-                    color = Color(0xFFFCA5A5),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        // Confirm button
-        Button(
-            onClick = { onSubmit(codeText) },
-            enabled = codeText.length == 6 && !isLoading,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = ColorEmberOrange,
-                contentColor = ColorBlack,
-                disabledContainerColor = Color(0xFF333333),
-                disabledContentColor = Color(0xFF666666)
-            ),
-            shape = RoundedCornerShape(4.dp)
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    color = ColorBlack,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(20.dp)
-                )
-            } else {
-                Text(
-                    text = "CONFIRM PAIRING",
-                    fontSize = 13.sp,
+                    color = ColorWhite,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
+                    textAlign = TextAlign.Center
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(BigiSpacing.md))
 
-        OutlinedButton(
-            onClick = onCancel,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp),
-            colors = ButtonDefaults.outlinedButtonColors(
-                contentColor = ColorTextMuted
-            ),
-            border = androidx.compose.foundation.BorderStroke(1.dp, ColorSurfaceBorder),
-            shape = RoundedCornerShape(4.dp)
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+            modifier = Modifier.widthIn(max = 420.dp)
         ) {
-            Text(
-                text = "CANCEL",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            OutlinedButton(
+                onClick = onCancel,
+                border = BorderStroke(1.dp, ColorCharcoal),
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
+            ) {
+                Text(text = "Cancel", color = ColorCharcoal, fontWeight = FontWeight.Bold)
+            }
+
+            Button(
+                onClick = { onSubmit(codeText) },
+                enabled = codeText.length == 6 && !isLoading,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ColorOrangeAccessible,
+                    contentColor = ColorWhite,
+                    disabledContainerColor = ColorSurfaceBorder,
+                    disabledContentColor = ColorTextMuted
+                ),
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                modifier = Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
+            ) {
+                Text(
+                    text = if (isLoading) "Pairing..." else "Confirm Pairing",
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 }
 
-// ─── SCREEN: WAITING FOR CASHIER ────────────────────────────────────────────
-
-@Composable
-fun WaitingForCashierScreen() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        CircularProgressIndicator(
-            color = ColorEmberOrange,
-            strokeWidth = 3.dp,
-            modifier = Modifier.size(44.dp)
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = "Terminal Connected",
-            color = ColorWhite,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = "Paired with Cashier Register. Ready to display order.",
-            color = ColorTextMuted,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-// ─── SCREEN: DEDICATED PROMOTION (SPECIAL OFFER & GOOGLE MAPS QR) ───────────
+// ─── SCREEN: OPTIONAL PROMOTION ──────────────────────────────────────────────
 
 @Composable
 fun PromotionScreen(
@@ -548,10 +391,9 @@ fun PromotionScreen(
     eligibleDrinks: List<EligibleDrink>,
     onSelectType: (PromotionRewardType) -> Unit,
     onSelectDrink: (EligibleDrink) -> Unit,
-    onSkip: () -> Unit,
-    onCancelPending: () -> Unit,
-    onContinue: () -> Unit
+    onSkip: () -> Unit
 ) {
+    val context = LocalContext.current
     val promoState = session.promotionState
     val qrBitmap = remember {
         QrCodeGenerator.generate("https://g.page/r/CXEcJzTgaJCvEBE/review", 512)
@@ -562,186 +404,177 @@ fun PromotionScreen(
         EligibleDrink("umtvEZ6d98Rb4K0conY1", "Soft Drinks", 2.45),
         EligibleDrink("9LXen2r7xbZMFFk9MVxG", "Bottled Water", 0.99)
     )
+    var showDrinkPicker by remember { mutableStateOf(promoState.selectedType == PromotionRewardType.FREE_DRINK) }
 
     Row(
         modifier = Modifier
             .fillMaxSize()
             .background(ColorWhite)
-            .padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(BigiSpacing.lg),
+        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.lg)
     ) {
-        // LEFT COLUMN: Promotional Choices & Cashier Approval Status (weight 1.15f)
+        // LEFT COLUMN: Clear Large Choices ($2 OFF, FREE DRINK, SKIP)
         Column(
             modifier = Modifier
                 .weight(1.15f)
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(BigiSpacing.md)) {
                 Text(
-                    text = "A SPECIAL OFFER FOR YOU",
+                    text = "Choose an Offer",
                     color = ColorCharcoal,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.3.sp
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Black
                 )
 
-                Text(
-                    text = "Choose an exclusive one-time promotional reward for your order:",
-                    color = ColorTextMuted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp)
-                )
-
-                // 3 Choice Cards Row: $2 OFF, FREE DRINK, NO THANKS
+                // Large Solid Offer Cards Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
                 ) {
-                    // Option 1: $2 OFF
-                    val is2OffSelected = promoState.selectedType == PromotionRewardType.DISCOUNT_2
+                    val is2Off = promoState.selectedType == PromotionRewardType.DISCOUNT_2
                     Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .weight(1f)
-                            .height(64.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (is2OffSelected) Color(0xFFFFF7ED) else ColorLightGray)
+                            .defaultMinSize(minHeight = 84.dp)
+                            .clip(RoundedCornerShape(BigiSizes.RadiusMd))
+                            .background(if (is2Off) ColorOrangeAccessible else ColorWhite)
                             .border(
-                                width = if (is2OffSelected) 2.dp else 1.dp,
-                                color = if (is2OffSelected) ColorEmberOrange else ColorSurfaceBorder,
-                                shape = RoundedCornerShape(6.dp)
+                                width = 2.dp,
+                                color = if (is2Off) ColorOrangeAccessible else ColorCharcoal,
+                                shape = RoundedCornerShape(BigiSizes.RadiusMd)
                             )
                             .clickable { onSelectType(PromotionRewardType.DISCOUNT_2) }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(BigiSpacing.sm)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = if (is2Off) Icons.Default.Check else Icons.Default.LocalOffer,
+                                contentDescription = null,
+                                tint = if (is2Off) ColorWhite else ColorOrangeAccessible,
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.height(BigiSpacing.xs))
                             Text(
                                 text = "\$2 OFF",
-                                color = if (is2OffSelected) ColorEmberOrange else ColorCharcoal,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                            Text(
-                                text = "Order Discount",
-                                color = if (is2OffSelected) ColorEmberOrange else ColorTextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-
-                    // Option 2: FREE DRINK
-                    val isFreeDrinkSelected = promoState.selectedType == PromotionRewardType.FREE_DRINK
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(64.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isFreeDrinkSelected) Color(0xFFFFF7ED) else ColorLightGray)
-                            .border(
-                                width = if (isFreeDrinkSelected) 2.dp else 1.dp,
-                                color = if (isFreeDrinkSelected) ColorEmberOrange else ColorSurfaceBorder,
-                                shape = RoundedCornerShape(6.dp)
-                            )
-                            .clickable {
-                                if (drinks.size == 1) {
-                                    onSelectDrink(drinks.first())
-                                } else {
-                                    onSelectType(PromotionRewardType.FREE_DRINK)
-                                }
-                            }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "FREE DRINK",
-                                color = if (isFreeDrinkSelected) ColorEmberOrange else ColorCharcoal,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                            Text(
-                                text = if (promoState.selectedDrinkName.isNotBlank()) promoState.selectedDrinkName else "Pick 1 Beverage",
-                                color = if (isFreeDrinkSelected) ColorEmberOrange else ColorTextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
+                                color = if (is2Off) ColorWhite else ColorCharcoal,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Black,
                                 maxLines = 1
                             )
                         }
                     }
 
-                    // Option 3: NO THANKS
+                    val isFreeDrink = showDrinkPicker || promoState.selectedType == PromotionRewardType.FREE_DRINK
                     Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .weight(0.9f)
-                            .height(64.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(ColorWhite)
-                            .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(6.dp))
-                            .clickable { onSkip() }
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        contentAlignment = Alignment.Center
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 84.dp)
+                            .clip(RoundedCornerShape(BigiSizes.RadiusMd))
+                            .background(if (isFreeDrink) ColorOrangeAccessible else ColorWhite)
+                            .border(
+                                width = 2.dp,
+                                color = if (isFreeDrink) ColorOrangeAccessible else ColorCharcoal,
+                                shape = RoundedCornerShape(BigiSizes.RadiusMd)
+                            )
+                            .clickable {
+                                if (drinks.size == 1) {
+                                    onSelectDrink(drinks.first())
+                                } else {
+                                    showDrinkPicker = true
+                                }
+                            }
+                            .padding(BigiSpacing.sm)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "NO THANKS",
-                                color = ColorTextMuted,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = if (isFreeDrink) Icons.Default.Check else Icons.Default.LocalDrink,
+                                contentDescription = null,
+                                tint = if (isFreeDrink) ColorWhite else ColorOrangeAccessible,
+                                modifier = Modifier.size(24.dp)
                             )
+                            Spacer(modifier = Modifier.height(BigiSpacing.xs))
                             Text(
-                                text = "Skip to Order",
-                                color = ColorTextMuted,
-                                fontSize = 10.sp
+                                text = "FREE DRINK",
+                                color = if (isFreeDrink) ColorWhite else ColorCharcoal,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1
                             )
                         }
                     }
                 }
 
-                // If FREE DRINK is selected, show drink choices
-                if (promoState.selectedType == PromotionRewardType.FREE_DRINK) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                // Multi-drink selector with real drink photographs
+                if (showDrinkPicker && drinks.size > 1) {
                     Text(
-                        text = "Select your complimentary beverage:",
+                        text = "Pick 1 Free Drink",
                         color = ColorCharcoal,
-                        fontSize = 11.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(2),
+                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                        modifier = Modifier.weight(1f, fill = false).heightIn(max = 180.dp)
                     ) {
-                        drinks.forEach { drink ->
-                            val isChosen = promoState.selectedDrinkId == drink.id
-                            Box(
+                        items(drinks, key = { it.id }) { drink ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(if (isChosen) ColorEmberOrange else ColorLightGray)
-                                    .border(
-                                        1.dp,
-                                        if (isChosen) ColorEmberOrange else ColorSurfaceBorder,
-                                        RoundedCornerShape(4.dp)
-                                    )
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 60.dp)
+                                    .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                    .background(ColorLightGray)
+                                    .border(1.dp, ColorCharcoal, RoundedCornerShape(BigiSizes.RadiusSm))
                                     .clickable { onSelectDrink(drink) }
-                                    .padding(4.dp),
-                                contentAlignment = Alignment.Center
+                                    .padding(BigiSpacing.sm)
                             ) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                        .background(ColorWhite)
+                                        .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalDrink,
+                                        contentDescription = null,
+                                        tint = ColorOrangeAccessible,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    if (drink.imageUrl.isNotBlank()) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(drink.imageUrl)
+                                                .crossfade(false)
+                                                .build(),
+                                            contentDescription = drink.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = drink.name,
-                                        color = if (isChosen) ColorWhite else ColorCharcoal,
-                                        fontSize = 10.sp,
+                                        color = ColorCharcoal,
+                                        fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        maxLines = 1
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "\$0.00",
-                                        color = if (isChosen) ColorWhite else Color(0xFF16A34A),
-                                        fontSize = 10.sp,
+                                        text = "FREE",
+                                        color = ColorSuccess,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Black
                                     )
                                 }
@@ -749,298 +582,91 @@ fun PromotionScreen(
                         }
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // APPROVAL STATUS CARD
-                when (promoState.approvalStatus) {
-                    PromotionApprovalStatus.PENDING_APPROVAL -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFFFFFBEB))
-                                .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(6.dp))
-                                .padding(10.dp)
-                        ) {
-                            Column {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            color = Color(0xFFD97706),
-                                            strokeWidth = 2.dp
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "Waiting for Cashier Approval...",
-                                            color = Color(0xFFB45309),
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = onCancelPending,
-                                        modifier = Modifier.height(30.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFD97706)),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFB45309))
-                                    ) {
-                                        Text(text = "Cancel & Skip", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-
-                                Text(
-                                    text = if (promoState.selectedType == PromotionRewardType.FREE_DRINK)
-                                        "Requested: Free ${promoState.selectedDrinkName}. Cashier is confirming on register."
-                                    else
-                                        "Requested: \$2.00 Off. Cashier is confirming on register.",
-                                    color = Color(0xFF92400E),
-                                    fontSize = 11.sp,
-                                    modifier = Modifier.padding(top = 4.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    PromotionApprovalStatus.APPROVED -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFFF0FDF4))
-                                .border(1.dp, Color(0xFF16A34A), RoundedCornerShape(6.dp))
-                                .padding(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.Check,
-                                            contentDescription = "Approved",
-                                            tint = Color(0xFF16A34A),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Reward Approved by Cashier!",
-                                            color = Color(0xFF15803D),
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Text(
-                                        text = if (promoState.selectedType == PromotionRewardType.FREE_DRINK)
-                                            "+ Free ${promoState.selectedDrinkName} added to your order"
-                                        else
-                                            "+ \$2.00 promotional discount applied to your order",
-                                        color = Color(0xFF166534),
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(top = 2.dp)
-                                    )
-                                }
-
-                                Button(
-                                    onClick = onContinue,
-                                    modifier = Modifier.height(38.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ColorEmberOrange),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(text = "Continue to Order ➔", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-
-                    PromotionApprovalStatus.REJECTED -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFFFEF2F2))
-                                .border(1.dp, Color(0xFFDC2626), RoundedCornerShape(6.dp))
-                                .padding(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = "Declined",
-                                            tint = Color(0xFFDC2626),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Promotion Declined by Cashier",
-                                            color = Color(0xFFB91C1C),
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Text(
-                                        text = promoState.rejectionMessage.ifEmpty { "You can choose another option or continue without reward." },
-                                        color = Color(0xFF991B1B),
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(top = 2.dp)
-                                    )
-                                }
-
-                                OutlinedButton(
-                                    onClick = onSkip,
-                                    modifier = Modifier.height(34.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFDC2626)),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFB91C1C))
-                                ) {
-                                    Text(text = "Continue ➔", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-
-                    else -> {
-                        // IDLE state before selection
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(ColorLightGray)
-                                .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(6.dp))
-                                .padding(10.dp)
-                        ) {
-                            Text(
-                                text = "Select an offer above, or tap 'No Thanks' to review your order directly.",
-                                color = ColorTextMuted,
-                                fontSize = 11.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
             }
 
-            // Bottom skip bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            // Large Accessible SKIP Button (Single tap immediately goes to Order + Tip + Pay)
+            Button(
+                onClick = onSkip,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ColorCharcoal,
+                    contentColor = ColorWhite
+                ),
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = BigiSizes.ActionButtonHeight)
             ) {
                 Text(
-                    text = "One reward per order • In-store promotion",
-                    color = ColorTextMuted,
-                    fontSize = 10.sp
+                    text = "SKIP",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.sp
                 )
-
-                Button(
-                    onClick = {
-                        if (promoState.approvalStatus == PromotionApprovalStatus.APPROVED) {
-                            onContinue()
-                        } else {
-                            onSkip()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (promoState.approvalStatus == PromotionApprovalStatus.APPROVED) ColorEmberOrange else ColorCharcoal
-                    ),
-                    shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Text(
-                        text = if (promoState.approvalStatus == PromotionApprovalStatus.APPROVED) "View Order & Pay ➔" else "Skip to Order ➔",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Spacer(modifier = Modifier.width(BigiSpacing.sm))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
 
-        // RIGHT COLUMN: Google Review QR Code Card (weight 0.85f)
+        // RIGHT COLUMN: Voluntary Google Maps QR (Customer's Own Phone Only — Non-Clickable on Terminal)
         Column(
             modifier = Modifier
                 .weight(0.85f)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(BigiSizes.RadiusMd))
                 .background(ColorLightGray)
-                .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(8.dp))
-                .padding(12.dp),
+                .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusMd))
+                .padding(BigiSpacing.md),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "Share Your Experience on Google",
-                    color = ColorCharcoal,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .size(175.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ColorWhite)
-                        .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(6.dp))
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (qrBitmap != null) {
-                        Image(
-                            bitmap = qrBitmap,
-                            contentDescription = "Official Google Review QR Code",
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        // Fallback drawable if zxing generation fails
-                        Image(
-                            painter = painterResource(id = R.drawable.google_review_qr),
-                            contentDescription = "Official Google Review QR Code",
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "Scan with your phone camera to view Bigi Awasaana on Google Maps.",
-                    color = ColorTextMuted,
-                    fontSize = 10.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 13.sp
-                )
-            }
+            Text(
+                text = "Google Review",
+                color = ColorCharcoal,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Black,
+                textAlign = TextAlign.Center
+            )
 
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(4.dp))
+                    .size(186.dp)
+                    .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                     .background(ColorWhite)
-                    .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(4.dp))
-                    .padding(vertical = 4.dp, horizontal = 6.dp),
+                    .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                    .padding(BigiSpacing.sm),
                 contentAlignment = Alignment.Center
             ) {
+                if (qrBitmap != null) {
+                    Image(
+                        bitmap = qrBitmap,
+                        contentDescription = "Google Maps Review QR",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Image(
+                        painter = painterResource(id = R.drawable.google_review_qr),
+                        contentDescription = "Google Maps Review QR",
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "Optional • No review required for reward",
+                    text = "Scan with your phone",
+                    color = ColorCharcoal,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "Optional • Offer not tied to review",
                     color = ColorTextMuted,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 11.sp,
                     textAlign = TextAlign.Center
                 )
             }
@@ -1048,42 +674,49 @@ fun PromotionScreen(
     }
 }
 
-// ─── SCREEN: UNIFIED CHECKOUT (ORDER + TIP ON ONE SCREEN) ─────────────────
+// ─── SCREEN: UNIFIED ORDER + TIP + PAY (AND IN-APP CUSTOM TIP KEYPAD) ───────
 
 @Composable
 fun UnifiedCheckoutScreen(
     session: CheckoutSession,
-    remainingSeconds: Int = 480,
+    customTipWarning: String? = null,
     onSelectTip: (TipOption, String) -> Unit,
     onPay: () -> Unit,
     onEditOrder: () -> Unit,
     onBackToPromotion: () -> Unit = {}
 ) {
-    var customTipText by remember { mutableStateOf(session.customTipInput) }
-    var isEditingCustom by remember { mutableStateOf(session.selectedTipOption == TipOption.CUSTOM) }
-    var editRequested by remember { mutableStateOf(false) }
+    var showCustomKeypad by remember(session.sessionId) {
+        mutableStateOf(session.selectedTipOption == TipOption.CUSTOM)
+    }
+    var customTipText by remember(session.sessionId) { mutableStateOf(session.customTipInput) }
+    var editRequestedLocal by remember(session.sessionId) { mutableStateOf(session.editRequested) }
     val focusManager = LocalFocusManager.current
+
+    LaunchedEffect(session.customTipInput) {
+        if (session.selectedTipOption == TipOption.CUSTOM) {
+            customTipText = session.customTipInput
+        }
+    }
+    LaunchedEffect(session.editRequested) {
+        editRequestedLocal = session.editRequested
+    }
 
     val subtotal = session.financials.discountedSubtotal
     val tax = session.financials.salesTax
     val tip = session.financials.tipAmount
     val grandTotal = session.financials.grandTotal
 
-    // Detect on-screen keyboard in landscape mode
-    val isKeyboardOpen = WindowInsets.ime.asPaddingValues().calculateBottomPadding() > 0.dp
-
     Row(
         modifier = Modifier
             .fillMaxSize()
             .background(ColorWhite)
-            .padding(horizontal = 14.dp, vertical = if (isKeyboardOpen) 6.dp else 12.dp)
-            .imePadding(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(BigiSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.md)
     ) {
-        // LEFT COLUMN: "Your Order", Scrollable Line Items, "Edit Order" & "Back"
+        // LEFT COLUMN: Order Items, Discount Status, Edit Order & Back to Offer
         Column(
             modifier = Modifier
-                .weight(1.15f)
+                .weight(1.05f)
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
@@ -1096,486 +729,605 @@ fun UnifiedCheckoutScreen(
                     Text(
                         text = "Your Order",
                         color = ColorCharcoal,
-                        fontSize = if (isKeyboardOpen) 15.sp else 18.sp,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Black
+                    )
+                    Text(
+                        text = "${session.lines.sumOf { it.quantity }} items",
+                        color = ColorTextMuted,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    val mins = remainingSeconds / 60
-                    val secs = remainingSeconds % 60
-                    Text(
-                        text = "${session.lines.sumOf { it.quantity }} items • ${String.format(Locale.US, "%02d:%02d", mins, secs)}",
-                        color = ColorTextMuted,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
                 }
 
-                // If promotional reward is applied or pending, display badge
-                if (session.promotionState.approvalStatus == PromotionApprovalStatus.APPROVED || session.appliedRewardLabel.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFF0FDF4))
-                            .border(1.dp, Color(0xFF16A34A), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                // Clear Opaque Promotion Status Pill
+                when (session.promotionState.approvalStatus) {
+                    PromotionApprovalStatus.APPROVED -> {
+                        Spacer(modifier = Modifier.height(BigiSpacing.xs))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(ColorSuccess)
+                                .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.Check,
-                                    contentDescription = "Reward",
-                                    tint = Color(0xFF16A34A),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "REWARD APPLIED",
-                                    color = Color(0xFF15803D),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
                             Text(
-                                text = session.appliedRewardLabel.ifEmpty { "\$2.00 OFF" },
-                                color = Color(0xFF15803D),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                                text = session.appliedRewardLabel.ifBlank { "Offer Applied" },
+                                color = ColorWhite,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                } else if (session.promotionState.approvalStatus == PromotionApprovalStatus.PENDING_APPROVAL) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xFFFFFBEB))
-                            .border(1.dp, Color(0xFFF59E0B), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    PromotionApprovalStatus.PENDING_APPROVAL -> {
+                        Spacer(modifier = Modifier.height(BigiSpacing.xs))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(ColorWarning)
+                                .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
                         ) {
                             Text(
-                                text = "⏳ Reward Pending Cashier Approval",
-                                color = Color(0xFFB45309),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (session.promotionState.selectedType == PromotionRewardType.FREE_DRINK) "Free Drink" else "\$2.00 OFF",
-                                color = Color(0xFFB45309),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
+                                text = "Offer waiting for cashier approval",
+                                color = ColorWhite,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                    else -> Unit
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(BigiSpacing.sm))
 
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                         .background(ColorLightGray)
-                        .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(4.dp))
-                        .padding(if (isKeyboardOpen) 6.dp else 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (isKeyboardOpen) 4.dp else 8.dp)
+                        .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                        .padding(BigiSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
                 ) {
-                    items(session.lines) { line ->
+                    items(session.lines, key = { it.lineId }) { line ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.Top
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = BigiSpacing.sm)
+                            ) {
                                 Text(
                                     text = "${line.quantity}x ${line.name}",
                                     color = ColorCharcoal,
-                                    fontSize = if (isKeyboardOpen) 11.sp else 13.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 if (line.modifiers.isNotEmpty()) {
                                     Text(
                                         text = line.modifiers.joinToString(", ") { it.name },
                                         color = ColorTextMuted,
-                                        fontSize = if (isKeyboardOpen) 9.sp else 11.sp
+                                        fontSize = 12.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 if (line.notes.isNotBlank()) {
                                     Text(
                                         text = line.notes,
-                                        color = ColorEmberOrange,
-                                        fontSize = 9.sp
+                                        color = ColorOrangeAccessible,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
+                            val priceText = if (line.isPromotionalReward || line.lineTotal == 0.0) {
+                                "FREE"
+                            } else {
+                                "\$${String.format(Locale.US, "%.2f", line.lineTotal)}"
+                            }
                             Text(
-                                text = "\$${String.format(Locale.US, "%.2f", line.lineTotal)}",
-                                color = if (line.lineTotal == 0.0) Color(0xFF16A34A) else ColorCharcoal,
-                                fontSize = if (isKeyboardOpen) 11.sp else 13.sp,
-                                fontWeight = FontWeight.Bold
+                                text = priceText,
+                                color = if (line.isPromotionalReward || line.lineTotal == 0.0) ColorSuccess else ColorCharcoal,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
-                        HorizontalDivider(color = ColorSurfaceBorder, modifier = Modifier.padding(top = 4.dp))
+                        HorizontalDivider(color = ColorSurfaceBorder, modifier = Modifier.padding(top = BigiSpacing.xs))
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(BigiSpacing.sm))
 
-            // Action Buttons at bottom of left column: Back to Offer & Edit Order
+            // Subtotal / Discount / Tax summary line right under order list
+            Surface(
+                color = ColorWhite,
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
+                ) {
+                    Text(
+                        text = buildString {
+                            append("Sub \$${String.format(Locale.US, "%.2f", session.financials.baseSubtotal)}")
+                            if (session.financials.discountCents > 0) {
+                                append(" • Disc -\$${String.format(Locale.US, "%.2f", session.financials.discountTotal)}")
+                            }
+                            append(" • Tax \$${String.format(Locale.US, "%.2f", tax)}")
+                        },
+                        color = ColorTextMuted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(BigiSpacing.sm))
+
+            // Left Bottom: Offer & Edit Order Buttons (48dp touch target)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
             ) {
                 OutlinedButton(
                     onClick = {
                         focusManager.clearFocus()
                         onBackToPromotion()
                     },
+                    border = BorderStroke(1.dp, ColorCharcoal),
+                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ColorCharcoal),
                     modifier = Modifier
-                        .weight(1f)
-                        .height(if (isKeyboardOpen) 32.dp else 38.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, ColorSurfaceBorder),
-                    shape = RoundedCornerShape(4.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ColorCharcoal)
+                        .weight(0.9f)
+                        .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                 ) {
-                    Text(
-                        text = "⮜ Reward Offer",
-                        fontSize = if (isKeyboardOpen) 10.sp else 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Text("Offers", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
 
-                OutlinedButton(
+                Button(
                     onClick = {
-                        editRequested = true
+                        editRequestedLocal = true
                         focusManager.clearFocus()
                         onEditOrder()
                     },
-                    modifier = Modifier
-                        .weight(1.2f)
-                        .height(if (isKeyboardOpen) 32.dp else 38.dp),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (editRequested) ColorEmberOrange else ColorSurfaceBorder
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (editRequestedLocal) ColorCharcoal else ColorWhite,
+                        contentColor = if (editRequestedLocal) ColorWhite else ColorCharcoal
                     ),
-                    shape = RoundedCornerShape(4.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = if (editRequested) ColorEmberOrange else ColorCharcoal
-                    )
+                    border = BorderStroke(1.5.dp, ColorCharcoal),
+                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                 ) {
+                    Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(BigiSpacing.xs))
                     Text(
-                        text = if (editRequested) "Cashier Will Help" else "Edit Order",
-                        fontSize = if (isKeyboardOpen) 10.sp else 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = if (editRequestedLocal) "Cashier Alerted" else "Edit Order",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
         }
 
-        // RIGHT COLUMN: Tip, Totals Breakdown, "Pay $XX.XX" Button (Always reachable in landscape)
+        // RIGHT COLUMN: Tip Presets / In-App Custom Tip Keypad + Current Tip + Final Total + Pay Button
         Column(
             modifier = Modifier
                 .weight(0.95f)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState()),
+                .fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Column {
-                Text(
-                    text = "Tip",
-                    color = ColorCharcoal,
-                    fontSize = if (isKeyboardOpen) 13.sp else 15.sp,
-                    fontWeight = FontWeight.Bold
+            if (showCustomKeypad) {
+                // ── IN-APP CUSTOM TIP KEYPAD (NEVER OPENS BROKEN SOFT IME OR AUTO-PAYS) ──
+                CustomTipKeypadPanel(
+                    tipInputText = customTipText,
+                    tipAmount = tip,
+                    grandTotal = grandTotal,
+                    warningMessage = customTipWarning,
+                    onDigitOrDot = { ch ->
+                        val next = customTipText + ch
+                        val parsed = CustomTipValidator.sanitizeInput(next)
+                        customTipText = parsed.sanitizedText
+                        onSelectTip(TipOption.CUSTOM, parsed.sanitizedText)
+                    },
+                    onBackspace = {
+                        val next = customTipText.dropLast(1)
+                        val parsed = CustomTipValidator.sanitizeInput(next)
+                        customTipText = parsed.sanitizedText
+                        onSelectTip(TipOption.CUSTOM, parsed.sanitizedText)
+                    },
+                    onClear = {
+                        customTipText = ""
+                        onSelectTip(TipOption.CUSTOM, "")
+                    },
+                    onBackToNoTip = {
+                        showCustomKeypad = false
+                        customTipText = ""
+                        onSelectTip(TipOption.NO_TIP, "")
+                    },
+                    onCloseKeypad = {
+                        showCustomKeypad = false
+                        if (customTipText.isBlank()) {
+                            onSelectTip(TipOption.NO_TIP, "")
+                        }
+                    }
                 )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Tip Presets Grid (Row 1: No Tip, 10%, 15% | Row 2: 20%, Custom)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+            } else {
+                // ── PRESET TIP SELECTOR (NO TIP, 10%, 15%, 20%, CUSTOM) ──
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    listOf(
-                        TipOption.NO_TIP to 0.0,
-                        TipOption.TIP_10 to (subtotal * 0.10),
-                        TipOption.TIP_15 to (subtotal * 0.15)
-                    ).forEach { (opt, amount) ->
-                        val isSelected = session.selectedTipOption == opt && !isEditingCustom
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(if (isKeyboardOpen) 38.dp else 46.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(if (isSelected) ColorEmberOrange else ColorLightGray)
-                                .border(1.dp, if (isSelected) ColorEmberOrange else ColorSurfaceBorder, RoundedCornerShape(4.dp))
-                                .clickable {
-                                    isEditingCustom = false
-                                    focusManager.clearFocus()
-                                    onSelectTip(opt, "")
-                                }
-                                .padding(2.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = opt.label,
-                                    color = if (isSelected) ColorWhite else ColorCharcoal,
-                                    fontSize = if (isKeyboardOpen) 10.sp else 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (opt != TipOption.NO_TIP && !isKeyboardOpen) {
-                                    Text(
-                                        text = "\$${String.format(Locale.US, "%.2f", amount)}",
-                                        color = if (isSelected) ColorWhite else ColorTextMuted,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                    Text(
+                        text = "Tip",
+                        color = ColorCharcoal,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black
+                    )
 
-                Spacer(modifier = Modifier.height(4.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val is20Selected = session.selectedTipOption == TipOption.TIP_20 && !isEditingCustom
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(if (isKeyboardOpen) 38.dp else 46.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (is20Selected) ColorEmberOrange else ColorLightGray)
-                            .border(1.dp, if (is20Selected) ColorEmberOrange else ColorSurfaceBorder, RoundedCornerShape(4.dp))
-                            .clickable {
-                                isEditingCustom = false
-                                focusManager.clearFocus()
-                                onSelectTip(TipOption.TIP_20, "")
-                            }
-                            .padding(2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "20%",
-                                color = if (is20Selected) ColorWhite else ColorCharcoal,
-                                fontSize = if (isKeyboardOpen) 10.sp else 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (!isKeyboardOpen) {
-                                Text(
-                                    text = "\$${String.format(Locale.US, "%.2f", subtotal * 0.20)}",
-                                    color = if (is20Selected) ColorWhite else ColorTextMuted,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-
-                    val isCustomSelected = isEditingCustom || session.selectedTipOption == TipOption.CUSTOM
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(if (isKeyboardOpen) 38.dp else 46.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (isCustomSelected) ColorEmberOrange else ColorLightGray)
-                            .border(1.dp, if (isCustomSelected) ColorEmberOrange else ColorSurfaceBorder, RoundedCornerShape(4.dp))
-                            .clickable {
-                                isEditingCustom = true
-                            }
-                            .padding(2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (session.selectedTipOption == TipOption.CUSTOM && session.customTipInput.isNotBlank())
-                                "Custom (\$${session.customTipInput})"
-                            else
-                                "Custom",
-                            color = if (isCustomSelected) ColorWhite else ColorCharcoal,
-                            fontSize = if (isKeyboardOpen) 10.sp else 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                // Inline Custom Tip Input Row
-                if (isEditingCustom) {
-                    Spacer(modifier = Modifier.height(4.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
                     ) {
-                        OutlinedTextField(
-                            value = customTipText,
-                            onValueChange = { input ->
-                                val clean = input.filter { it.isDigit() || it == '.' }
-                                customTipText = clean
-                                if (clean.isNotBlank()) {
-                                    onSelectTip(TipOption.CUSTOM, clean)
-                                }
-                            },
-                            placeholder = { Text("0.00", fontSize = 11.sp) },
-                            prefix = { Text("$", fontSize = 11.sp, color = ColorCharcoal) },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Decimal,
-                                imeAction = ImeAction.Done
-                            ),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    focusManager.clearFocus()
-                                }
-                            ),
-                            singleLine = true,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = ColorEmberOrange,
-                                unfocusedBorderColor = ColorSurfaceBorder,
-                                focusedContainerColor = ColorWhite,
-                                unfocusedContainerColor = ColorWhite
-                            ),
-                            shape = RoundedCornerShape(4.dp)
+                        TipChoiceButton(
+                            label = "No Tip",
+                            subLabel = "\$0.00",
+                            isSelected = session.selectedTipOption == TipOption.NO_TIP,
+                            onClick = { onSelectTip(TipOption.NO_TIP, "") },
+                            modifier = Modifier.weight(1f)
                         )
-
-                        TextButton(
-                            onClick = {
-                                isEditingCustom = false
-                                customTipText = ""
-                                focusManager.clearFocus()
-                                onSelectTip(TipOption.NO_TIP, "")
-                            },
-                            modifier = Modifier.height(40.dp)
-                        ) {
-                            Text("Clear", color = ColorTextMuted, fontSize = 11.sp)
-                        }
+                        TipChoiceButton(
+                            label = "10%",
+                            subLabel = "\$${String.format(Locale.US, "%.2f", subtotal * 0.10)}",
+                            isSelected = session.selectedTipOption == TipOption.TIP_10,
+                            onClick = { onSelectTip(TipOption.TIP_10, "") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TipChoiceButton(
+                            label = "15%",
+                            subLabel = "\$${String.format(Locale.US, "%.2f", subtotal * 0.15)}",
+                            isSelected = session.selectedTipOption == TipOption.TIP_15,
+                            onClick = { onSelectTip(TipOption.TIP_15, "") },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                }
 
-                Spacer(modifier = Modifier.height(6.dp))
-
-                // Breakdown Card: full when keyboard closed, compact when keyboard open
-                if (isKeyboardOpen) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(ColorLightGray)
-                            .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
                     ) {
-                        Text(text = "Total (incl. tax & tip)", color = ColorTextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            text = "\$${String.format(Locale.US, "%.2f", grandTotal)}",
-                            color = ColorCharcoal,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold
+                        TipChoiceButton(
+                            label = "20%",
+                            subLabel = "\$${String.format(Locale.US, "%.2f", subtotal * 0.20)}",
+                            isSelected = session.selectedTipOption == TipOption.TIP_20,
+                            onClick = { onSelectTip(TipOption.TIP_20, "") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TipChoiceButton(
+                            label = "Custom",
+                            subLabel = if (session.selectedTipOption == TipOption.CUSTOM && tip > 0.0) {
+                                "\$${String.format(Locale.US, "%.2f", tip)}"
+                            } else "Enter \$",
+                            isSelected = session.selectedTipOption == TipOption.CUSTOM,
+                            onClick = { showCustomKeypad = true },
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                } else {
+
+                    Spacer(modifier = Modifier.weight(1f, fill = true))
+
+                    // Current Tip & Grand Total Card (Permanent, Never Truncated)
                     Column(
+                        verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                             .background(ColorLightGray)
-                            .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(4.dp))
-                            .padding(8.dp)
+                            .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                            .padding(BigiSpacing.md)
                     ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(text = "Subtotal", color = ColorTextMuted, fontSize = 11.sp)
-                            Text(text = "\$${String.format(Locale.US, "%.2f", session.financials.baseSubtotal)}", color = ColorCharcoal, fontSize = 11.sp)
-                        }
-                        if (session.financials.discountCents > 0) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(text = "Discount (\$2.00 OFF)", color = Color(0xFF16A34A), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                Text(text = "-\$${String.format(Locale.US, "%.2f", session.financials.discountTotal)}", color = Color(0xFF16A34A), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(text = "Tax (10.25%)", color = ColorTextMuted, fontSize = 11.sp)
-                            Text(text = "\$${String.format(Locale.US, "%.2f", tax)}", color = ColorCharcoal, fontSize = 11.sp)
-                        }
-                        if (tip > 0) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(text = "Tip", color = ColorTextMuted, fontSize = 11.sp)
-                                Text(text = "\$${String.format(Locale.US, "%.2f", tip)}", color = ColorSuccess, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                        HorizontalDivider(color = ColorSurfaceBorder, modifier = Modifier.padding(vertical = 4.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(text = "Total", color = ColorCharcoal, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Tip", color = ColorTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "\$${String.format(Locale.US, "%.2f", tip)}",
+                                color = if (tip > 0.0) ColorSuccess else ColorCharcoal,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                        HorizontalDivider(color = ColorSurfaceBorder)
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Total", color = ColorCharcoal, fontSize = 16.sp, fontWeight = FontWeight.Black)
                             Text(
                                 text = "\$${String.format(Locale.US, "%.2f", grandTotal)}",
                                 color = ColorCharcoal,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(BigiSpacing.sm))
 
-            // Prominent "Pay $XX.XX" Button (ALWAYS reachable and visible)
+            // PERMANENT PAY BUTTON (Alone initiates Square payment)
             Button(
                 onClick = {
                     focusManager.clearFocus()
                     onPay()
                 },
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ColorOrangeAccessible,
+                    contentColor = ColorWhite
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (isKeyboardOpen) 46.dp else 50.dp),
-                shape = RoundedCornerShape(4.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ColorEmberOrange,
-                    contentColor = ColorWhite
-                )
+                    .defaultMinSize(minHeight = BigiSizes.ActionButtonHeight)
             ) {
+                Icon(Icons.Default.Contactless, contentDescription = null, modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(BigiSpacing.sm))
                 Text(
                     text = "Pay \$${String.format(Locale.US, "%.2f", grandTotal)}",
-                    fontSize = if (isKeyboardOpen) 15.sp else 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.5.sp
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    softWrap = false
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TipChoiceButton(
+    label: String,
+    subLabel: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .defaultMinSize(minHeight = 56.dp)
+            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+            .background(if (isSelected) ColorOrangeAccessible else ColorWhite)
+            .border(
+                width = if (isSelected) 2.dp else 1.5.dp,
+                color = if (isSelected) ColorOrangeAccessible else ColorSurfaceBorder,
+                shape = RoundedCornerShape(BigiSizes.RadiusSm)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = BigiSpacing.xs, vertical = BigiSpacing.xs)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        tint = ColorWhite,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                }
+                Text(
+                    text = label,
+                    color = if (isSelected) ColorWhite else ColorCharcoal,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            Text(
+                text = subLabel,
+                color = if (isSelected) ColorWhite else ColorTextMuted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.CustomTipKeypadPanel(
+    tipInputText: String,
+    tipAmount: Double,
+    grandTotal: Double,
+    warningMessage: String?,
+    onDigitOrDot: (String) -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+    onBackToNoTip: () -> Unit,
+    onCloseKeypad: () -> Unit
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+        modifier = Modifier.weight(1f).fillMaxWidth()
+    ) {
+        // Header + Quick Return to No Tip + Close
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Custom Tip", fontWeight = FontWeight.Black, fontSize = 15.sp, color = ColorCharcoal)
+            Row(horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs)) {
+                OutlinedButton(
+                    onClick = onBackToNoTip,
+                    contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                ) {
+                    Text("No Tip", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = ColorCharcoal)
+                }
+                OutlinedButton(
+                    onClick = onCloseKeypad,
+                    border = BorderStroke(1.dp, ColorCharcoal),
+                    contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                ) {
+                    Text("Close", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = ColorCharcoal)
+                }
+            }
+        }
+
+        // Amount Display + Live Total
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                .background(ColorLightGray)
+                .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.xs)
+        ) {
+            Text(
+                text = if (tipInputText.isBlank()) "\$0.00" else "\$$tipInputText",
+                color = ColorOrangeAccessible,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Black,
+                maxLines = 1,
+                softWrap = false
+            )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "Tip: \$${String.format(Locale.US, "%.2f", tipAmount)}",
+                    color = ColorTextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Total: \$${String.format(Locale.US, "%.2f", grandTotal)}",
+                    color = ColorCharcoal,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+
+        if (!warningMessage.isNullOrBlank()) {
+            Text(
+                text = warningMessage,
+                color = ColorDestructive,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+        }
+
+        // Compact 4x4 Touch Keypad fitting inside 412dp Pixel 8a Landscape cleanly
+        val keypadRows = listOf(
+            listOf("1", "2", "3", "DEL"),
+            listOf("4", "5", "6", "CLR"),
+            listOf("7", "8", "9", "."),
+            listOf("0", "00", "CLOSE")
+        )
+        Column(
+            verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
+            keypadRows.forEach { rowKeys ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) {
+                    rowKeys.forEach { key ->
+                        val weight = if (key == "CLOSE") 2f else 1f
+                        val isAction = key in listOf("DEL", "CLR", "CLOSE")
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(weight)
+                                .fillMaxHeight()
+                                .defaultMinSize(minHeight = 38.dp)
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(if (key == "CLOSE") ColorCharcoal else ColorWhite)
+                                .border(1.dp, if (key == "CLOSE") ColorCharcoal else ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                                .clickable {
+                                    when (key) {
+                                        "DEL" -> onBackspace()
+                                        "CLR" -> onClear()
+                                        "CLOSE" -> onCloseKeypad()
+                                        else -> onDigitOrDot(key)
+                                    }
+                                }
+                        ) {
+                            when (key) {
+                                "DEL" -> Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Backspace,
+                                    contentDescription = "Delete",
+                                    tint = ColorCharcoal,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                "CLOSE" -> Text(
+                                    text = "Done",
+                                    color = ColorWhite,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                "CLR" -> Text(
+                                    text = "Clear",
+                                    color = ColorDestructive,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                else -> Text(
+                                    text = key,
+                                    color = if (isAction) ColorCharcoal else ColorCharcoal,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1584,164 +1336,150 @@ fun UnifiedCheckoutScreen(
 // ─── SCREEN: PAYMENT PROCESSING ─────────────────────────────────────────────
 
 @Composable
-fun PaymentProcessingScreen() {
+fun PaymentProcessingScreen(grandTotal: Double = 0.0) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .background(ColorWhite)
+            .padding(BigiSpacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         CircularProgressIndicator(
             color = ColorEmberOrange,
-            strokeWidth = 3.dp,
+            strokeWidth = 4.dp,
             modifier = Modifier.size(56.dp)
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(BigiSpacing.lg))
 
         Text(
             text = "Authorizing Payment...",
             color = ColorCharcoal,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Black
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        if (grandTotal > 0.0) {
+            Spacer(modifier = Modifier.height(BigiSpacing.xs))
+            Text(
+                text = "\$${String.format(Locale.US, "%.2f", grandTotal)}",
+                color = ColorOrangeAccessible,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+
+        Spacer(modifier = Modifier.height(BigiSpacing.xs))
 
         Text(
-            text = "Please hold card steady against the device.",
+            text = "Follow prompt on the card screen",
             color = ColorTextMuted,
-            fontSize = 13.sp
+            fontSize = 14.sp
         )
     }
 }
 
-// ─── SCREEN: PAYMENT SUCCESS ────────────────────────────────────────────────
+// ─── SCREEN: PAYMENT APPROVED (VERIFIED BACKEND CONFIRMATION ONLY) ──────────
 
 @Composable
 fun PaymentSuccessScreen(
     session: CheckoutSession,
+    autoReturnSecondsLeft: Int? = null,
     onDone: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 48.dp, vertical = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(32.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .background(ColorWhite)
+            .padding(BigiSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        // Left Column: Official Logo, Checkmark, Status
-        Column(
+        Box(
             modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .size(72.dp)
+                .clip(CircleShape)
+                .background(ColorSuccess),
+            contentAlignment = Alignment.Center
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.logo),
-                    contentDescription = "Bigi Awasaana Logo",
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                )
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFFECFDF5))
-                        .border(2.dp, ColorSuccess, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "Success",
-                        tint = ColorSuccess,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "Payment Approved",
-                color = ColorCharcoal,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.ExtraBold
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "Visa ending in 4242 • Contactless",
-                color = ColorTextMuted,
-                fontSize = 13.sp
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "Approved",
+                tint = ColorWhite,
+                modifier = Modifier.size(42.dp)
             )
         }
 
-        // Right Column: Final Amount & Functional DONE Button
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+        Spacer(modifier = Modifier.height(BigiSpacing.md))
+
+        Text(
+            text = "Payment Approved",
+            color = ColorCharcoal,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Black
+        )
+
+        Spacer(modifier = Modifier.height(BigiSpacing.xs))
+
+        Text(
+            text = "\$${String.format(Locale.US, "%.2f", session.calculatedGrandTotalCents / 100.0)}",
+            color = ColorSuccess,
+            fontSize = 36.sp,
+            fontWeight = FontWeight.Black
+        )
+
+        if (session.calculatedTipCents > 0L) {
+            Text(
+                text = "Includes \$${String.format(Locale.US, "%.2f", session.calculatedTipCents / 100.0)} tip",
+                color = ColorTextMuted,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Spacer(modifier = Modifier.height(BigiSpacing.sm))
+
+        Text(
+            text = "Thank you",
+            color = ColorCharcoal,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(modifier = Modifier.height(BigiSpacing.lg))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.md),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(ColorLightGray)
-                    .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(6.dp))
-                    .padding(vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            if (autoReturnSecondsLeft != null && autoReturnSecondsLeft > 0) {
                 Text(
-                    text = "AMOUNT PAID",
+                    text = "Returning in ${autoReturnSecondsLeft}s",
                     color = ColorTextMuted,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "\$${String.format(Locale.US, "%.2f", session.calculatedGrandTotalCents / 100.0)}",
-                    color = ColorSuccess,
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Black
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(ColorEmberOrange)
-                    .clickable { onDone() },
-                contentAlignment = Alignment.Center
+            Button(
+                onClick = onDone,
+                colors = ButtonDefaults.buttonColors(containerColor = ColorOrangeAccessible),
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                modifier = Modifier.defaultMinSize(minWidth = 140.dp, minHeight = BigiSizes.TouchTargetMin)
             ) {
                 Text(
-                    text = "DONE",
+                    text = "Done",
                     color = ColorWhite,
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.sp
+                    fontWeight = FontWeight.Black
                 )
             }
         }
     }
 }
 
-// ─── SCREEN: PAYMENT FAILURE ────────────────────────────────────────────────
+// ─── SCREEN: PAYMENT FAILURE / VERIFICATION RETRY ───────────────────────────
 
 @Composable
 fun PaymentFailureScreen(
@@ -1752,227 +1490,124 @@ fun PaymentFailureScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
+            .background(ColorWhite)
+            .padding(BigiSpacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Box(
             modifier = Modifier
                 .size(72.dp)
-                .clip(RoundedCornerShape(36.dp))
-                .background(Color(0xFFFEF2F2))
-                .border(2.dp, ColorDestructive, RoundedCornerShape(36.dp)),
+                .clip(CircleShape)
+                .background(ColorDestructive),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Default.Close,
-                contentDescription = "Declined",
-                tint = ColorDestructive,
+                contentDescription = "Failed",
+                tint = ColorWhite,
                 modifier = Modifier.size(40.dp)
             )
         }
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(BigiSpacing.md))
 
         Text(
-            text = "Payment Declined",
+            text = if (session.paymentVerificationPending) "Verifying Payment" else "Payment Not Completed",
             color = ColorCharcoal,
             fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Black
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(BigiSpacing.xs))
 
         Text(
-            text = session.paymentErrorReason.ifEmpty { "Transaction was declined by card issuer." },
+            text = session.paymentErrorReason.ifEmpty { "Please try your card again or ask the cashier." },
             color = ColorTextMuted,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center
+            fontSize = 13.5.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.widthIn(max = 480.dp)
         )
 
-        Spacer(modifier = Modifier.height(36.dp))
+        Spacer(modifier = Modifier.height(BigiSpacing.lg))
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(ColorEmberOrange)
-                .clickable { onRetry() },
-            contentAlignment = Alignment.Center
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.md),
+            modifier = Modifier.widthIn(max = 460.dp)
         ) {
-            Text(
-                text = "TRY AGAIN",
-                color = ColorWhite,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(ColorLightGray)
-                .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(6.dp))
-                .clickable { onCancel() },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "CANCEL",
-                color = ColorCharcoal,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-// ─── SCREEN: RECEIPT SELECTION ──────────────────────────────────────────────
-
-@Composable
-fun ReceiptSelectionScreen(
-    onSelectReceipt: (ReceiptChoice, String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "How would you like your receipt?",
-            color = ColorCharcoal,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(28.dp))
-
-        listOf(
-            ReceiptChoice.SMS to "SMS Text Message",
-            ReceiptChoice.EMAIL to "Email Receipt",
-            ReceiptChoice.PRINT to "Print Paper Receipt",
-            ReceiptChoice.NONE to "No Receipt"
-        ).forEach { (choice, label) ->
-            Box(
+            OutlinedButton(
+                onClick = onCancel,
+                border = BorderStroke(1.dp, ColorCharcoal),
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(ColorLightGray)
-                    .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(6.dp))
-                    .clickable { onSelectReceipt(choice, "") },
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
+            ) {
+                Text(text = "Cancel", color = ColorCharcoal, fontWeight = FontWeight.Bold)
+            }
+
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(containerColor = ColorOrangeAccessible),
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                modifier = Modifier
+                    .weight(1.3f)
+                    .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
             ) {
                 Text(
-                    text = label,
-                    color = if (choice == ReceiptChoice.NONE) ColorTextMuted else ColorCharcoal,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
+                    text = if (session.paymentVerificationPending) "Verify Payment" else "Try Again",
+                    color = ColorWhite,
+                    fontWeight = FontWeight.Black
                 )
             }
-            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }
 
 // ─── SCREEN: DISCONNECTED ───────────────────────────────────────────────────
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun DisconnectedScreen() {
-    Column(
+fun DisconnectedScreen(onLongPressStaffLock: () -> Unit = {}) {
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+            .background(ColorWhite)
+            .padding(BigiSpacing.xl)
     ) {
-        Icon(
-            imageVector = Icons.Default.Warning,
-            contentDescription = "Warning",
-            tint = ColorDestructive,
-            modifier = Modifier.size(56.dp)
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Text(
-            text = "Connection Offline",
-            color = ColorCharcoal,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = "Reconnecting to cashier register network...",
-            color = ColorTextMuted,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-// ─── SCREEN: SESSION EXPIRED ────────────────────────────────────────────────
-
-@Composable
-fun SessionExpiredScreen(onReset: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = Icons.Default.Warning,
-            contentDescription = "Expired",
-            tint = ColorEmberOrange,
-            modifier = Modifier.size(56.dp)
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Text(
-            text = "Session Timed Out",
-            color = ColorCharcoal,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = "Checkout session expired after 8 minutes of inactivity to protect your order.",
-            color = ColorTextMuted,
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(32.dp))
-
         Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(ColorEmberOrange)
-                .clickable { onReset() },
-            contentAlignment = Alignment.Center
+                .align(Alignment.TopEnd)
+                .size(BigiSizes.TouchTargetMin)
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onLongPressStaffLock
+                )
         ) {
-            Text(
-                text = "RETURN TO WELCOME SCREEN",
-                color = ColorWhite,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = "Staff Lock Hold",
+                tint = ColorTextMuted,
+                modifier = Modifier.size(18.dp)
             )
+        }
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Icon(
+                imageVector = Icons.Default.Warning,
+                contentDescription = "Offline",
+                tint = ColorDestructive,
+                modifier = Modifier.size(56.dp)
+            )
+            Spacer(modifier = Modifier.height(BigiSpacing.md))
+            Text("Connection Offline", color = ColorCharcoal, fontSize = 20.sp, fontWeight = FontWeight.Black)
+            Spacer(modifier = Modifier.height(BigiSpacing.xs))
+            Text("Reconnecting...", color = ColorTextMuted, fontSize = 14.sp)
         }
     }
 }

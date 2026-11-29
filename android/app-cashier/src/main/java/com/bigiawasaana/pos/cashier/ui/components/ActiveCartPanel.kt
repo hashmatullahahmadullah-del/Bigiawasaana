@@ -1,5 +1,6 @@
 package com.bigiawasaana.pos.cashier.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,7 +31,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.bigiawasaana.pos.cashier.data.model.*
 import com.bigiawasaana.pos.cashier.ui.theme.*
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ActiveCartPanel(
     cartLines: List<CartLineItem>,
@@ -74,29 +78,27 @@ fun ActiveCartPanel(
             .fillMaxHeight()
             .border(width = 1.dp, color = BigiBorder)
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // TOP BAR: Order Type Dropdown + Compact Flat Guest Name Box (no internal vertical clipping)
+        Column(modifier = Modifier.fillMaxSize()) {
+            // TOP BAR: Order Type Dropdown + Compact Flat Guest Name Box
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(BigiLightGray)
                     .border(width = 1.dp, color = BigiBorder)
-                    .padding(horizontal = 8.dp, vertical = if (isCompactHeight) 4.dp else 6.dp)
+                    .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
             ) {
-                Box(modifier = Modifier.width(if (isCompactHeight) 114.dp else 128.dp)) {
+                Box(modifier = Modifier.width(if (isCompactHeight) 114.dp else 132.dp)) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(36.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .defaultMinSize(minHeight = 40.dp)
+                            .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                             .background(BigiSurface)
-                            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
+                            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
                             .clickable(enabled = !lockEdits) { orderTypeExpanded = true }
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs),
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Row(
@@ -110,7 +112,8 @@ fun ActiveCartPanel(
                                 fontSize = 12.sp,
                                 color = BigiTextPrimary,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Icon(
                                 imageVector = Icons.Default.ArrowDropDown,
@@ -127,12 +130,13 @@ fun ActiveCartPanel(
                         modifier = Modifier.background(BigiSurface)
                     ) {
                         OrderType.entries.forEach { type ->
+                            val isSelectedType = type == orderType
                             DropdownMenuItem(
                                 text = {
                                     Text(
                                         text = type.label,
-                                        fontWeight = if (type == orderType) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (type == orderType) BigiOrange else BigiTextPrimary,
+                                        fontWeight = if (isSelectedType) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (isSelectedType) BigiAccessibleOrange else BigiTextPrimary,
                                         fontSize = 13.sp
                                     )
                                 },
@@ -149,14 +153,14 @@ fun ActiveCartPanel(
                     contentAlignment = Alignment.CenterStart,
                     modifier = Modifier
                         .weight(1f)
-                        .height(36.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                         .background(BigiSurface)
-                        .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
-                        .padding(horizontal = 10.dp)
+                        .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
+                        .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
                 ) {
                     if (customerName.isEmpty()) {
-                        Text("Guest Name", fontSize = 12.sp, color = BigiMediumGray)
+                        Text("Guest Name", fontSize = 12.sp, color = BigiTextSecondary, maxLines = 1)
                     }
                     BasicTextField(
                         value = customerName,
@@ -174,59 +178,65 @@ fun ActiveCartPanel(
                 }
             }
 
-            // Customer Edit Request Alert / Payment Status Banners (Non-blocking flat strips)
+            // Customer Edit Request Alert / Payment Error Banners (Opaque solid white + thick border, no pastel fills)
             if (customerEditRequested && !isPaid) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(BigiOrangeLight)
-                        .border(width = 1.dp, color = BigiOrange)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .background(BigiAccessibleOrange)
+                        .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.xs)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = null,
-                        tint = BigiDarkOrange,
+                        tint = Color.White,
                         modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(BigiSpacing.xs))
                     Text(
                         text = "Customer requested an edit on Pixel 8a",
-                        color = BigiDarkOrange,
+                        color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 11.5.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
             if (paymentState == PaymentState.FAILED && !lastPaymentError.isNullOrBlank()) {
                 Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFFFEF2F2))
-                        .border(width = 1.dp, color = Color(0xFFFECACA))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .background(BigiSurface)
+                        .border(width = 2.dp, color = BigiRed)
+                        .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
                 ) {
                     Text(
                         text = lastPaymentError,
                         color = BigiRed,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(
+                    OutlinedButton(
                         onClick = onReconcilePayment,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        border = BorderStroke(1.dp, BigiAccessibleOrange),
+                        shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                        contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                     ) {
-                        Text("Reconcile", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = BigiDarkOrange)
+                        Text("Reconcile", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = BigiAccessibleOrange)
                     }
                 }
             }
 
-            // MIDDLE: Cart Items List (independently scrollable even with 10+ items)
+            // MIDDLE: Independently Scrollable Current Order List
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -235,23 +245,23 @@ fun ActiveCartPanel(
                 if (cartLines.isEmpty()) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize().padding(20.dp)
+                        modifier = Modifier.fillMaxSize().padding(BigiSpacing.lg)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(
                                 imageVector = Icons.Default.ShoppingCart,
                                 contentDescription = null,
-                                tint = BigiOrange.copy(alpha = 0.7f),
+                                tint = BigiOrange,
                                 modifier = Modifier.size(44.dp)
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
+                            Spacer(modifier = Modifier.height(BigiSpacing.sm))
                             Text(
                                 text = "Ticket is empty",
                                 color = BigiTextPrimary,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 15.sp
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(BigiSpacing.xs))
                             Text(
                                 text = "Tap any dish to add it to this order",
                                 color = BigiTextSecondary,
@@ -268,44 +278,56 @@ fun ActiveCartPanel(
                                 .fillMaxWidth()
                                 .background(BigiLightGray)
                                 .border(width = 1.dp, color = BigiBorder)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
                         ) {
                             Text(
-                                text = "TICKET (${cartLines.sumOf { it.quantity }} ITEMS)",
-                                fontWeight = FontWeight.Bold,
+                                text = "CURRENT ORDER (${cartLines.sumOf { it.quantity }})",
+                                fontWeight = FontWeight.Black,
                                 fontSize = 11.5.sp,
-                                color = BigiTextSecondary
+                                color = BigiTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (!lockEdits) {
-                                    Text(
-                                        text = "HOLD",
-                                        color = BigiTextPrimary,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.5.sp,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(3.dp))
-                                            .clickable { onHoldOrder() }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    )
-                                    Text(
-                                        text = "CLEAR",
-                                        color = BigiRed,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 11.5.sp,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(3.dp))
-                                            .clickable { onClearCart() }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    )
+                            if (!lockEdits) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = onHoldOrder,
+                                        border = BorderStroke(1.dp, BigiBorder),
+                                        shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = BigiSurface,
+                                            contentColor = BigiTextPrimary
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                                    ) {
+                                        Text("HOLD", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                                    }
+                                    OutlinedButton(
+                                        onClick = onClearCart,
+                                        border = BorderStroke(1.dp, BigiRed),
+                                        shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                                        colors = ButtonDefaults.outlinedButtonColors(
+                                            containerColor = BigiSurface,
+                                            contentColor = BigiRed
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                                    ) {
+                                        Text("CLEAR", fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                                    }
                                 }
                             }
                         }
 
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(BigiSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
                         ) {
                             items(
                                 items = cartLines,
@@ -324,34 +346,32 @@ fun ActiveCartPanel(
                 }
             }
 
-            // BOTTOM SECTION: Promotion Approval + Financial Breakdown + Payment Controls
+            // BOTTOM SECTION: Permanently Visible Financial Summary + Payment Actions
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(BigiSurface)
                     .border(width = 1.dp, color = BigiBorder)
-                    .padding(horizontal = 10.dp, vertical = if (isCompactHeight) 5.dp else 8.dp)
+                    .padding(horizontal = BigiSpacing.md, vertical = if (isCompactHeight) BigiSpacing.xs else BigiSpacing.sm)
             ) {
-                if (pendingPromotion != null && pendingPromotion.status == "PENDING_APPROVAL") {
+                if (!isPaid && pendingPromotion != null && pendingPromotion.status == "PENDING_APPROVAL") {
                     PromotionApprovalBanner(
                         promotion = pendingPromotion,
                         onApprove = onApprovePromotion,
                         onReject = onRejectPromotion,
-                        modifier = Modifier.padding(bottom = if (isCompactHeight) 4.dp else 8.dp)
+                        modifier = Modifier.padding(bottom = BigiSpacing.xs)
                     )
                 }
 
-                // Clear Server-Parity Financial Breakdown (Subtotal, Discount, Tax 10.25%, Tip, Grand Total)
                 if (isCompactHeight) {
-                    // Compact horizontal summary for 412dp Pixel 8a Landscape height so cart items stay prominently scrollable
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 5.dp)
+                            .padding(bottom = BigiSpacing.xs)
                     ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = BigiSpacing.sm)) {
                             Text(
                                 text = "Sub $${"%.2f".format(financials.baseSubtotal)} • Tax $${"%.2f".format(financials.salesTax)}",
                                 fontSize = 11.5.sp,
@@ -371,8 +391,9 @@ fun ActiveCartPanel(
                                     text = tipAndDiscParts.joinToString(" • "),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (customerTipAmount > 0.0) BigiOrange else BigiGreen,
-                                    maxLines = 1
+                                    color = if (customerTipAmount > 0.0) BigiAccessibleOrange else BigiGreen,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -382,22 +403,26 @@ fun ActiveCartPanel(
                                 text = if (isPaid) "PAID " else "TOTAL ",
                                 fontWeight = FontWeight.Black,
                                 fontSize = 13.sp,
-                                color = BigiTextPrimary
+                                color = BigiTextPrimary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                             Text(
                                 text = "$${"%.2f".format(financials.grandTotal)}",
                                 fontWeight = FontWeight.Black,
                                 fontSize = 19.sp,
-                                color = if (isPaid) BigiGreen else BigiDarkOrange
+                                color = if (isPaid) BigiGreen else BigiAccessibleOrange,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 } else {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .padding(bottom = BigiSpacing.sm)
                     ) {
                         FinancialRow("Subtotal", financials.baseSubtotal)
                         if (financials.discountAmount > 0.0) {
@@ -411,10 +436,10 @@ fun ActiveCartPanel(
                             FinancialRow(
                                 label = "Customer Tip$tipSuffix",
                                 amount = customerTipAmount,
-                                textColor = if (customerTipAmount > 0.0) BigiOrange else BigiTextSecondary
+                                textColor = if (customerTipAmount > 0.0) BigiAccessibleOrange else BigiTextSecondary
                             )
                         }
-                        HorizontalDivider(color = BigiBorder, modifier = Modifier.padding(vertical = 3.dp))
+                        HorizontalDivider(color = BigiBorder, modifier = Modifier.padding(vertical = 2.dp))
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
@@ -430,7 +455,9 @@ fun ActiveCartPanel(
                                 text = "$${"%.2f".format(financials.grandTotal)}",
                                 fontWeight = FontWeight.Black,
                                 fontSize = 22.sp,
-                                color = if (isPaid) BigiGreen else BigiDarkOrange
+                                color = if (isPaid) BigiGreen else BigiAccessibleOrange,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -450,109 +477,116 @@ fun ActiveCartPanel(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(bottom = 6.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(BigiOrangeLight)
-                                .border(width = 1.dp, color = BigiOrange, shape = RoundedCornerShape(4.dp))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .padding(bottom = BigiSpacing.xs)
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(BigiSurface)
+                                .border(width = 2.dp, color = BigiAccessibleOrange, shape = RoundedCornerShape(BigiSizes.RadiusSm))
+                                .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
                         ) {
                             Text(
                                 text = paymentState.label,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = BigiDarkOrange,
+                                color = BigiAccessibleOrange,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs)) {
                                 if (paymentState != PaymentState.PAYMENT_PROCESSING) {
                                     TextButton(
                                         onClick = onCancelPixelCheckout,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                        contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 2.dp),
+                                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                                     ) {
-                                        Text("Cancel", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BigiRed)
+                                        Text("Cancel", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BigiRed)
                                     }
                                 }
                                 TextButton(
                                     onClick = onReconcilePayment,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 2.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                                 ) {
-                                    Text("Reconcile", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BigiCharcoal)
+                                    Text("Reconcile", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BigiCharcoal)
                                 }
                             }
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        val chargeEnabled = cartLines.isNotEmpty() && !isChargingOnPixel && paymentState != PaymentState.PAYMENT_PROCESSING
                         Button(
                             onClick = onChargeOnPixel,
-                            enabled = cartLines.isNotEmpty() && !isChargingOnPixel && paymentState != PaymentState.PAYMENT_PROCESSING,
+                            enabled = chargeEnabled,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = BigiOrange,
-                                disabledContainerColor = BigiMediumGray.copy(alpha = 0.35f)
+                                containerColor = BigiAccessibleOrange,
+                                contentColor = Color.White,
+                                disabledContainerColor = BigiDisabledBg,
+                                disabledContentColor = BigiDisabledText
                             ),
-                            shape = RoundedCornerShape(4.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs),
                             modifier = Modifier
                                 .weight(1.45f)
-                                .height(48.dp)
+                                .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Default.Smartphone,
                                     contentDescription = null,
-                                    tint = Color.White,
                                     modifier = Modifier.size(17.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(BigiSpacing.xs))
                                 Text(
                                     text = if (isChargingOnPixel && cartLines.isNotEmpty()) "Waiting..." else "Charge Pixel 8a",
                                     fontWeight = FontWeight.Black,
                                     fontSize = 13.5.sp,
-                                    color = Color.White,
                                     maxLines = 1,
                                     softWrap = false
                                 )
                                 if (!isChargingOnPixel) {
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(BigiSpacing.xs))
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                         contentDescription = null,
-                                        tint = Color.White,
                                         modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
                         }
 
+                        val cashEnabled = cartLines.isNotEmpty() && paymentState != PaymentState.PAYMENT_PROCESSING
                         Button(
                             onClick = onOpenCashTender,
-                            enabled = cartLines.isNotEmpty() && paymentState != PaymentState.PAYMENT_PROCESSING,
+                            enabled = cashEnabled,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = BigiCharcoal,
-                                disabledContainerColor = BigiLightGray
+                                contentColor = Color.White,
+                                disabledContainerColor = BigiDisabledBg,
+                                disabledContentColor = BigiDisabledText
                             ),
-                            shape = RoundedCornerShape(4.dp),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs),
                             modifier = Modifier
-                                .weight(0.95f)
-                                .height(48.dp)
+                                .weight(0.9f)
+                                .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Default.Payments,
                                     contentDescription = null,
-                                    tint = Color.White,
                                     modifier = Modifier.size(17.dp)
                                 )
-                                Spacer(modifier = Modifier.width(5.dp))
+                                Spacer(modifier = Modifier.width(BigiSpacing.xs))
                                 Text(
                                     text = "Cash",
                                     fontWeight = FontWeight.Black,
                                     fontSize = 13.5.sp,
-                                    color = Color.White
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -560,10 +594,17 @@ fun ActiveCartPanel(
                         OutlinedButton(
                             onClick = onClearCart,
                             enabled = cartLines.isNotEmpty() && paymentState != PaymentState.PAYMENT_PROCESSING,
-                            shape = RoundedCornerShape(4.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = BigiRed),
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            border = BorderStroke(
+                                1.dp,
+                                if (cartLines.isNotEmpty() && paymentState != PaymentState.PAYMENT_PROCESSING) BigiRed else BigiBorder
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = BigiRed,
+                                disabledContentColor = BigiDisabledText
+                            ),
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(BigiSizes.TouchTargetMin)
                         ) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = "Clear", modifier = Modifier.size(20.dp))
                         }
@@ -574,6 +615,7 @@ fun ActiveCartPanel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CartLineItemRow(
     line: CartLineItem,
@@ -584,17 +626,20 @@ fun CartLineItemRow(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val variantMods = line.modifiers.filter { it.isVariant }
+    val addonMods = line.modifiers.filter { !it.isVariant }
+
     Surface(
         color = BigiSurface,
-        shape = RoundedCornerShape(4.dp),
+        shape = RoundedCornerShape(BigiSizes.RadiusSm),
         modifier = modifier
             .fillMaxWidth()
-            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
+            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
             .clickable(enabled = enabled && !line.isPromotionalReward, onClick = onEdit)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(BigiSpacing.sm)
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Top Line: Photo + Title/Unit Price + 48dp Remove Button
+        Column(verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs)) {
+            // Top Line: Thumbnail + Title & Unit Price + Explicit 48dp Edit & Remove Controls
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
@@ -602,22 +647,22 @@ fun CartLineItemRow(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                         .background(BigiLightGray)
-                        .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
+                        .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Fastfood,
                         contentDescription = null,
-                        tint = BigiMediumGray,
-                        modifier = Modifier.size(18.dp)
+                        tint = BigiTextSecondary,
+                        modifier = Modifier.size(20.dp)
                     )
                     if (line.img.isNotBlank()) {
                         AsyncImage(
                             model = ImageRequest.Builder(context)
                                 .data(line.img)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build(),
                             contentDescription = line.name,
                             contentScale = ContentScale.Crop,
@@ -626,7 +671,7 @@ fun CartLineItemRow(
                     }
                 }
 
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(BigiSpacing.sm))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -637,77 +682,100 @@ fun CartLineItemRow(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = if (line.isPromotionalReward) "FREE PROMO" else "$${"%.2f".format(line.unitPrice)} each",
-                            fontSize = 11.5.sp,
-                            fontWeight = if (line.isPromotionalReward) FontWeight.Bold else FontWeight.Normal,
-                            color = if (line.isPromotionalReward) BigiGreen else BigiTextSecondary
+                    Text(
+                        text = if (line.isPromotionalReward) "FREE PROMO" else "$${"%.2f".format(line.unitPrice)} each",
+                        fontSize = 12.sp,
+                        fontWeight = if (line.isPromotionalReward) FontWeight.Bold else FontWeight.Medium,
+                        color = if (line.isPromotionalReward) BigiGreen else BigiTextSecondary,
+                        maxLines = 1
+                    )
+                }
+
+                if (enabled && !line.isPromotionalReward) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.size(BigiSizes.TouchTargetMin)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Edit item",
+                            tint = BigiAccessibleOrange,
+                            modifier = Modifier.size(20.dp)
                         )
-                        if (enabled && !line.isPromotionalReward) {
-                            Text(
-                                text = "Edit",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BigiDarkOrange
-                            )
-                        }
                     }
                 }
 
                 IconButton(
                     onClick = onRemove,
                     enabled = enabled,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier.size(BigiSizes.TouchTargetMin)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Remove item",
-                        tint = BigiMediumGray,
+                        tint = BigiRed,
                         modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            // Modifiers & Kitchen Notes Badges
-            if (line.modifiers.isNotEmpty() || line.notes.isNotBlank()) {
+            // Selected Variant & Modifier Summary (Wraps cleanly without horizontal clipping)
+            if (variantMods.isNotEmpty() || addonMods.isNotEmpty() || line.notes.isNotBlank()) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 50.dp)
+                        .padding(start = 56.dp)
                 ) {
-                    line.modifiers.forEach { mod ->
-                        val modText = when {
-                            mod.isVariant && mod.priceMode == "replacement" && mod.price > 0 ->
-                                "${mod.name} ($${"%.2f".format(mod.price)})"
-                            mod.price > 0 -> "${mod.name} (+$${"%.2f".format(mod.price)})"
-                            else -> mod.name
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(if (mod.isVariant) BigiOrangeLight else BigiLightGray)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (mod.isVariant) BigiOrange.copy(alpha = 0.45f) else BigiBorder,
-                                    shape = RoundedCornerShape(3.dp)
-                                )
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                    if (variantMods.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                            verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs)
                         ) {
-                            Text(
-                                text = modText,
-                                fontSize = 11.sp,
-                                color = if (mod.isVariant) BigiDarkOrange else BigiTextSecondary,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            variantMods.forEach { mod ->
+                                val label = if (mod.priceMode == "replacement" && mod.price > 0) {
+                                    "${mod.name} ($${"%.2f".format(mod.price)})"
+                                } else if (mod.price > 0) {
+                                    "${mod.name} (+$${"%.2f".format(mod.price)})"
+                                } else mod.name
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                        .background(BigiCharcoal)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
+
+                    if (addonMods.isNotEmpty()) {
+                        val summary = addonMods.joinToString(", ") { mod ->
+                            if (mod.price > 0) "${mod.name} (+$${"%.2f".format(mod.price)})" else mod.name
+                        }
+                        Text(
+                            text = "Mods: $summary",
+                            fontSize = 11.5.sp,
+                            color = BigiTextSecondary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     if (line.notes.isNotBlank()) {
                         Text(
                             text = "Note: ${line.notes}",
-                            fontSize = 11.sp,
-                            color = BigiTextSecondary,
+                            fontSize = 11.5.sp,
+                            color = BigiAccessibleOrange,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -715,7 +783,7 @@ fun CartLineItemRow(
                 }
             }
 
-            // Bottom Line: Large 48dp Accessible Quantity Stepper [-] [qty] [+] + Line Total
+            // Bottom Line: Accessible 48dp [-] [qty] [+] Stepper + Non-truncated Line Total
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -724,14 +792,14 @@ fun CartLineItemRow(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                         .background(BigiLightGray)
-                        .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(4.dp))
+                        .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
                 ) {
                     IconButton(
                         onClick = { onQuantityChanged(-1) },
                         enabled = enabled,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(BigiSizes.TouchTargetMin)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Remove,
@@ -743,14 +811,14 @@ fun CartLineItemRow(
                     Text(
                         text = "${line.quantity}",
                         fontWeight = FontWeight.Black,
-                        fontSize = 14.5.sp,
+                        fontSize = 15.sp,
                         color = BigiTextPrimary,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                        modifier = Modifier.padding(horizontal = BigiSpacing.sm)
                     )
                     IconButton(
                         onClick = { onQuantityChanged(1) },
                         enabled = enabled && !line.isPromotionalReward,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(BigiSizes.TouchTargetMin)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
@@ -764,8 +832,10 @@ fun CartLineItemRow(
                 Text(
                     text = "$${"%.2f".format(line.lineTotal)}",
                     fontWeight = FontWeight.Black,
-                    fontSize = 15.5.sp,
-                    color = BigiTextPrimary
+                    fontSize = 16.sp,
+                    color = BigiTextPrimary,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -782,12 +852,21 @@ private fun FinancialRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Text(text = label, fontSize = 12.5.sp, color = textColor)
         Text(
-            text = (if (amount < 0) "-$${"%.2f".format(-amount)}" else "$${"%.2f".format(amount)}"),
+            text = label,
+            fontSize = 12.5.sp,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(end = BigiSpacing.sm)
+        )
+        Text(
+            text = if (amount < 0) "-$${"%.2f".format(-amount)}" else "$${"%.2f".format(amount)}",
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Bold,
-            color = textColor
+            color = textColor,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

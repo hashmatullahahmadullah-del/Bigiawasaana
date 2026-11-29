@@ -1,45 +1,28 @@
 package com.bigiawasaana.pos.customer.theme
 
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
+import com.bigiawasaana.pos.design.BigiFlatTheme
+import com.bigiawasaana.pos.design.BigiPalette
 
-// Bigi Awasaana Modern Flat UI Brand Colors (White & Orange)
-val ColorWhite = Color(0xFFFFFFFF)
-val ColorLightGray = Color(0xFFF3F4F6)
-val ColorSurfaceBorder = Color(0xFFE5E7EB)
-val ColorCharcoal = Color(0xFF111827)
-val ColorTextMuted = Color(0xFF4B5563)
-val ColorEmberOrange = Color(0xFFF97316)
-val ColorEmberOrangeDark = Color(0xFFEA580C)
-val ColorSuccess = Color(0xFF059669)
-val ColorDestructive = Color(0xFFEF4444)
+// Shared Bigi Awasaana Flat UI Design System Tokens
+val ColorWhite = BigiPalette.Background
+val ColorLightGray = BigiPalette.SurfaceMuted
+val ColorSurfaceBorder = BigiPalette.Border
+val ColorCharcoal = BigiPalette.TextPrimary
+val ColorTextMuted = BigiPalette.TextSecondary
+val ColorEmberOrange = BigiPalette.BrandOrange
+val ColorEmberOrangeDark = BigiPalette.StrongOrange
+val ColorOrangeAccessible = BigiPalette.AccessibleOrange
+val ColorSuccess = BigiPalette.Success
+val ColorDestructive = BigiPalette.Error
+val ColorWarning = BigiPalette.Warning
 
-// Color aliases for backward compatibility with existing screen components
-val ColorBlack = Color(0xFF111827)
-val ColorSurface = Color(0xFFFFFFFF)
-
-private val LightColorScheme = lightColorScheme(
-    primary = ColorEmberOrange,
-    onPrimary = ColorWhite,
-    primaryContainer = ColorLightGray,
-    onPrimaryContainer = ColorCharcoal,
-    background = ColorWhite,
-    onBackground = ColorCharcoal,
-    surface = ColorWhite,
-    onSurface = ColorCharcoal,
-    outline = ColorSurfaceBorder,
-    error = ColorDestructive,
-    onError = ColorWhite
-)
+val ColorBlack = BigiPalette.TextPrimary
+val ColorSurface = BigiPalette.Surface
 
 @Composable
 fun BigiAwasaanaCustomerTerminalTheme(
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = LightColorScheme,
-        content = content
-    )
+    BigiFlatTheme(content = content)
 }

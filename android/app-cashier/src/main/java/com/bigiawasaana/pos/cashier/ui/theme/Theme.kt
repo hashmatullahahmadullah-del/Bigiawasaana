@@ -1,48 +1,11 @@
 package com.bigiawasaana.pos.cashier.ui.theme
 
-import android.app.Activity
-import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
-
-private val LightColorScheme = lightColorScheme(
-    primary = BigiOrange,
-    onPrimary = Color.White,
-    primaryContainer = BigiOrangeLight,
-    onPrimaryContainer = BigiDarkOrange,
-    secondary = BigiCharcoal,
-    onSecondary = Color.White,
-    background = BigiLightGray,
-    onBackground = BigiTextPrimary,
-    surface = BigiSurface,
-    onSurface = BigiTextPrimary,
-    surfaceVariant = BigiLightGray,
-    onSurfaceVariant = BigiTextSecondary,
-    outline = BigiBorder,
-    outlineVariant = BigiBorder
-)
+import com.bigiawasaana.pos.design.BigiFlatTheme
 
 @Composable
 fun BigiCashierTheme(
     content: @Composable () -> Unit
 ) {
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                @Suppress("DEPRECATION")
-                window.statusBarColor = Color.White.toArgb()
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
-            }
-        }
-    }
-    MaterialTheme(
-        colorScheme = LightColorScheme,
-        content = content
-    )
+    BigiFlatTheme(content = content)
 }

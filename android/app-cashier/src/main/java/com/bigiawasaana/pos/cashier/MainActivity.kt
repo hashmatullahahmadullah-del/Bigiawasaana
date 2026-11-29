@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.ExitToApp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.*
@@ -29,14 +34,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import com.bigiawasaana.pos.cashier.data.model.PosRegisterTab
 import com.bigiawasaana.pos.cashier.ui.components.*
 import com.bigiawasaana.pos.cashier.ui.theme.*
 import com.bigiawasaana.pos.cashier.util.PosOrderNotificationHelper
 import com.bigiawasaana.pos.cashier.viewmodel.CashierRegisterViewModel
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
+import com.bigiawasaana.pos.design.ImmersiveFullscreenHelper
+import com.bigiawasaana.pos.design.MaintainImmersiveFullscreen
+import com.bigiawasaana.pos.design.safeCutoutPadding
+import com.bigiawasaana.pos.design.safeHorizontalBottomCutoutPadding
+import com.bigiawasaana.pos.design.safeTopHorizontalCutoutPadding
 
 class MainActivity : ComponentActivity() {
 
@@ -47,14 +61,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ImmersiveFullscreenHelper.applyWindowFullscreen(window, fullscreen = true)
         requestNotificationPermissionIfNeeded()
         handleNotificationIntent(intent)
 
         setContent {
+            var isFullscreenEnabled by rememberSaveable { mutableStateOf(true) }
+            var showStaffControlDialog by rememberSaveable { mutableStateOf(false) }
+
+            MaintainImmersiveFullscreen(enabled = isFullscreenEnabled)
+
             BigiCashierTheme {
                 val uiState by viewModel.uiState.collectAsState()
 
                 Scaffold(
+                    containerColor = BigiLightGray,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     topBar = {
                         TopToolbar(
                             currentTab = uiState.currentTab,
@@ -62,7 +84,10 @@ class MainActivity : ComponentActivity() {
                             isPixelConnected = uiState.isPixelConnected,
                             syncState = uiState.syncState,
                             heldCount = uiState.heldDrafts.size,
-                            unreadOrderCount = uiState.unreadOrderCount
+                            unreadOrderCount = uiState.unreadOrderCount,
+                            isFullscreen = isFullscreenEnabled,
+                            onOpenStaffControls = { showStaffControlDialog = true },
+                            modifier = Modifier.safeTopHorizontalCutoutPadding()
                         )
                     },
                     snackbarHost = {
@@ -70,15 +95,24 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(bottom = 16.dp),
+                                    .safeHorizontalBottomCutoutPadding()
+                                    .padding(bottom = BigiSpacing.lg),
                                 contentAlignment = Alignment.BottomCenter
                             ) {
-                                Snackbar(
-                                    containerColor = BigiCharcoal,
-                                    contentColor = Color.White,
-                                    modifier = Modifier.padding(16.dp)
+                                Surface(
+                                    color = BigiCharcoal,
+                                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                                    modifier = Modifier
+                                        .padding(horizontal = BigiSpacing.lg)
+                                        .border(1.dp, BigiBorderDark, RoundedCornerShape(BigiSizes.RadiusSm))
                                 ) {
-                                    Text(text = msg)
+                                    Text(
+                                        text = msg,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(horizontal = BigiSpacing.lg, vertical = BigiSpacing.md)
+                                    )
                                 }
                             }
                         }
@@ -88,60 +122,56 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
-                            .navigationBarsPadding()
+                            .safeHorizontalBottomCutoutPadding()
                             .background(BigiLightGray)
                     ) {
-                        // Incoming Online Order Alert Banner (Non-blocking flat amber alert)
+                        // Incoming Online Order Alert Banner (Opaque solid border + accessible contrast)
                         uiState.activeNewOrderAlert?.let { alertOrder ->
                             Row(
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(Color(0xFFFFFBEB))
-                                    .border(width = 1.dp, color = Color(0xFFFDE68A))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .background(BigiSurface)
+                                    .border(width = 2.dp, color = BigiAccessibleOrange)
+                                    .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.sm)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = null,
+                                    tint = BigiAccessibleOrange,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                val num = alertOrder.displayNumber.ifBlank { alertOrder.orderId.takeLast(6).uppercase() }
+                                Text(
+                                    text = "NEW ${alertOrder.orderType.uppercase()} #$num • ${alertOrder.customerName} ($${"%.2f".format(alertOrder.grandTotal)})",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = BigiTextPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
+                                )
+
+                                Button(
+                                    onClick = { viewModel.openOrderFromNotification(alertOrder.orderId) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = BigiAccessibleOrange),
+                                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                                    contentPadding = PaddingValues(horizontal = BigiSpacing.md, vertical = 0.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Notifications,
-                                        contentDescription = null,
-                                        tint = Color(0xFFB45309),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    val num = alertOrder.displayNumber.ifBlank { alertOrder.orderId.takeLast(6).uppercase() }
-                                    Text(
-                                        text = "NEW ${alertOrder.orderType.uppercase()} ORDER #$num • ${alertOrder.customerName} ($${"%.2f".format(alertOrder.grandTotal)})",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp,
-                                        color = Color(0xFF92400E)
-                                    )
+                                    Text(text = "View", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 }
 
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Button(
-                                        onClick = { viewModel.openOrderFromNotification(alertOrder.orderId) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = BigiDarkOrange),
-                                        shape = RoundedCornerShape(4.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(38.dp)
-                                    ) {
-                                        Text(text = "View", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = { viewModel.dismissNewOrderAlert() },
-                                        shape = RoundedCornerShape(4.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF92400E)),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                        modifier = Modifier.height(38.dp)
-                                    ) {
-                                        Text(text = "Dismiss", fontSize = 12.sp)
-                                    }
+                                OutlinedButton(
+                                    onClick = { viewModel.dismissNewOrderAlert() },
+                                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                                    border = BorderStroke(1.dp, BigiBorderDark),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BigiTextPrimary),
+                                    contentPadding = PaddingValues(horizontal = BigiSpacing.md, vertical = 0.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
+                                ) {
+                                    Text(text = "Dismiss", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -185,7 +215,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 PosRegisterTab.DIAGNOSTICS -> {
                                     DiagnosticsScreen(
-                                        registerId = "reg_pixel8a_01",
+                                        registerId = "reg_chromebook_01",
                                         pairedDeviceId = uiState.pairedDeviceId,
                                         activeSessionId = uiState.activeSessionId,
                                         isPixelConnected = uiState.isPixelConnected,
@@ -215,6 +245,21 @@ class MainActivity : ComponentActivity() {
                                     onCashReceivedChanged = { viewModel.updateCashReceived(it) },
                                     onCompleteCashPayment = { viewModel.executeCashPayment() },
                                     onDismiss = { viewModel.closeCashTenderModal() }
+                                )
+                            }
+
+                            if (showStaffControlDialog) {
+                                CashierStaffControlDialog(
+                                    isFullscreen = isFullscreenEnabled,
+                                    onToggleFullscreen = {
+                                        isFullscreenEnabled = !isFullscreenEnabled
+                                        showStaffControlDialog = false
+                                    },
+                                    onExitCashierApp = {
+                                        showStaffControlDialog = false
+                                        finishAffinity()
+                                    },
+                                    onDismiss = { showStaffControlDialog = false }
                                 )
                             }
                         }
@@ -262,6 +307,99 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun CashierStaffControlDialog(
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit,
+    onExitCashierApp: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            color = BigiSurface,
+            shape = RoundedCornerShape(BigiSizes.RadiusMd),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, BigiBorderDark, RoundedCornerShape(BigiSizes.RadiusMd))
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(BigiSpacing.md),
+                modifier = Modifier.padding(BigiSpacing.lg)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Employee Display Controls",
+                        fontWeight = FontWeight.Black,
+                        fontSize = 17.sp,
+                        color = BigiTextPrimary
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(BigiSizes.TouchTargetMin)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = BigiTextSecondary)
+                    }
+                }
+
+                Text(
+                    text = "Manage register fullscreen display or close the Cashier application.",
+                    fontSize = 13.sp,
+                    color = BigiTextSecondary
+                )
+
+                Button(
+                    onClick = onToggleFullscreen,
+                    colors = ButtonDefaults.buttonColors(containerColor = BigiAccessibleOrange),
+                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = BigiSizes.ActionButtonHeight)
+                ) {
+                    Icon(
+                        imageVector = if (isFullscreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(BigiSpacing.sm))
+                    Text(
+                        text = if (isFullscreen) "Exit Fullscreen Mode" else "Enter Fullscreen Mode",
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        fontSize = 14.sp
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onExitCashierApp,
+                    border = BorderStroke(1.5.dp, BigiRed),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BigiRed),
+                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = BigiSizes.SecondaryButtonHeight)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ExitToApp,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(BigiSpacing.sm))
+                    Text(
+                        text = "Exit Cashier Application",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun RegisterScreen(
     uiState: com.bigiawasaana.pos.cashier.viewmodel.CashierUiState,
     viewModel: CashierRegisterViewModel,
@@ -272,11 +410,10 @@ fun RegisterScreen(
     var showPortraitCart by rememberSaveable { mutableStateOf(false) }
 
     if (isLandscape) {
-        // Landscape Mode: 58% Catalog (2 columns) / 42% Active Cart
         Row(modifier = modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
-                    .weight(0.58f)
+                    .weight(0.56f)
                     .fillMaxHeight()
             ) {
                 CategoryFilterBar(
@@ -326,34 +463,34 @@ fun RegisterScreen(
                 onRejectPromotion = { viewModel.rejectPromotion() },
                 onStartNewTicket = { viewModel.startNewTicket() },
                 modifier = Modifier
-                    .weight(0.42f)
+                    .weight(0.44f)
                     .fillMaxHeight()
             )
         }
     } else {
-        // Portrait Mode: Adaptive Full-Width Catalog + Toggleable Full-Screen Cart Sheet
         if (showPortraitCart) {
             Column(modifier = modifier.fillMaxSize()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
                         .background(BigiSurface)
                         .border(width = 1.dp, color = BigiBorder)
                         .clickable { showPortraitCart = false }
-                        .padding(horizontal = 14.dp, vertical = 14.dp)
+                        .padding(horizontal = BigiSpacing.md, vertical = BigiSpacing.sm)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = BigiOrange,
+                        tint = BigiAccessibleOrange,
                         modifier = Modifier.size(20.dp)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(BigiSpacing.sm))
                     Text(
                         text = "BACK TO CATALOG",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         color = BigiTextPrimary
                     )
                 }
@@ -419,29 +556,34 @@ fun RegisterScreen(
                     color = if (uiState.isPaid) BigiGreen else BigiCharcoal,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(54.dp)
+                        .defaultMinSize(minHeight = 56.dp)
                         .clickable { showPortraitCart = true }
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp)
+                            .fillMaxWidth()
+                            .padding(horizontal = BigiSpacing.lg, vertical = BigiSpacing.md)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = BigiSpacing.sm)
+                        ) {
                             Icon(
                                 imageVector = Icons.Default.ShoppingCart,
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(BigiSpacing.sm))
                             Text(
                                 text = if (uiState.isPaid) "ORDER #${uiState.completedOrderId ?: ""} PAID" else "$totalItems ITEMS",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 13.sp,
-                                color = Color.White
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -450,22 +592,36 @@ fun RegisterScreen(
                                 text = "$${"%.2f".format(uiState.financials.grandTotal)}",
                                 fontWeight = FontWeight.Black,
                                 fontSize = 16.sp,
-                                color = if (uiState.isPaid) Color.White else BigiOrange
+                                color = Color.White,
+                                maxLines = 1,
+                                softWrap = false
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (uiState.isPaid) "RECEIPT" else "VIEW CART",
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.sp,
-                                color = Color.White
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(15.dp)
-                            )
+                            Spacer(modifier = Modifier.width(BigiSpacing.sm))
+                            Surface(
+                                color = if (uiState.isPaid) Color.White else BigiAccessibleOrange,
+                                shape = RoundedCornerShape(BigiSizes.RadiusSm)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
+                                ) {
+                                    Text(
+                                        text = if (uiState.isPaid) "RECEIPT" else "VIEW CART",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        color = if (uiState.isPaid) BigiGreen else Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Spacer(modifier = Modifier.width(BigiSpacing.xs))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        tint = if (uiState.isPaid) BigiGreen else Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }

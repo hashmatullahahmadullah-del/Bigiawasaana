@@ -3,10 +3,10 @@ package com.bigiawasaana.pos.customer.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.bigiawasaana.pos.customer.model.*
-import com.bigiawasaana.pos.customer.sync.PaymentTapResult
 import com.bigiawasaana.pos.customer.sdk.SimulatedSquarePaymentsSdkBridge
 import com.bigiawasaana.pos.customer.sdk.SquarePaymentResult
 import com.bigiawasaana.pos.customer.sdk.SquarePaymentsSdkBridge
+import com.bigiawasaana.pos.customer.sync.PaymentTapResult
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,11 +17,13 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
 
 /**
- * BIGI AWASAANA CUSTOMER TERMINAL — VIEWMODEL & STATE ENGINE
- * Build 11: Promotional Pre-Payment Offer, In-Place Tip Selection, and One-Screen Checkout
+ * BIGI AWASAANA CUSTOMER TERMINAL — VIEWMODEL & STATE ENGINE (V2)
+ * Unified Checkout Flow:
+ * IDLE -> OPTIONAL PROMOTION -> ORDER + TIP + PAY -> SQUARE PAYMENT -> PAYMENT APPROVED -> IDLE
  */
 class CustomerTerminalViewModel(
-    val paymentSdkBridge: SquarePaymentsSdkBridge = SimulatedSquarePaymentsSdkBridge()
+    val paymentSdkBridge: SquarePaymentsSdkBridge = SimulatedSquarePaymentsSdkBridge(),
+    val autoReturnDelaySeconds: Int = 5
 ) : ViewModel() {
 
     private val _screenState = MutableStateFlow(ScreenState.WELCOME_IDLE)
@@ -45,6 +47,12 @@ class CustomerTerminalViewModel(
     private val _remainingSeconds = MutableStateFlow(480) // 8 min TTL
     val remainingSeconds: StateFlow<Int> = _remainingSeconds.asStateFlow()
 
+    private val _autoReturnSecondsLeft = MutableStateFlow<Int?>(null)
+    val autoReturnSecondsLeft: StateFlow<Int?> = _autoReturnSecondsLeft.asStateFlow()
+
+    private val _customTipWarning = MutableStateFlow<String?>(null)
+    val customTipWarning: StateFlow<String?> = _customTipWarning.asStateFlow()
+
     private val _lastPaymentResult = MutableStateFlow<SquarePaymentResult?>(null)
     val lastPaymentResult: StateFlow<SquarePaymentResult?> = _lastPaymentResult.asStateFlow()
 
@@ -58,10 +66,13 @@ class CustomerTerminalViewModel(
     val eligibleDrinks: StateFlow<List<EligibleDrink>> = _eligibleDrinks.asStateFlow()
 
     private var sessionTimerJob: Job? = null
+    private var autoReturnJob: Job? = null
     private var syncJob: Job? = null
     private var tipSyncJob: Job? = null
     private var currentTipRevision = 0
     private var acknowledgedTipRevision = 0
+    private var dismissedCompletedSessionId: String? = null
+    private var pendingVerifiedPayment: Pair<String, SquarePaymentResult.Success>? = null
     var syncEngine: com.bigiawasaana.pos.customer.sync.PosTerminalSyncEngine? = null
 
     init {
@@ -85,20 +96,23 @@ class CustomerTerminalViewModel(
         }
     }
 
+    fun refreshEligibleDrinks() {
+        val engine = syncEngine ?: return
+        viewModelScope.launch {
+            try {
+                val drinks = engine.fetchEligibleDrinks()
+                if (drinks.isNotEmpty()) _eligibleDrinks.value = drinks
+            } catch (_: Exception) {}
+        }
+    }
+
     /**
-     * Starts background polling for orders pushed from the Chromebook cashier POS.
+     * Starts background polling for orders pushed from the Cashier Pixel POS.
      */
     fun startLiveSync(engine: com.bigiawasaana.pos.customer.sync.PosTerminalSyncEngine) {
         this.syncEngine = engine
         authorizeSquareSdk()
-
-        // Fetch eligible drinks on sync startup
-        viewModelScope.launch {
-            try {
-                val drinks = engine.fetchEligibleDrinks()
-                _eligibleDrinks.value = drinks
-            } catch (_: Exception) {}
-        }
+        refreshEligibleDrinks()
 
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
@@ -110,22 +124,45 @@ class CustomerTerminalViewModel(
                             consecutiveIdleCount = 0
                             val activeSession = pollResult.session
                             val current = _currentSession.value
-                            if (activeSession.status == "CANCELLED" || activeSession.lines.isEmpty()) {
-                                if (current != null) {
-                                    resetToIdle()
+                            val currentScreen = _screenState.value
+
+                            // Ignore a completed session that the customer terminal already returned to idle from
+                            if (activeSession.sessionId.isNotBlank() && activeSession.sessionId == dismissedCompletedSessionId) {
+                                // Stay idle until a genuinely new sessionId starts
+                            } else if (activeSession.status == "CANCELLED" || activeSession.lines.isEmpty()) {
+                                if (current != null &&
+                                    currentScreen != ScreenState.PAYMENT_PROCESSING &&
+                                    currentScreen != ScreenState.PAYMENT_SUCCESS
+                                ) {
+                                    resetToIdle(markCompletedDismissed = false)
                                 }
                             } else if (current == null) {
-                                startSession(activeSession)
-                            } else {
-                                val prevPromo = current.promotionState.approvalStatus
-                                val newPromo = activeSession.promotionState.approvalStatus
-                                if (current.quoteVersion != activeSession.quoteVersion ||
-                                    current.lines.size != activeSession.lines.size ||
-                                    prevPromo != newPromo) {
-                                    onSessionUpdated(activeSession)
+                                // Only exit IDLE once cashier sends order (WAITING_FOR_TIP / READY_FOR_PAYMENT / PROMOTION)
+                                val isDraftOnly = activeSession.status == "DRAFT"
+                                val isAlreadyDone = activeSession.status == "PAYMENT_SUCCESS" || activeSession.status == "CLOSED"
+                                if (!isDraftOnly && !isAlreadyDone) {
+                                    startSession(activeSession)
                                 }
-                                if (activeSession.status == "PAYMENT_SUCCESS" && _screenState.value != ScreenState.PAYMENT_SUCCESS) {
-                                    _screenState.value = ScreenState.PAYMENT_SUCCESS
+                            } else if (current.sessionId != activeSession.sessionId) {
+                                // Brand-new customer session arrived while previous non-processing session was present
+                                val canSwitch = currentScreen != ScreenState.PAYMENT_PROCESSING &&
+                                    activeSession.status != "DRAFT" &&
+                                    activeSession.status != "PAYMENT_SUCCESS"
+                                if (canSwitch) {
+                                    startSession(activeSession)
+                                }
+                            } else {
+                                val promoChanged = current.promotionState != activeSession.promotionState ||
+                                    current.appliedRewardLabel != activeSession.appliedRewardLabel
+                                val contentChanged = current.quoteVersion != activeSession.quoteVersion ||
+                                    current.cartRevision != activeSession.cartRevision ||
+                                    current.lines != activeSession.lines ||
+                                    current.financials.discountedSubtotalCents != activeSession.financials.discountedSubtotalCents ||
+                                    current.financials.discountCents != activeSession.financials.discountCents ||
+                                    current.status != activeSession.status ||
+                                    promoChanged
+                                if (contentChanged) {
+                                    onSessionUpdated(activeSession)
                                 }
                             }
                         }
@@ -134,44 +171,52 @@ class CustomerTerminalViewModel(
                             // Only reset after 3 consecutive explicit server Idle confirmations (~1.5s)
                             if (consecutiveIdleCount >= 3 && _currentSession.value != null &&
                                 _screenState.value != ScreenState.PAYMENT_PROCESSING &&
-                                _screenState.value != ScreenState.PAYMENT_SUCCESS) {
-                                resetToIdle()
+                                _screenState.value != ScreenState.PAYMENT_SUCCESS
+                            ) {
+                                resetToIdle(markCompletedDismissed = false)
                             }
                         }
                         is SessionPollResult.Error -> {
-                            // Transient network error - never disturb active customer checkout
                             consecutiveIdleCount = 0
                         }
                     }
                     engine.sendHeartbeat(_isOnline.value)
-                } catch (e: Exception) {
-                    // Ignore transient network errors
+                } catch (_: Exception) {
                 }
-                delay(500) // Fast 500ms polling for live interactive responsiveness
+                delay(500)
             }
         }
     }
 
     // ─── SESSION LIFECYCLE ──────────────────────────────────────────────────────
 
-    /**
-     * Cashier registers an incoming order on the customer screen.
-     */
     fun startSession(session: CheckoutSession) {
         sessionTimerJob?.cancel()
+        autoReturnJob?.cancel()
         tipSyncJob?.cancel()
+        _autoReturnSecondsLeft.value = null
         _lastPaymentResult.value = null
-        currentTipRevision = 0
-        acknowledgedTipRevision = 0
+        _customTipWarning.value = null
+        pendingVerifiedPayment = null
+        currentTipRevision = session.tipRevision
+        acknowledgedTipRevision = session.tipRevision
 
-        // Default tip is NO_TIP
+        // Reset dismissed marker when opening a fresh sessionId
+        if (session.sessionId != dismissedCompletedSessionId) {
+            dismissedCompletedSessionId = null
+        }
+
+        // No Tip is strictly the default at session start
         val updated = recalculateFinancials(session, TipOption.NO_TIP, "")
         _currentSession.value = updated
-        _remainingSeconds.value = 480 // 8 minutes
+        _remainingSeconds.value = 480
 
-        // Build 11: Dedicated promotion screen appears first unless already approved or bypassed
+        // Refresh drink options/images asynchronously cleanly
+        refreshEligibleDrinks()
+
         if (session.promotionState.approvalStatus == PromotionApprovalStatus.APPROVED ||
-            session.status == "ORDER_REVIEW") {
+            session.status == "ORDER_REVIEW"
+        ) {
             _screenState.value = ScreenState.ORDER_REVIEW
         } else {
             _screenState.value = ScreenState.PROMOTION
@@ -180,30 +225,39 @@ class CustomerTerminalViewModel(
         startSessionTimer()
     }
 
-    /**
-     * Called when cashier on Chromebook modifies cart or approves promotion.
-     */
     fun onSessionUpdated(updatedSession: CheckoutSession) {
         val current = _currentSession.value ?: return
         if (current.sessionId != updatedSession.sessionId) return
 
+        val subtotalOrQuoteChanged =
+            current.financials.discountedSubtotalCents != updatedSession.financials.discountedSubtotalCents ||
+                current.quoteVersion != updatedSession.quoteVersion
+
         val fresh = recalculateFinancials(updatedSession, current.selectedTipOption, current.customTipInput)
         _currentSession.value = fresh.copy(
             promotionState = updatedSession.promotionState,
-            appliedRewardLabel = updatedSession.appliedRewardLabel
+            appliedRewardLabel = updatedSession.appliedRewardLabel,
+            paymentVerificationPending = current.paymentVerificationPending
         )
+
+        // If subtotal/quote changed while synced to backend & customer had a tip chosen, keep server & Cashier synchronized
+        if (syncEngine != null && subtotalOrQuoteChanged &&
+            current.selectedTipOption != TipOption.NO_TIP &&
+            _screenState.value != ScreenState.PAYMENT_PROCESSING &&
+            _screenState.value != ScreenState.PAYMENT_SUCCESS
+        ) {
+            syncTipSelectionToBackend(fresh, current.selectedTipOption, current.customTipInput)
+        }
     }
 
-    /**
-     * Called when cashier on Chromebook cancels customer session.
-     */
     fun onSessionCancelled(sessionId: String) {
         if (_currentSession.value?.sessionId == sessionId) {
-            resetToIdle()
+            resetToIdle(markCompletedDismissed = false)
         }
     }
 
     private fun startSessionTimer() {
+        sessionTimerJob?.cancel()
         sessionTimerJob = viewModelScope.launch {
             while (_remainingSeconds.value > 0) {
                 delay(1000)
@@ -221,10 +275,32 @@ class CustomerTerminalViewModel(
         _screenState.value = ScreenState.SESSION_EXPIRED
     }
 
+    private fun startAutoReturnToIdle(expectedSessionId: String) {
+        autoReturnJob?.cancel()
+        val delaySecs = autoReturnDelaySeconds.coerceAtLeast(1)
+        _autoReturnSecondsLeft.value = delaySecs
+        autoReturnJob = viewModelScope.launch {
+            for (sec in delaySecs downTo 1) {
+                if (_currentSession.value?.sessionId != expectedSessionId ||
+                    _screenState.value != ScreenState.PAYMENT_SUCCESS
+                ) {
+                    _autoReturnSecondsLeft.value = null
+                    return@launch
+                }
+                _autoReturnSecondsLeft.value = sec
+                delay(1000)
+            }
+            if (_currentSession.value?.sessionId == expectedSessionId &&
+                _screenState.value == ScreenState.PAYMENT_SUCCESS
+            ) {
+                resetToIdle(markCompletedDismissed = true)
+            }
+        }
+    }
+
     // ─── PROMOTION SELECTION & APPROVAL WORKFLOW ───────────────────────────────
 
     fun selectPromotionType(type: PromotionRewardType) {
-        android.util.Log.d("CustomerTerminalVM", "selectPromotionType: $type")
         val s = _currentSession.value ?: return
         if (type == PromotionRewardType.NONE) {
             skipPromotion()
@@ -240,7 +316,6 @@ class CustomerTerminalViewModel(
             )
         )
 
-        // Automatically submit $2 OFF for cashier approval and immediately advance to checkout
         if (type == PromotionRewardType.DISCOUNT_2) {
             submitPromotionForApproval(PromotionRewardType.DISCOUNT_2, "", "", 0.0)
             _screenState.value = ScreenState.ORDER_REVIEW
@@ -249,17 +324,6 @@ class CustomerTerminalViewModel(
 
     fun selectFreeDrink(drink: EligibleDrink) {
         val s = _currentSession.value ?: return
-        val currentP = s.promotionState
-        _currentSession.value = s.copy(
-            promotionState = currentP.copy(
-                selectedType = PromotionRewardType.FREE_DRINK,
-                selectedDrinkId = drink.id,
-                selectedDrinkName = drink.name,
-                selectedDrinkPrice = drink.price,
-                approvalStatus = PromotionApprovalStatus.PENDING_APPROVAL,
-                rejectionMessage = ""
-            )
-        )
         submitPromotionForApproval(PromotionRewardType.FREE_DRINK, drink.id, drink.name, drink.price)
         _screenState.value = ScreenState.ORDER_REVIEW
     }
@@ -296,9 +360,7 @@ class CustomerTerminalViewModel(
 
     fun cancelPendingPromotion() {
         val s = _currentSession.value ?: return
-        _currentSession.value = s.copy(
-            promotionState = PromotionState()
-        )
+        _currentSession.value = s.copy(promotionState = PromotionState())
         viewModelScope.launch {
             try {
                 syncEngine?.cancelPromotion(s.sessionId)
@@ -327,29 +389,45 @@ class CustomerTerminalViewModel(
         _screenState.value = ScreenState.PROMOTION
     }
 
-    // ─── TIP SELECTION & IN-PLACE PRE-TAX FINANCIAL LOGIC ───────────────────────
+    // ─── TIP SELECTION & PRE-TAX CALCULATION (NEVER AUTO-NAVIGATES) ────────────
 
     fun selectTip(option: TipOption, customTipString: String = "") {
         val session = _currentSession.value ?: return
-        val updated = recalculateFinancials(session, option, customTipString)
+        val sanitizedCustom = if (option == TipOption.CUSTOM) {
+            val res = CustomTipValidator.sanitizeInput(customTipString)
+            _customTipWarning.value = res.warningMessage
+            res.sanitizedText
+        } else {
+            _customTipWarning.value = null
+            customTipString
+        }
+
+        val updated = recalculateFinancials(session, option, sanitizedCustom)
         currentTipRevision++
         val targetRevision = currentTipRevision
         _currentSession.value = updated.copy(tipRevision = targetRevision)
 
-        // Sync confirmed tip to backend / Chromebook POS immediately with monotonically increasing revisions
+        syncTipSelectionToBackend(updated, option, sanitizedCustom, explicitRevision = targetRevision)
+    }
+
+    private fun syncTipSelectionToBackend(
+        session: CheckoutSession,
+        option: TipOption,
+        customTipString: String,
+        explicitRevision: Int? = null
+    ) {
+        val targetRevision = explicitRevision ?: (++currentTipRevision)
+        val engine = syncEngine ?: return
+
         tipSyncJob?.cancel()
         tipSyncJob = viewModelScope.launch {
             try {
-                val tipType = when (option) {
-                    TipOption.NO_TIP -> "no_tip"
-                    TipOption.TIP_10 -> "10%"
-                    TipOption.TIP_15 -> "15%"
-                    TipOption.TIP_18 -> "18%"
-                    TipOption.TIP_20 -> "20%"
-                    TipOption.CUSTOM -> "custom"
-                }
-                val customVal = customTipString.toDoubleOrNull() ?: 0.0
-                val result = syncEngine?.confirmTip(
+                val tipType = tipTypeCode(option)
+                val customVal = if (option == TipOption.CUSTOM) {
+                    CustomTipValidator.sanitizeInput(customTipString).tipCents / 100.0
+                } else 0.0
+
+                val result = engine.confirmTip(
                     sessionId = session.sessionId,
                     tipType = tipType,
                     customAmount = customVal,
@@ -358,35 +436,78 @@ class CustomerTerminalViewModel(
                 )
                 if (result is com.bigiawasaana.pos.customer.sync.TipConfirmResult.Success) {
                     acknowledgedTipRevision = result.tipRevision
-                    _currentSession.update {
-                        it?.copy(
-                            paymentNonce = result.paymentNonce,
-                            tipRevision = result.tipRevision
-                        )
+                    _currentSession.update { cur ->
+                        if (cur != null && cur.sessionId == session.sessionId && cur.tipRevision <= result.tipRevision) {
+                            cur.copy(
+                                paymentNonce = result.paymentNonce,
+                                tipRevision = result.tipRevision
+                            )
+                        } else cur
                     }
                 }
-            } catch (e: Exception) {
-                // Ignore transient network errors
-            }
+            } catch (_: Exception) {}
         }
     }
+
+    private fun tipTypeCode(option: TipOption): String = when (option) {
+        TipOption.NO_TIP -> "no_tip"
+        TipOption.TIP_10 -> "10%"
+        TipOption.TIP_15 -> "15%"
+        TipOption.TIP_18 -> "18%"
+        TipOption.TIP_20 -> "20%"
+        TipOption.CUSTOM -> "custom"
+    }
+
+    // ─── PAYMENT INITIATION & SERVER VERIFICATION GATE ──────────────────────────
 
     fun startPayment() {
         val session = _currentSession.value ?: return
         if (_screenState.value == ScreenState.PAYMENT_PROCESSING) return
 
+        // If a prior Square card charge succeeded on-device but backend confirmation stalled, reconcile instead of double charging
+        val existingPending = pendingVerifiedPayment
+        if (existingPending != null && existingPending.first == session.sessionId) {
+            retryPaymentVerification()
+            return
+        }
+
         _screenState.value = ScreenState.PAYMENT_PROCESSING
 
         viewModelScope.launch {
-            // 1. Notify POS backend that payment authorization is actively processing
-            try {
-                syncEngine?.notifyPaymentProcessing(session.sessionId)
-            } catch (_: Exception) {}
+            val engine = syncEngine
+            if (engine != null) {
+                try {
+                    engine.notifyPaymentProcessing(session.sessionId)
+                } catch (_: Exception) {}
 
-            // 2. Wait for in-flight tip sync to ensure latest revision is confirmed
-            try {
-                tipSyncJob?.join()
-            } catch (_: Exception) {}
+                try {
+                    tipSyncJob?.join()
+                } catch (_: Exception) {}
+
+                val latestBeforeNonce = _currentSession.value ?: session
+                if (latestBeforeNonce.paymentNonce.isBlank() || acknowledgedTipRevision < currentTipRevision) {
+                    val customVal = if (latestBeforeNonce.selectedTipOption == TipOption.CUSTOM) {
+                        latestBeforeNonce.calculatedTipCents / 100.0
+                    } else 0.0
+                    val nextRev = ++currentTipRevision
+                    val tipRes = engine.confirmTip(
+                        sessionId = latestBeforeNonce.sessionId,
+                        tipType = tipTypeCode(latestBeforeNonce.selectedTipOption),
+                        customAmount = customVal,
+                        quoteVersion = latestBeforeNonce.quoteVersion,
+                        tipRevision = nextRev
+                    )
+                    if (tipRes is com.bigiawasaana.pos.customer.sync.TipConfirmResult.Success) {
+                        acknowledgedTipRevision = tipRes.tipRevision
+                        _currentSession.update {
+                            it?.copy(
+                                paymentNonce = tipRes.paymentNonce,
+                                tipRevision = tipRes.tipRevision
+                            )
+                        }
+                    }
+                }
+            }
 
             val latestSession = _currentSession.value ?: session
             val result = paymentSdkBridge.executePayment(latestSession, true)
@@ -395,34 +516,89 @@ class CustomerTerminalViewModel(
             when (result) {
                 is SquarePaymentResult.Success -> {
                     sessionTimerJob?.cancel()
-                    val tapResult = syncEngine?.completeSquarePayment(latestSession.sessionId, latestSession.paymentNonce, result)
-                    if (tapResult is PaymentTapResult.Success) {
-                        _currentSession.update {
-                            it?.copy(completedOrderId = tapResult.orderId)
-                        }
+                    if (engine == null) {
+                        // Offline unit test mode
+                        _currentSession.update { it?.copy(completedOrderId = "pos_${result.orderId}") }
+                        _screenState.value = ScreenState.PAYMENT_SUCCESS
+                        startAutoReturnToIdle(latestSession.sessionId)
                     } else {
-                        _currentSession.update {
-                            it?.copy(completedOrderId = "pos_${result.orderId}")
-                        }
+                        verifyBackendPayment(latestSession, result)
                     }
-                    _screenState.value = ScreenState.PAYMENT_SUCCESS
                 }
                 is SquarePaymentResult.Failure -> {
-                    syncEngine?.completeSquarePayment(latestSession.sessionId, latestSession.paymentNonce, result)
+                    try {
+                        engine?.completeSquarePayment(latestSession.sessionId, latestSession.paymentNonce, result)
+                    } catch (_: Exception) {}
                     _currentSession.update {
-                        it?.copy(paymentErrorReason = result.errorMessage)
+                        it?.copy(paymentErrorReason = result.errorMessage, paymentVerificationPending = false)
                     }
                     _screenState.value = ScreenState.PAYMENT_FAILURE
                 }
                 is SquarePaymentResult.Canceled -> {
+                    try {
+                        engine?.notifyPaymentCanceled(latestSession.sessionId)
+                    } catch (_: Exception) {}
                     _screenState.value = ScreenState.ORDER_REVIEW
                 }
             }
         }
     }
 
+    private suspend fun verifyBackendPayment(
+        session: CheckoutSession,
+        result: SquarePaymentResult.Success
+    ) {
+        val engine = syncEngine ?: return
+        var tapResult = engine.completeSquarePayment(session.sessionId, session.paymentNonce, result)
+        if (tapResult !is PaymentTapResult.Success) {
+            tapResult = engine.reconcilePayment(session.sessionId, result.paymentId)
+        }
+
+        if (tapResult is PaymentTapResult.Success) {
+            pendingVerifiedPayment = null
+            _currentSession.update {
+                it?.copy(
+                    completedOrderId = tapResult.orderId,
+                    paymentVerificationPending = false,
+                    paymentErrorReason = ""
+                )
+            }
+            _screenState.value = ScreenState.PAYMENT_SUCCESS
+            startAutoReturnToIdle(session.sessionId)
+        } else {
+            val reason = (tapResult as? PaymentTapResult.Declined)?.reason
+                ?: "Awaiting backend verification. Do not tap card again."
+            pendingVerifiedPayment = session.sessionId to result
+            _currentSession.update {
+                it?.copy(
+                    paymentErrorReason = reason,
+                    paymentVerificationPending = true
+                )
+            }
+            _screenState.value = ScreenState.PAYMENT_FAILURE
+        }
+    }
+
+    fun retryPaymentVerification() {
+        val pending = pendingVerifiedPayment ?: run {
+            retryPaymentAfterFailure()
+            return
+        }
+        val session = _currentSession.value ?: return
+        if (pending.first != session.sessionId) {
+            pendingVerifiedPayment = null
+            retryPaymentAfterFailure()
+            return
+        }
+        _screenState.value = ScreenState.PAYMENT_PROCESSING
+        viewModelScope.launch {
+            verifyBackendPayment(session, pending.second)
+        }
+    }
+
     fun requestEditOrder() {
         val session = _currentSession.value ?: return
+        _currentSession.update { it?.copy(editRequested = true) }
         viewModelScope.launch {
             try {
                 syncEngine?.notifyEditOrder(session.sessionId)
@@ -431,10 +607,8 @@ class CustomerTerminalViewModel(
     }
 
     /**
-     * Calculates pre-tax tip and grand total with strict mathematical precision.
-     * Tips are calculated on `discountedSubtotalCents` ONLY.
-     * CDTFA 10.25% Sales tax is added afterward.
-     * Custom tips are clamped strictly between $0.00 and $100.00.
+     * Pre-tax tip and grand total in exact integer cents.
+     * Custom tip clamped strictly between $0.00 and $100.00.
      */
     fun recalculateFinancials(
         session: CheckoutSession,
@@ -451,10 +625,13 @@ class CustomerTerminalViewModel(
             TipOption.TIP_18 -> (subtotalCents * 0.18).roundToLong()
             TipOption.TIP_20 -> (subtotalCents * 0.20).roundToLong()
             TipOption.CUSTOM -> {
-                val clean = customInput.replace("$", "").trim()
-                val parsedDouble = clean.toDoubleOrNull() ?: 0.0
-                val parsedCents = (parsedDouble * 100).roundToLong()
-                parsedCents.coerceIn(0L, 10000L)
+                val trimmed = customInput.replace("$", "").trim()
+                val rawNum = trimmed.toDoubleOrNull()
+                if (rawNum != null && rawNum < 0.0) {
+                    0L
+                } else {
+                    CustomTipValidator.sanitizeInput(trimmed).tipCents
+                }
             }
         }
 
@@ -492,7 +669,7 @@ class CustomerTerminalViewModel(
 
             if (result is PaymentTapResult.Success) {
                 sessionTimerJob?.cancel()
-                _lastPaymentResult.value = com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Success(
+                _lastPaymentResult.value = SquarePaymentResult.Success(
                     paymentId = "pay_sim_ok",
                     orderId = result.orderId,
                     authorizationCode = "AUTH_SIM_OK",
@@ -504,8 +681,9 @@ class CustomerTerminalViewModel(
                 )
                 _currentSession.update { it?.copy(completedOrderId = result.orderId) }
                 _screenState.value = ScreenState.PAYMENT_SUCCESS
+                startAutoReturnToIdle(session.sessionId)
             } else if (result is PaymentTapResult.Declined) {
-                _lastPaymentResult.value = com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Failure(
+                _lastPaymentResult.value = SquarePaymentResult.Failure(
                     errorCode = "DECLINED",
                     errorMessage = result.reason,
                     isRetryable = true
@@ -517,7 +695,12 @@ class CustomerTerminalViewModel(
     }
 
     fun retryPaymentAfterFailure() {
-        _screenState.value = ScreenState.ORDER_REVIEW
+        val session = _currentSession.value
+        if (session?.paymentVerificationPending == true) {
+            retryPaymentVerification()
+        } else {
+            _screenState.value = ScreenState.ORDER_REVIEW
+        }
     }
 
     fun proceedToReceiptSelection() {
@@ -530,21 +713,26 @@ class CustomerTerminalViewModel(
         }
         viewModelScope.launch {
             delay(2500)
-            resetToIdle()
+            resetToIdle(markCompletedDismissed = true)
         }
     }
 
-    fun resetToIdle() {
+    fun resetToIdle(markCompletedDismissed: Boolean = true) {
         sessionTimerJob?.cancel()
+        autoReturnJob?.cancel()
+        _autoReturnSecondsLeft.value = null
+        val prev = _currentSession.value
+        if (markCompletedDismissed && prev != null && prev.sessionId.isNotBlank() &&
+            (_screenState.value == ScreenState.PAYMENT_SUCCESS || prev.completedOrderId.isNotBlank())
+        ) {
+            dismissedCompletedSessionId = prev.sessionId
+        }
+        pendingVerifiedPayment = null
+        _customTipWarning.value = null
         _currentSession.value = null
         _lastPaymentResult.value = null
         _remainingSeconds.value = 480
         _screenState.value = ScreenState.WELCOME_IDLE
-        viewModelScope.launch {
-            try {
-                syncEngine?.resetSessionOnServer()
-            } catch (_: Exception) {}
-        }
     }
 
     // ─── PAIRING ────────────────────────────────────────────────────────────────
@@ -561,10 +749,11 @@ class CustomerTerminalViewModel(
 
     fun submitPairingCode(
         code: String,
-        secureStorage: com.bigiawasaana.pos.customer.security.SecureDeviceStorage
+        secureStorage: com.bigiawasaana.pos.customer.security.SecureDeviceStorage,
+        onSuccess: (() -> Unit)? = null
     ) {
         if (code.length != 6) {
-            _pairingError.value = "Enter complete 6-digit code displayed on register."
+            _pairingError.value = "Enter complete 6-digit code displayed on cashier terminal."
             return
         }
 
@@ -591,7 +780,9 @@ class CustomerTerminalViewModel(
                     )
                     _isPaired.value = true
                     _pairedRegisterId.value = result.authorizedRegisterId
+                    authorizeSquareSdk()
                     _screenState.value = ScreenState.WELCOME_IDLE
+                    onSuccess?.invoke()
                 }
                 is com.bigiawasaana.pos.customer.sync.PairResult.Failure -> {
                     _pairingError.value = result.error
@@ -604,7 +795,7 @@ class CustomerTerminalViewModel(
         _isPaired.value = isPaired
         _pairedRegisterId.value = registerId
         if (!isPaired) {
-            resetToIdle()
+            resetToIdle(markCompletedDismissed = false)
             _screenState.value = ScreenState.WAITING_FOR_CASHIER
         }
     }
@@ -612,5 +803,8 @@ class CustomerTerminalViewModel(
     override fun onCleared() {
         super.onCleared()
         sessionTimerJob?.cancel()
+        autoReturnJob?.cancel()
+        syncJob?.cancel()
+        tipSyncJob?.cancel()
     }
 }

@@ -1,6 +1,5 @@
 package com.bigiawasaana.pos.cashier.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -9,13 +8,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bigiawasaana.pos.cashier.ui.theme.*
+import com.bigiawasaana.pos.design.BigiSizes
+import com.bigiawasaana.pos.design.BigiSpacing
 
 @Composable
 fun DiagnosticsScreen(
@@ -33,7 +34,7 @@ fun DiagnosticsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(20.dp)
+                .padding(BigiSpacing.lg)
         ) {
             Text(
                 text = "System Diagnostics & Telemetry",
@@ -42,69 +43,92 @@ fun DiagnosticsScreen(
                 color = BigiTextPrimary
             )
             Text(
-                text = "Native Android / ChromeOS runtime environment inspection.",
+                text = "Native Pixel 8a Cashier POS • Staging Sandbox Runtime.",
                 fontSize = 12.5.sp,
                 color = BigiTextSecondary
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(BigiSpacing.md))
 
-            // Info Grid
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                InfoMetricCard(label = "APP VERSION", value = "1.1.0-pixel8a-cashier", modifier = Modifier.weight(1f))
-                InfoMetricCard(label = "REGISTER ID", value = registerId, modifier = Modifier.weight(1f))
-                InfoMetricCard(label = "DEVICE TARGET", value = "Google Pixel 8a", modifier = Modifier.weight(1f))
-                InfoMetricCard(
-                    label = "PIXEL TERMINAL",
-                    value = if (isPixelConnected) "ONLINE" else "DISCONNECTED",
-                    valueColor = if (isPixelConnected) BigiGreen else BigiRed,
-                    modifier = Modifier.weight(1f)
-                )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth < 600.dp) {
+                    Column(verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            InfoMetricCard(label = "APP VERSION", value = "2.0.0-pixel8a-cashier", modifier = Modifier.weight(1f))
+                            InfoMetricCard(label = "REGISTER ID", value = registerId, modifier = Modifier.weight(1f))
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            InfoMetricCard(label = "DEVICE", value = pairedDeviceId, modifier = Modifier.weight(1f))
+                            InfoMetricCard(
+                                label = "PIXEL TERMINAL",
+                                value = if (isPixelConnected) "ONLINE" else "DISCONNECTED",
+                                valueColor = if (isPixelConnected) BigiGreen else BigiRed,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        InfoMetricCard(label = "APP VERSION", value = "2.0.0-pixel8a-cashier", modifier = Modifier.weight(1f))
+                        InfoMetricCard(label = "REGISTER ID", value = registerId, modifier = Modifier.weight(1f))
+                        InfoMetricCard(label = "DEVICE", value = pairedDeviceId, modifier = Modifier.weight(1f))
+                        InfoMetricCard(
+                            label = "PIXEL TERMINAL",
+                            value = if (isPixelConnected) "ONLINE" else "DISCONNECTED",
+                            valueColor = if (isPixelConnected) BigiGreen else BigiRed,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
             }
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(BigiSpacing.md))
 
-            // Diagnostic Console Log Box
             Surface(
                 color = BigiCharcoal,
-                shape = RoundedCornerShape(6.dp),
+                shape = RoundedCornerShape(BigiSizes.RadiusMd),
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .border(width = 1.dp, color = BigiBorderDark, shape = RoundedCornerShape(6.dp))
-                    .padding(12.dp)
+                    .border(width = 1.dp, color = BigiBorderDark, shape = RoundedCornerShape(BigiSizes.RadiusMd))
             ) {
-                Column {
+                Column(modifier = Modifier.padding(BigiSpacing.md)) {
                     Text(
                         text = "REAL-TIME DIAGNOSTIC AUDIT LOG",
                         color = BigiOrange,
                         fontWeight = FontWeight.Black,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         letterSpacing = 0.5.sp
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(BigiSpacing.sm))
 
                     if (diagnosticLogs.isEmpty()) {
                         Text(
                             text = "No log events recorded.",
                             color = BigiMediumGray,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp
+                            fontSize = 11.5.sp
                         )
                     } else {
                         LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(diagnosticLogs) { log ->
                                 Text(
                                     text = log,
-                                    color = Color.White.copy(alpha = 0.9f),
+                                    color = Color.White,
                                     fontFamily = FontFamily.Monospace,
-                                    fontSize = 11.sp
+                                    fontSize = 11.5.sp
                                 )
                             }
                         }
@@ -124,24 +148,25 @@ private fun InfoMetricCard(
 ) {
     Surface(
         color = BigiSurface,
-        shape = RoundedCornerShape(6.dp),
-        modifier = modifier
-            .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(6.dp))
-            .padding(12.dp)
+        shape = RoundedCornerShape(BigiSizes.RadiusMd),
+        modifier = modifier.border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusMd))
     ) {
-        Column {
+        Column(modifier = Modifier.padding(BigiSpacing.md)) {
             Text(
                 text = label,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
-                color = BigiTextSecondary
+                color = BigiTextSecondary,
+                maxLines = 1
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(BigiSpacing.xs))
             Text(
                 text = value,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Black,
-                color = valueColor
+                color = valueColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

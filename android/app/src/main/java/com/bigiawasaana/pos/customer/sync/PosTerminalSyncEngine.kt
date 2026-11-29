@@ -20,7 +20,7 @@ import java.net.URL
  * - Simulated NFC tap completion (isolated from production KDS)
  * - Device heartbeat and status reporting
  */
-class PosTerminalSyncEngine(
+open class PosTerminalSyncEngine(
     initialBaseUrl: String = "https://us-central1-bigi-awasaana-staging.cloudfunctions.net/posDeviceApi",
     val deviceId: String = "pixel8a_terminal_01",
     private val deviceAuthToken: String = "sec_token_pixel8a_abc123xyz789"
@@ -102,7 +102,7 @@ class PosTerminalSyncEngine(
      * Polls the backend for active checkout sessions directed to this Pixel 8a.
      * Communicates securely over HTTPS with the Firebase Cloud Functions endpoint.
      */
-    suspend fun pollSession(): SessionPollResult = withContext(Dispatchers.IO) {
+    open suspend fun pollSession(): SessionPollResult = withContext(Dispatchers.IO) {
         try {
             val urlString = "$baseUrl/session?deviceId=$deviceId&token=$activeDeviceAuthToken"
             val url = URL(urlString)
@@ -144,7 +144,7 @@ class PosTerminalSyncEngine(
     /**
      * Confirms customer pre-tax tip choice and receives cryptographic payment nonce from server.
      */
-    suspend fun confirmTip(
+    open suspend fun confirmTip(
         sessionId: String,
         tipType: String,
         customAmount: Double,
@@ -203,9 +203,9 @@ class PosTerminalSyncEngine(
     }
 
     /**
-     * Notifies POS backend that card tap / payment authorization is actively processing.
+     * Notifies POS backend of checkout session status change (e.g. PAYMENT_PROCESSING, READY_FOR_PAYMENT).
      */
-    suspend fun notifyPaymentProcessing(sessionId: String): Boolean = withContext(Dispatchers.IO) {
+    open suspend fun notifySessionStatus(sessionId: String, status: String, lastError: String? = null): Boolean = withContext(Dispatchers.IO) {
         try {
             val url = URL("$baseUrl/session/status")
             val conn = url.openConnection() as HttpURLConnection
@@ -219,7 +219,8 @@ class PosTerminalSyncEngine(
                 put("sessionId", sessionId)
                 put("deviceId", deviceId)
                 put("token", activeDeviceAuthToken)
-                put("status", "PAYMENT_PROCESSING")
+                put("status", status)
+                if (!lastError.isNullOrBlank()) put("lastError", lastError)
             }
 
             val writer = OutputStreamWriter(conn.outputStream)
@@ -230,6 +231,51 @@ class PosTerminalSyncEngine(
             conn.responseCode == 200
         } catch (_: Exception) {
             false
+        }
+    }
+
+    open suspend fun notifyPaymentProcessing(sessionId: String): Boolean =
+        notifySessionStatus(sessionId, "PAYMENT_PROCESSING")
+
+    open suspend fun notifyPaymentCanceled(sessionId: String): Boolean =
+        notifySessionStatus(sessionId, "READY_FOR_PAYMENT")
+
+    /**
+     * Reconciles a potentially unacknowledged Square payment directly against backend/Square.
+     */
+    open suspend fun reconcilePayment(sessionId: String, paymentId: String): PaymentTapResult = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("$baseUrl/payments/reconcile")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.doOutput = true
+            conn.connectTimeout = 4000
+            conn.readTimeout = 5000
+
+            val body = JSONObject().apply {
+                put("sessionId", sessionId)
+                put("deviceId", deviceId)
+                if (paymentId.isNotBlank()) put("paymentId", paymentId)
+            }
+            OutputStreamWriter(conn.outputStream).use {
+                it.write(body.toString())
+                it.flush()
+            }
+
+            val code = conn.responseCode
+            val stream = if (code == 200) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val txt = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: "{}"
+            val json = try { JSONObject(txt) } catch (_: Exception) { JSONObject() }
+            if (code == 200 && (json.optString("status") == "PAID" || json.optString("status") == "PAYMENT_SUCCESS")) {
+                return@withContext PaymentTapResult.Success(
+                    orderId = json.optString("completedOrderId", "pos_rec_ok"),
+                    isSimulation = false
+                )
+            }
+            PaymentTapResult.Declined(json.optString("message", "Verification incomplete (HTTP $code)"))
+        } catch (e: Exception) {
+            PaymentTapResult.Declined(e.message ?: "Network error verifying payment")
         }
     }
 
@@ -292,39 +338,14 @@ class PosTerminalSyncEngine(
     }
 
     /**
-     * Resets active session on server back to WELCOME_IDLE.
+     * Customer IDLE transitions are local-only so a delayed reset can never clear a cashier ticket or next order.
      */
-    suspend fun resetSessionOnServer(): Boolean = withContext(Dispatchers.IO) {
-        try {
-            val url = URL("$baseUrl/cart/update")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.setRequestProperty("Content-Type", "application/json")
-            conn.doOutput = true
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
-
-            val body = JSONObject().apply {
-                put("deviceId", deviceId)
-                put("lines", JSONArray())
-            }
-
-            val writer = OutputStreamWriter(conn.outputStream)
-            writer.write(body.toString())
-            writer.flush()
-            writer.close()
-
-            conn.responseCode == 200
-        } catch (e: Exception) {
-            android.util.Log.w("PosTerminalSync", "Failed to reset session on server: ${e.message}")
-            false
-        }
-    }
+    open suspend fun resetSessionOnServer(): Boolean = true
 
     /**
      * Notifies the Chromebook cashier that the customer requested item/order edits before payment.
      */
-    suspend fun notifyEditOrder(sessionId: String): Boolean = withContext(Dispatchers.IO) {
+    open suspend fun notifyEditOrder(sessionId: String): Boolean = withContext(Dispatchers.IO) {
         try {
             val url = URL("$baseUrl/editRequest")
             val conn = url.openConnection() as HttpURLConnection
@@ -355,7 +376,7 @@ class PosTerminalSyncEngine(
     /**
      * Phase 3F: Obtains Square Mobile Payments SDK authorization credentials from backend.
      */
-    suspend fun requestSdkAuthorization(): SdkAuthResult = withContext(Dispatchers.IO) {
+    open suspend fun requestSdkAuthorization(): SdkAuthResult = withContext(Dispatchers.IO) {
         try {
             val url = URL("$baseUrl/sdkAuth")
             val conn = url.openConnection() as HttpURLConnection
@@ -398,7 +419,7 @@ class PosTerminalSyncEngine(
      * Phase 3F: Completes Square Mobile Payments SDK payment with backend.
      * Enforces that paid orders enter staging KDS and failed payments do not.
      */
-    suspend fun completeSquarePayment(
+    open suspend fun completeSquarePayment(
         sessionId: String,
         paymentNonce: String,
         squareResult: com.bigiawasaana.pos.customer.sdk.SquarePaymentResult
@@ -471,7 +492,7 @@ class PosTerminalSyncEngine(
     /**
      * Sends periodic device heartbeat to server.
      */
-    suspend fun sendHeartbeat(isOnline: Boolean = true): Boolean = withContext(Dispatchers.IO) {
+    open suspend fun sendHeartbeat(isOnline: Boolean = true): Boolean = withContext(Dispatchers.IO) {
         try {
             val url = URL("$baseUrl/heartbeat")
             val conn = url.openConnection() as HttpURLConnection
@@ -501,7 +522,7 @@ class PosTerminalSyncEngine(
     /**
      * Submits customer promotional choice ($2 OFF or FREE DRINK) to the register for approval.
      */
-    suspend fun requestPromotion(
+    open suspend fun requestPromotion(
         sessionId: String,
         type: String,
         drinkId: String = "",
@@ -543,7 +564,7 @@ class PosTerminalSyncEngine(
     /**
      * Cancels a pending or applied promotional reward.
      */
-    suspend fun cancelPromotion(sessionId: String): Boolean = withContext(Dispatchers.IO) {
+    open suspend fun cancelPromotion(sessionId: String): Boolean = withContext(Dispatchers.IO) {
         try {
             val url = URL("$baseUrl/promotion/cancel")
             val conn = url.openConnection() as HttpURLConnection
@@ -575,7 +596,7 @@ class PosTerminalSyncEngine(
     /**
      * Fetches the current list of eligible in-stock drinks from the backend menu.
      */
-    suspend fun fetchEligibleDrinks(): List<EligibleDrink> = withContext(Dispatchers.IO) {
+    open suspend fun fetchEligibleDrinks(): List<EligibleDrink> = withContext(Dispatchers.IO) {
         try {
             val url = URL("$baseUrl/promotion/eligibleDrinks")
             val conn = url.openConnection() as HttpURLConnection
@@ -592,11 +613,19 @@ class PosTerminalSyncEngine(
                 val list = mutableListOf<EligibleDrink>()
                 for (i in 0 until drinksArray.length()) {
                     val d = drinksArray.getJSONObject(i)
+                    val rawImg = d.optString("img", d.optString("imageUrl", "")).trim()
+                    val fullImg = when {
+                        rawImg.isBlank() -> ""
+                        rawImg.startsWith("http://") || rawImg.startsWith("https://") -> rawImg
+                        rawImg.startsWith("/") -> "https://www.bigiawasaana.com$rawImg"
+                        else -> "https://www.bigiawasaana.com/$rawImg"
+                    }
                     list.add(
                         EligibleDrink(
                             id = d.optString("id"),
                             name = d.optString("name"),
-                            price = d.optDouble("price", 0.0)
+                            price = d.optDouble("price", 0.0),
+                            imageUrl = fullImg
                         )
                     )
                 }
@@ -635,16 +664,26 @@ class PosTerminalSyncEngine(
                 }
             }
 
+            val rawLineImg = lObj.optString("img", lObj.optString("imageUrl", "")).trim()
+            val fullLineImg = when {
+                rawLineImg.isBlank() -> ""
+                rawLineImg.startsWith("http://") || rawLineImg.startsWith("https://") -> rawLineImg
+                rawLineImg.startsWith("/") -> "https://www.bigiawasaana.com$rawLineImg"
+                else -> "https://www.bigiawasaana.com/$rawLineImg"
+            }
+
             parsedLines.add(
                 LineItem(
                     lineId = lObj.optString("lineId", "l_$i"),
                     itemId = lObj.optString("itemId", "item_$i"),
                     name = lObj.optString("name", "Dish Item"),
-                    unitPrice = lObj.optDouble("price", 0.0),
+                    unitPrice = lObj.optDouble("price", lObj.optDouble("unitPrice", 0.0)),
                     quantity = lObj.optInt("quantity", 1),
                     lineTotal = lObj.optDouble("lineTotal", lObj.optDouble("price", 0.0) * lObj.optInt("quantity", 1)),
                     modifiers = modList,
-                    notes = lObj.optString("notes", "")
+                    notes = lObj.optString("notes", ""),
+                    imageUrl = fullLineImg,
+                    isPromotionalReward = lObj.optBoolean("isPromotionalReward", false)
                 )
             )
         }
@@ -700,10 +739,13 @@ class PosTerminalSyncEngine(
             lines = parsedLines,
             financials = financials,
             quoteVersion = obj.optString("quoteVersion", ""),
+            cartRevision = obj.optLong("cartRevision", 0L),
             tipRevision = obj.optInt("tipRevision", 0),
             promotionState = promoState,
             appliedRewardLabel = obj.optString("appliedRewardLabel", ""),
+            editRequested = obj.optBoolean("editRequested", false),
             paymentNonce = obj.optString("paymentNonce", ""),
+            completedOrderId = obj.optString("completedOrderId", ""),
             expiresAt = obj.optLong("expiresAt", 0L)
         )
     }
