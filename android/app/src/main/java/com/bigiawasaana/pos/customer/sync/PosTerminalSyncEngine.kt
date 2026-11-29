@@ -568,6 +568,170 @@ open class PosTerminalSyncEngine(
         }
     }
 
+    open suspend fun confirmSplitCardTip(
+        sessionId: String,
+        tenderId: String,
+        tipType: String,
+        customAmount: String,
+        tipRevision: Int = 0
+    ): TipConfirmResult = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("$baseUrl/split/card/tip")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.doOutput = true
+            conn.connectTimeout = 3500
+            conn.readTimeout = 3500
+
+            val body = JSONObject().apply {
+                put("sessionId", sessionId)
+                put("tenderId", tenderId)
+                put("deviceId", deviceId)
+                put("token", activeDeviceAuthToken)
+                put("selectedTipType", tipType)
+                put("customTipAmount", customAmount.replace("$", "").trim().toDoubleOrNull() ?: 0.0)
+                put("tipRevision", tipRevision)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val txt = BufferedReader(InputStreamReader(stream)).use { it.readText() }
+            val json = try { JSONObject(txt) } catch (_: Exception) { null }
+            if (code == 200 && json != null) {
+                val active = json.optJSONObject("activeSplitTender")
+                return@withContext TipConfirmResult.Success(
+                    tipCents = active?.optLong("tipCents", 0L) ?: 0L,
+                    finalTotalCents = active?.optLong("totalToTapCents", 0L) ?: 0L,
+                    paymentNonce = active?.optString("paymentNonce", "") ?: "",
+                    tipRevision = active?.optInt("tipRevision", tipRevision) ?: tipRevision
+                )
+            }
+            return@withContext TipConfirmResult.Failure(
+                json?.optString("message", "").takeUnless { it.isNullOrBlank() }
+                    ?: json?.optString("error", "Tip update failed")
+                    ?: "Tip update failed"
+            )
+        } catch (e: Exception) {
+            return@withContext TipConfirmResult.Failure(e.message ?: "Network error updating tip")
+        }
+    }
+
+    open suspend fun notifySplitCardStatus(
+        sessionId: String,
+        tenderId: String,
+        status: String,
+        paymentAttemptId: String? = null,
+        lastError: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("$baseUrl/split/card/status")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.doOutput = true
+            conn.connectTimeout = 3500
+            conn.readTimeout = 3500
+
+            val body = JSONObject().apply {
+                put("sessionId", sessionId)
+                put("tenderId", tenderId)
+                put("deviceId", deviceId)
+                put("token", activeDeviceAuthToken)
+                put("status", status)
+                if (!paymentAttemptId.isNullOrBlank()) put("paymentAttemptId", paymentAttemptId)
+                if (!lastError.isNullOrBlank()) put("lastError", lastError)
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    open suspend fun completeSplitCardPayment(
+        sessionId: String,
+        tenderId: String,
+        paymentNonce: String,
+        squareResult: com.bigiawasaana.pos.customer.sdk.SquarePaymentResult
+    ): PaymentTapResult = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("$baseUrl/split/card/complete")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.doOutput = true
+            conn.connectTimeout = 8000
+            conn.readTimeout = 8000
+
+            val body = JSONObject().apply {
+                put("sessionId", sessionId)
+                put("tenderId", tenderId)
+                put("deviceId", deviceId)
+                put("token", activeDeviceAuthToken)
+                put("paymentNonce", paymentNonce)
+                when (squareResult) {
+                    is com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Success -> {
+                        put("paymentStatus", squareResult.paymentStatus.ifBlank { "APPROVED" })
+                        put("squarePaymentResult", JSONObject().apply {
+                            put("paymentId", squareResult.paymentId)
+                            put("orderId", squareResult.orderId)
+                            put("authorizationCode", squareResult.authorizationCode)
+                            put("cardBrand", squareResult.cardBrand)
+                            put("lastFour", squareResult.lastFour)
+                            put("entryMethod", squareResult.entryMethod)
+                            put("totalMoneyCents", squareResult.totalMoneyCents)
+                            put("tipMoneyCents", squareResult.tipMoneyCents)
+                            put("status", squareResult.paymentStatus.ifBlank { "APPROVED" })
+                        })
+                    }
+                    is com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Failure -> {
+                        put("paymentStatus", "DECLINED")
+                        put("errorMessage", squareResult.errorMessage)
+                    }
+                    is com.bigiawasaana.pos.customer.sdk.SquarePaymentResult.Canceled -> {
+                        put("paymentStatus", "CANCELLED")
+                    }
+                }
+            }
+
+            OutputStreamWriter(conn.outputStream).use { it.write(body.toString()) }
+            val statusCode = conn.responseCode
+            val stream = if (statusCode in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val responseText = BufferedReader(InputStreamReader(stream)).use { it.readText() }
+            val json = try { JSONObject(responseText) } catch (_: Exception) { null }
+
+            val parsedLedger = parsePaymentLedgerJson(json?.optJSONObject("paymentLedger"))
+            val tenderObj = json?.optJSONObject("tender")
+            val parsedTender = tenderObj?.let { parseSplitTenderSummaryJson(it) }
+            val respStatus = json?.optString("status", "") ?: ""
+
+            if (statusCode == 200 && json != null && (
+                    json.optBoolean("success", false) ||
+                        respStatus == "PAYMENT_SUCCESS" ||
+                        respStatus == "ALREADY_COMPLETED" ||
+                        respStatus == "PARTIALLY_PAID"
+                    )
+            ) {
+                return@withContext PaymentTapResult.Success(
+                    orderId = json.optString("orderId", ""),
+                    isSimulation = false,
+                    settled = json.optBoolean("settled", true),
+                    paymentLedger = parsedLedger,
+                    tender = parsedTender
+                )
+            }
+
+            val rawReason = json?.optString("message")?.takeIf { it.isNotBlank() && !it.contains("{") }
+                ?: json?.optString("error")?.substringAfter(":")?.trim()?.takeIf { it.isNotBlank() && !it.contains("{") }
+                ?: "Card payment was declined or canceled."
+            return@withContext PaymentTapResult.Declined(rawReason)
+        } catch (_: Exception) {
+            return@withContext PaymentTapResult.Declined("Connection interrupted while confirming split payment. Tap Verify Payment.")
+        }
+    }
+
     /**
      * Sends periodic device heartbeat to server.
      */
@@ -762,7 +926,9 @@ open class PosTerminalSyncEngine(
                     modifiers = modList,
                     notes = lObj.optString("notes", ""),
                     imageUrl = fullLineImg,
-                    isPromotionalReward = lObj.optBoolean("isPromotionalReward", false)
+                    isPromotionalReward = lObj.optBoolean("isPromotionalReward", false),
+                    isCustomItem = lObj.optBoolean("isCustomItem", false),
+                    taxable = lObj.optBoolean("taxable", true)
                 )
             )
         }
@@ -826,7 +992,72 @@ open class PosTerminalSyncEngine(
             paymentNonce = obj.optString("paymentNonce", ""),
             paymentAttemptId = obj.optString("paymentAttemptId", ""),
             completedOrderId = obj.optString("completedOrderId", ""),
-            expiresAt = obj.optLong("expiresAt", 0L)
+            expiresAt = obj.optLong("expiresAt", 0L),
+            paymentStatus = obj.optString("paymentStatus", "UNPAID"),
+            paymentLedger = parsePaymentLedgerJson(obj.optJSONObject("paymentLedger"))
+        )
+    }
+
+    private fun parseSplitTenderSummaryJson(obj: JSONObject): CustomerSplitTenderSummary {
+        return CustomerSplitTenderSummary(
+            tenderId = obj.optString("tenderId", ""),
+            sequence = obj.optInt("sequence", 1),
+            method = obj.optString("method", "CARD_PIXEL"),
+            appliedAmountCents = obj.optLong("appliedAmountCents", obj.optLong("principalAmountCents", 0L)),
+            tipAmountCents = obj.optLong("tipAmountCents", 0L),
+            totalChargedCents = obj.optLong("totalChargedCents", 0L),
+            status = obj.optString("status", "AUTHORIZED"),
+            cardBrand = obj.optString("cardBrand", ""),
+            last4 = obj.optString("last4", "")
+        )
+    }
+
+    private fun parsePaymentLedgerJson(obj: JSONObject?): CustomerPaymentLedger? {
+        if (obj == null) return null
+        val tendersArray = obj.optJSONArray("tenders") ?: JSONArray()
+        val tendersList = buildList {
+            for (i in 0 until tendersArray.length()) {
+                val tObj = tendersArray.optJSONObject(i) ?: continue
+                add(parseSplitTenderSummaryJson(tObj))
+            }
+        }
+        val activeObj = obj.optJSONObject("activeSplitTender")
+        val activeSplit = if (activeObj != null) {
+            CustomerActiveSplitTender(
+                tenderId = activeObj.optString("tenderId", ""),
+                sequence = activeObj.optInt("sequence", 1),
+                method = activeObj.optString("method", "CARD_PIXEL"),
+                squareOrderId = activeObj.optString("squareOrderId", ""),
+                amountCents = activeObj.optLong("amountCents", 0L),
+                principalAmountCents = activeObj.optLong("principalAmountCents", 0L),
+                frozenTipShareCents = activeObj.optLong("frozenTipShareCents", 0L),
+                allocatedPreTaxBasisCents = activeObj.optLong("allocatedPreTaxBasisCents", 0L),
+                allowCustomerTip = activeObj.optBoolean("allowCustomerTip", true),
+                selectedTipType = activeObj.optString("selectedTipType", "no_tip"),
+                tipCents = activeObj.optLong("tipCents", 0L),
+                tipRevision = activeObj.optInt("tipRevision", 0),
+                totalToTapCents = activeObj.optLong("totalToTapCents", 0L),
+                paymentAttemptId = activeObj.optString("paymentAttemptId", ""),
+                paymentNonce = activeObj.optString("paymentNonce", ""),
+                status = activeObj.optString("status", "READY_FOR_PAYMENT")
+            )
+        } else null
+
+        return CustomerPaymentLedger(
+            baseTotalCents = obj.optLong("baseTotalCents", 0L),
+            tipMode = obj.optString("tipMode", "PER_TENDER"),
+            frozenTipCents = obj.optLong("frozenTipCents", 0L),
+            splitTargetCents = obj.optLong("splitTargetCents", 0L),
+            squareOrderId = obj.optString("squareOrderId", ""),
+            settled = obj.optBoolean("settled", false),
+            ledgerStatus = obj.optString("ledgerStatus", "UNPAID"),
+            collectedCashCents = obj.optLong("collectedCashCents", 0L),
+            authorizedCardPrincipalCents = obj.optLong("authorizedCardPrincipalCents", 0L),
+            capturedCardPrincipalCents = obj.optLong("capturedCardPrincipalCents", 0L),
+            totalTipCents = obj.optLong("totalTipCents", 0L),
+            remainingBalanceCents = obj.optLong("remainingBalanceCents", 0L),
+            tenders = tendersList,
+            activeSplitTender = activeSplit
         )
     }
 }
@@ -837,7 +1068,13 @@ sealed class TipConfirmResult {
 }
 
 sealed class PaymentTapResult {
-    data class Success(val orderId: String, val isSimulation: Boolean) : PaymentTapResult()
+    data class Success(
+        val orderId: String,
+        val isSimulation: Boolean,
+        val settled: Boolean = true,
+        val paymentLedger: CustomerPaymentLedger? = null,
+        val tender: CustomerSplitTenderSummary? = null
+    ) : PaymentTapResult()
     data class Declined(val reason: String) : PaymentTapResult()
 }
 

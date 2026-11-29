@@ -143,8 +143,14 @@ fun CustomerTerminalRoot(
                         onSelectDrink = onSelectFreeDrink,
                         onSkip = onSkipPromotion
                     )
-                    ScreenState.PAYMENT_PROCESSING -> PaymentProcessingScreen(
-                        grandTotal = session.financials.grandTotal
+                    ScreenState.PAYMENT_PROCESSING -> {
+                        val splitTap = session.paymentLedger?.activeSplitTender?.totalToTapCents
+                        PaymentProcessingScreen(
+                            grandTotal = if (splitTap != null) splitTap / 100.0 else session.calculatedGrandTotalCents / 100.0
+                        )
+                    }
+                    ScreenState.PARTIAL_PAYMENT_APPROVED -> PartialPaymentApprovedScreen(
+                        session = session
                     )
                     ScreenState.PAYMENT_SUCCESS -> PaymentSuccessScreen(
                         session = session,
@@ -701,10 +707,22 @@ fun UnifiedCheckoutScreen(
         editRequestedLocal = session.editRequested
     }
 
-    val subtotal = session.financials.discountedSubtotal
+    val splitActive = session.paymentLedger?.activeSplitTender
+    val ledger = session.paymentLedger
+    val isSplitFrozenTip = splitActive != null && !splitActive.allowCustomerTip
+    val tipBasisDollars = if (splitActive != null) {
+        splitActive.allocatedPreTaxBasisCents / 100.0
+    } else {
+        session.financials.discountedSubtotal
+    }
+    val hasPriorTenders = ledger?.tenders?.any { it.status == "AUTHORIZED" || it.status == "CAPTURED" } == true
     val tax = session.financials.salesTax
-    val tip = session.financials.tipAmount
-    val grandTotal = session.financials.grandTotal
+    val tip = (splitActive?.tipCents ?: session.calculatedTipCents) / 100.0
+    val grandTotal = if (splitActive != null) {
+        splitActive.totalToTapCents / 100.0
+    } else {
+        session.calculatedGrandTotalCents / 100.0
+    }
 
     Row(
         modifier = Modifier
@@ -814,6 +832,14 @@ fun UnifiedCheckoutScreen(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                if (line.isCustomItem || !line.taxable) {
+                                    Text(
+                                        text = if (!line.taxable) "Custom Item • Tax-Exempt" else "Custom Item",
+                                        color = ColorTextMuted,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 if (line.modifiers.isNotEmpty()) {
                                     Text(
                                         text = line.modifiers.joinToString(", ") { it.name },
@@ -887,9 +913,43 @@ fun UnifiedCheckoutScreen(
                 }
             }
 
+            if (ledger != null && (hasPriorTenders || splitActive != null)) {
+                Spacer(modifier = Modifier.height(BigiSpacing.xs))
+                val paidSoFarCents = ledger.collectedCashCents + ledger.authorizedCardPrincipalCents + ledger.capturedCardPrincipalCents
+                val remOrderCents = ledger.remainingBalanceCents.coerceAtLeast(0L)
+                Surface(
+                    color = ColorLightGray,
+                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, ColorCharcoal, RoundedCornerShape(BigiSizes.RadiusSm))
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
+                    ) {
+                        Text(
+                            text = "Paid So Far: \$${String.format(Locale.US, "%.2f", paidSoFarCents / 100.0)}",
+                            color = ColorSuccess,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Remaining: \$${String.format(Locale.US, "%.2f", remOrderCents / 100.0)}",
+                            color = ColorCharcoal,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(BigiSpacing.sm))
 
-            // Left Bottom: Offer & Edit Order Buttons (48dp touch target)
+            // Left Bottom: Offer & Edit Order Buttons (48dp touch target, locked after partial tender)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
@@ -899,7 +959,8 @@ fun UnifiedCheckoutScreen(
                         focusManager.clearFocus()
                         onBackToPromotion()
                     },
-                    border = BorderStroke(1.dp, ColorCharcoal),
+                    enabled = !hasPriorTenders && splitActive == null,
+                    border = BorderStroke(1.dp, if (!hasPriorTenders && splitActive == null) ColorCharcoal else ColorSurfaceBorder),
                     shape = RoundedCornerShape(BigiSizes.RadiusSm),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = ColorCharcoal),
                     modifier = Modifier
@@ -915,11 +976,12 @@ fun UnifiedCheckoutScreen(
                         focusManager.clearFocus()
                         onEditOrder()
                     },
+                    enabled = !hasPriorTenders && splitActive == null,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (editRequestedLocal) ColorCharcoal else ColorWhite,
                         contentColor = if (editRequestedLocal) ColorWhite else ColorCharcoal
                     ),
-                    border = BorderStroke(1.5.dp, ColorCharcoal),
+                    border = BorderStroke(1.5.dp, if (!hasPriorTenders && splitActive == null) ColorCharcoal else ColorSurfaceBorder),
                     shape = RoundedCornerShape(BigiSizes.RadiusSm),
                     modifier = Modifier
                         .weight(1.3f)
@@ -945,7 +1007,7 @@ fun UnifiedCheckoutScreen(
                 .fillMaxHeight(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            if (showCustomKeypad) {
+            if (showCustomKeypad && !isSplitFrozenTip) {
                 // ── IN-APP CUSTOM TIP KEYPAD (NEVER OPENS BROKEN SOFT IME OR AUTO-PAYS) ──
                 CustomTipKeypadPanel(
                     tipInputText = customTipText,
@@ -986,60 +1048,110 @@ fun UnifiedCheckoutScreen(
                     verticalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = "Tip",
-                        color = ColorCharcoal,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Black
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
-                    ) {
-                        TipChoiceButton(
-                            label = "No Tip",
-                            subLabel = "\$0.00",
-                            isSelected = session.selectedTipOption == TipOption.NO_TIP,
-                            onClick = { onSelectTip(TipOption.NO_TIP, "") },
-                            modifier = Modifier.weight(1f)
-                        )
-                        TipChoiceButton(
-                            label = "10%",
-                            subLabel = "\$${String.format(Locale.US, "%.2f", subtotal * 0.10)}",
-                            isSelected = session.selectedTipOption == TipOption.TIP_10,
-                            onClick = { onSelectTip(TipOption.TIP_10, "") },
-                            modifier = Modifier.weight(1f)
-                        )
-                        TipChoiceButton(
-                            label = "15%",
-                            subLabel = "\$${String.format(Locale.US, "%.2f", subtotal * 0.15)}",
-                            isSelected = session.selectedTipOption == TipOption.TIP_15,
-                            onClick = { onSelectTip(TipOption.TIP_15, "") },
-                            modifier = Modifier.weight(1f)
-                        )
+                    if (splitActive != null) {
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(ColorOrangeAccessible)
+                                .padding(horizontal = BigiSpacing.sm, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "SPLIT CARD #${splitActive.sequence}",
+                                color = ColorWhite,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = "Portion: \$${String.format(Locale.US, "%.2f", splitActive.amountCents / 100.0)}",
+                                color = ColorWhite,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
-                    ) {
-                        TipChoiceButton(
-                            label = "20%",
-                            subLabel = "\$${String.format(Locale.US, "%.2f", subtotal * 0.20)}",
-                            isSelected = session.selectedTipOption == TipOption.TIP_20,
-                            onClick = { onSelectTip(TipOption.TIP_20, "") },
-                            modifier = Modifier.weight(1f)
+                    if (isSplitFrozenTip && splitActive != null) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(ColorLightGray)
+                                .border(1.5.dp, ColorCharcoal, RoundedCornerShape(BigiSizes.RadiusSm))
+                                .padding(BigiSpacing.md)
+                        ) {
+                            Text(
+                                text = "Tip Already Applied on Order",
+                                color = ColorCharcoal,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = "Order Tip: \$${String.format(Locale.US, "%.2f", (ledger?.frozenTipCents ?: 0L) / 100.0)} • Allocated to this card: \$${String.format(Locale.US, "%.2f", splitActive.frozenTipShareCents / 100.0)}",
+                                color = ColorTextMuted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (splitActive != null) "Add Tip for This Card" else "Tip",
+                            color = ColorCharcoal,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Black
                         )
-                        TipChoiceButton(
-                            label = "Custom",
-                            subLabel = if (session.selectedTipOption == TipOption.CUSTOM && tip > 0.0) {
-                                "\$${String.format(Locale.US, "%.2f", tip)}"
-                            } else "Enter \$",
-                            isSelected = session.selectedTipOption == TipOption.CUSTOM,
-                            onClick = { showCustomKeypad = true },
-                            modifier = Modifier.weight(1f)
-                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
+                        ) {
+                            TipChoiceButton(
+                                label = "No Tip",
+                                subLabel = "\$0.00",
+                                isSelected = session.selectedTipOption == TipOption.NO_TIP,
+                                onClick = { onSelectTip(TipOption.NO_TIP, "") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            TipChoiceButton(
+                                label = "10%",
+                                subLabel = "\$${String.format(Locale.US, "%.2f", tipBasisDollars * 0.10)}",
+                                isSelected = session.selectedTipOption == TipOption.TIP_10,
+                                onClick = { onSelectTip(TipOption.TIP_10, "") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            TipChoiceButton(
+                                label = "15%",
+                                subLabel = "\$${String.format(Locale.US, "%.2f", tipBasisDollars * 0.15)}",
+                                isSelected = session.selectedTipOption == TipOption.TIP_15,
+                                onClick = { onSelectTip(TipOption.TIP_15, "") },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm)
+                        ) {
+                            TipChoiceButton(
+                                label = "20%",
+                                subLabel = "\$${String.format(Locale.US, "%.2f", tipBasisDollars * 0.20)}",
+                                isSelected = session.selectedTipOption == TipOption.TIP_20,
+                                onClick = { onSelectTip(TipOption.TIP_20, "") },
+                                modifier = Modifier.weight(1f)
+                            )
+                            TipChoiceButton(
+                                label = "Custom",
+                                subLabel = if (session.selectedTipOption == TipOption.CUSTOM && tip > 0.0) {
+                                    "\$${String.format(Locale.US, "%.2f", tip)}"
+                                } else "Enter \$",
+                                isSelected = session.selectedTipOption == TipOption.CUSTOM,
+                                onClick = { showCustomKeypad = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.weight(1f, fill = true))
@@ -1054,11 +1166,30 @@ fun UnifiedCheckoutScreen(
                             .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
                             .padding(BigiSpacing.md)
                     ) {
+                        if (splitActive != null) {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Card Portion", color = ColorTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "\$${String.format(Locale.US, "%.2f", splitActive.principalAmountCents / 100.0)}",
+                                    color = ColorCharcoal,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Tip", color = ColorTextMuted, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (isSplitFrozenTip) "Allocated Tip" else "Tip",
+                                color = ColorTextMuted,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                             Text(
                                 text = "\$${String.format(Locale.US, "%.2f", tip)}",
                                 color = if (tip > 0.0) ColorSuccess else ColorCharcoal,
@@ -1074,7 +1205,12 @@ fun UnifiedCheckoutScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Total", color = ColorCharcoal, fontSize = 16.sp, fontWeight = FontWeight.Black)
+                            Text(
+                                text = if (splitActive != null) "PAY NOW" else "Total",
+                                color = ColorCharcoal,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Black
+                            )
                             Text(
                                 text = "\$${String.format(Locale.US, "%.2f", grandTotal)}",
                                 color = ColorCharcoal,
@@ -1082,6 +1218,15 @@ fun UnifiedCheckoutScreen(
                                 fontWeight = FontWeight.Black,
                                 maxLines = 1,
                                 softWrap = false
+                            )
+                        }
+                        if (splitActive != null && ledger != null) {
+                            val remainingAfter = maxOf(0L, ledger.remainingBalanceCents - splitActive.amountCents)
+                            Text(
+                                text = "Remaining Order Balance After Card: \$${String.format(Locale.US, "%.2f", remainingAfter / 100.0)}",
+                                color = ColorTextMuted,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -1108,7 +1253,11 @@ fun UnifiedCheckoutScreen(
                 Icon(Icons.Default.Contactless, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(modifier = Modifier.width(BigiSpacing.sm))
                 Text(
-                    text = "Pay \$${String.format(Locale.US, "%.2f", grandTotal)}",
+                    text = if (splitActive != null) {
+                        "Pay Now \$${String.format(Locale.US, "%.2f", grandTotal)}"
+                    } else {
+                        "Pay \$${String.format(Locale.US, "%.2f", grandTotal)}"
+                    },
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Black,
                     maxLines = 1,
@@ -1380,6 +1529,117 @@ fun PaymentProcessingScreen(grandTotal: Double = 0.0) {
     }
 }
 
+// ─── SCREEN: PARTIAL PAYMENT APPROVED (AWAITING REMAINING BALANCE) ─────────
+
+@Composable
+fun PartialPaymentApprovedScreen(session: CheckoutSession) {
+    val ledger = session.paymentLedger
+    val lastTender = session.lastPartialTenderApproved ?: ledger?.tenders?.lastOrNull {
+        it.status == "AUTHORIZED" || it.status == "CAPTURED"
+    }
+    val remainingCents = ledger?.remainingBalanceCents ?: 0L
+    val approvedTenders = ledger?.tenders?.filter {
+        it.status == "AUTHORIZED" || it.status == "CAPTURED"
+    }.orEmpty()
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ColorWhite)
+            .padding(BigiSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(ColorSuccess),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "Partial Payment Approved",
+                tint = ColorWhite,
+                modifier = Modifier.size(36.dp)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(BigiSpacing.md))
+
+        Text(
+            text = "Partial Payment Approved",
+            color = ColorCharcoal,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Black
+        )
+
+        if (lastTender != null) {
+            Spacer(modifier = Modifier.height(BigiSpacing.xs))
+            Text(
+                text = "Approved: \$${String.format(Locale.US, "%.2f", lastTender.totalChargedCents / 100.0)}",
+                color = ColorSuccess,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+
+        Spacer(modifier = Modifier.height(BigiSpacing.md))
+
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(BigiSizes.RadiusMd))
+                .background(ColorLightGray)
+                .border(1.5.dp, ColorCharcoal, RoundedCornerShape(BigiSizes.RadiusMd))
+                .padding(BigiSpacing.md)
+        ) {
+            Text(
+                text = "REMAINING ORDER BALANCE",
+                color = ColorTextMuted,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Black
+            )
+            Text(
+                text = "\$${String.format(Locale.US, "%.2f", remainingCents / 100.0)}",
+                color = ColorOrangeAccessible,
+                fontSize = 32.sp,
+                fontWeight = FontWeight.Black
+            )
+            if (approvedTenders.isNotEmpty()) {
+                HorizontalDivider(color = ColorSurfaceBorder, modifier = Modifier.padding(vertical = 4.dp))
+                approvedTenders.forEach { t ->
+                    val label = when {
+                        t.method == "CASH" -> "Cash"
+                        t.cardBrand.isNotBlank() && t.last4.isNotBlank() -> "${t.cardBrand} •• ${t.last4}"
+                        else -> "Card"
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("#${t.sequence} $label", color = ColorCharcoal, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text("\$${String.format(Locale.US, "%.2f", t.appliedAmountCents / 100.0)}", color = ColorCharcoal, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(BigiSpacing.md))
+
+        Text(
+            text = "Cashier can now take Cash or tap next Card for remaining balance",
+            color = ColorTextMuted,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
 // ─── SCREEN: PAYMENT APPROVED (VERIFIED BACKEND CONFIRMATION ONLY) ──────────
 
 @Composable
@@ -1436,6 +1696,48 @@ fun PaymentSuccessScreen(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
+        }
+
+        val approvedTenders = session.paymentLedger?.tenders?.filter {
+            it.status == "AUTHORIZED" || it.status == "CAPTURED"
+        }.orEmpty()
+        if (approvedTenders.size > 1) {
+            Spacer(modifier = Modifier.height(BigiSpacing.sm))
+            Column(
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .widthIn(max = 420.dp)
+                    .fillMaxWidth()
+                    .background(ColorLightGray, RoundedCornerShape(BigiSizes.RadiusSm))
+                    .border(1.dp, ColorSurfaceBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                    .padding(BigiSpacing.sm)
+            ) {
+                Text(
+                    text = "MIXED PAYMENT BREAKDOWN",
+                    color = ColorTextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black
+                )
+                approvedTenders.forEach { t ->
+                    val name = when {
+                        t.method == "CASH" -> "Cash"
+                        t.cardBrand.isNotBlank() && t.last4.isNotBlank() -> "${t.cardBrand} •• ${t.last4}"
+                        else -> "Card"
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(name, color = ColorCharcoal, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "\$${String.format(Locale.US, "%.2f", t.totalChargedCents / 100.0)}",
+                            color = ColorCharcoal,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(BigiSpacing.sm))

@@ -68,9 +68,33 @@ object PosApiErrorParser {
                 "Unable to verify payment right now. Check Wi-Fi and tap Check Payment."
             "STALE_CART_REVISION" ->
                 "Cart synced with newer terminal update. Please retry."
+            "MANAGER_PIN_REQUIRED" ->
+                "Manager PIN is required for this custom item or reversal."
+            "INVALID_MANAGER_PIN" ->
+                "Incorrect Manager PIN. Verify and try again."
+            "CUSTOM_ITEM_EXCEEDS_MAX_LIMIT" ->
+                "Custom item amount exceeds the maximum allowed limit."
+            "CUSTOM_ITEMS_DISABLED" ->
+                "Custom sale items are currently disabled."
+            "ORDER_FINANCIAL_LOCKED_AFTER_TENDER" ->
+                "Order total is locked because a partial payment has already been collected."
+            "EXCEEDS_REMAINING_BALANCE", "INVALID_SPLIT_AMOUNT" ->
+                "Payment amount must be greater than $0.00 and within the remaining balance."
+            "TENDER_ALREADY_IN_FLIGHT" ->
+                "Another card tender is currently processing on Customer Pixel."
+            "CANNOT_CANCEL_WITH_COLLECTED_TENDERS", "CANNOT_RESET_PARTIALLY_PAID", "SPLIT_PAYMENT_ACTIVE" ->
+                "Partial payments collected. Finish remaining split payment or authorize Void/Refund."
+            "TERMINAL_NOT_PAIRED", "SQUARE_TERMINAL_UNSUPPORTED_OR_OFFLINE" ->
+                "Square Terminal is unavailable or unpaired. Use Pixel 8a or Cash."
+            "SQUARE_SETTLEMENT_FAILED" ->
+                "Unable to finalize split order on Square yet. Check Payment to retry."
+            "SQUARE_VOID_FAILED", "SQUARE_REFUND_FAILED" ->
+                "Unable to reverse Square payment right now. Retry with Manager PIN."
             else -> when {
-                httpCode == 401 || httpCode == 403 ->
+                httpCode == 401 ->
                     "Customer terminal needs pairing. Open the Pixel 8a tab to pair."
+                httpCode == 403 ->
+                    jsonMsg.ifBlank { "Manager authorization required." }
                 httpCode == 404 ->
                     "No active checkout session found on terminal."
                 httpCode == 409 ->
@@ -125,6 +149,16 @@ object PosApiErrorParser {
  * BIGI AWASAANA NATIVE CHROMEOS CASHIER POS — API CLIENT
  * High-performance, lightweight HTTP REST client connecting to staging posDeviceApi.
  */
+data class SplitCashApiResult(
+    val success: Boolean,
+    val settled: Boolean,
+    val orderId: String? = null,
+    val cashReceived: Double = 0.0,
+    val changeDue: Double = 0.0,
+    val amountApplied: Double = 0.0,
+    val paymentLedger: PaymentLedgerState? = null
+)
+
 open class PosCashierApiClient(
     initialBaseUrl: String = "https://us-central1-bigi-awasaana-staging.cloudfunctions.net/posDeviceApi",
     val registerId: String = "reg_chromebook_01"
@@ -622,6 +656,12 @@ open class PosCashierApiClient(
                             balanceDue = o.optDouble("balanceDue", 0.0),
                             paymentStatus = o.optString("paymentStatus", "PAID"),
                             tenderType = o.optString("tenderType", "Cash"),
+                            isSplitPayment = o.optBoolean("isSplitPayment", false),
+                            tenders = parseSplitTenders(o.optJSONArray("tenders")),
+                            cashCollected = o.optDouble("cashCollected", 0.0),
+                            cardCollected = o.optDouble("cardCollected", 0.0),
+                            refundedAmount = o.optDouble("refundedAmount", 0.0),
+                            squareOrderId = o.optString("squareOrderId", ""),
                             status = o.optString("status", "pending"),
                             rawStatus = o.optString("rawStatus", o.optString("status", "pending")),
                             itemCount = o.optInt("itemCount", if (linesList.isNotEmpty()) linesList.sumOf { it.quantity } else 1),
@@ -878,6 +918,14 @@ open class PosCashierApiClient(
                     put("lineTotal", line.lineTotal)
                     put("notes", line.notes)
                     put("isPromotionalReward", line.isPromotionalReward)
+                    if (line.isCustomItem) {
+                        put("isCustomItem", true)
+                        put("taxClass", line.taxClass)
+                        put("taxable", line.taxable)
+                        put("approvedByManager", line.approvedByManager)
+                        put("managerAuthorized", line.managerAuthorized)
+                        if (line.managerAuthDigest.isNotBlank()) put("managerAuthDigest", line.managerAuthDigest)
+                    }
 
                     val modsArray = JSONArray()
                     line.modifiers.forEach { mod ->
@@ -935,7 +983,13 @@ open class PosCashierApiClient(
                     img = resolveFullImgUrl(l.optString("img", l.optString("imageUrl", ""))),
                     modifiers = parsedMods,
                     notes = l.optString("notes", ""),
-                    isPromotionalReward = l.optBoolean("isPromotionalReward", false)
+                    isPromotionalReward = l.optBoolean("isPromotionalReward", false),
+                    isCustomItem = l.optBoolean("isCustomItem", l.optString("itemId", "").startsWith("custom_")),
+                    taxClass = l.optString("taxClass", TaxClassification.PREPARED_FOOD_TAXABLE.code),
+                    taxable = l.optBoolean("taxable", true),
+                    approvedByManager = l.optBoolean("approvedByManager", false),
+                    managerAuthorized = l.optBoolean("managerAuthorized", false),
+                    managerAuthDigest = l.optString("managerAuthDigest", "")
                 )
             )
         }
@@ -1103,7 +1157,298 @@ open class PosCashierApiClient(
             boundDeviceId = boundDeviceId,
             boundAtMs = boundAtMs,
             isExpired = s.optBoolean("isExpired", false),
-            paymentAttemptId = if (s.has("paymentAttemptId") && !s.isNull("paymentAttemptId")) s.optString("paymentAttemptId") else null
+            paymentAttemptId = if (s.has("paymentAttemptId") && !s.isNull("paymentAttemptId")) s.optString("paymentAttemptId") else null,
+            paymentLedger = parsePaymentLedger(s.optJSONObject("paymentLedger"))
+        )
+    }
+
+    private suspend fun postJsonEndpoint(endpoint: String, body: JSONObject, readTimeoutMs: Int = 7000): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("$baseUrl$endpoint")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                doOutput = true
+                connectTimeout = 5000
+                readTimeout = readTimeoutMs
+            }
+            OutputStreamWriter(conn.outputStream).use {
+                it.write(body.toString())
+                it.flush()
+            }
+            if (conn.responseCode == 200) {
+                Result.success(JSONObject(readHttpResponseBody(conn, isError = false)))
+            } else {
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), endpoint))
+            }
+        } catch (e: Exception) {
+            Result.failure(PosApiErrorParser.fromThrowable(e, endpoint))
+        }
+    }
+
+    open suspend fun fetchCustomItemConfig(): Result<CustomItemConfig> = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("$baseUrl/customItem/config")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 4000
+                readTimeout = 5000
+            }
+            if (conn.responseCode == 200) {
+                val json = JSONObject(readHttpResponseBody(conn, isError = false))
+                val c = json.optJSONObject("config") ?: JSONObject()
+                Result.success(
+                    CustomItemConfig(
+                        allowCustomItems = c.optBoolean("allowCustomItems", true),
+                        maxCashierUnitPriceCents = c.optLong("maxCashierUnitPriceCents", 10000L),
+                        maxManagerUnitPriceCents = c.optLong("maxManagerUnitPriceCents", 100000L),
+                        requirePinForTaxExempt = c.optBoolean("requirePinForTaxExempt", true),
+                        requireManagerPinAlways = c.optBoolean("requireManagerPinAlways", false)
+                    )
+                )
+            } else {
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/customItem/config"))
+            }
+        } catch (e: Exception) {
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/customItem/config"))
+        }
+    }
+
+    open suspend fun validateCustomSaleItem(
+        line: CartLineItem,
+        managerPin: String = ""
+    ): Result<CartLineItem> {
+        val body = JSONObject().apply {
+            put("registerId", registerId)
+            if (managerPin.isNotBlank()) put("managerPin", managerPin)
+            put("line", JSONObject().apply {
+                put("lineId", line.lineId)
+                put("itemId", line.itemId)
+                put("name", line.name)
+                put("unitPriceCents", kotlin.math.round(line.unitPrice * 100.0).toLong())
+                put("unitPrice", line.unitPrice)
+                put("quantity", line.quantity)
+                put("taxClass", line.taxClass)
+                put("taxable", line.taxable)
+                put("notes", line.notes)
+                put("isCustomItem", true)
+            })
+        }
+        return postJsonEndpoint("/customItem/validate", body).map { json ->
+            val validated = parseCartLines(JSONArray().apply { put(json.getJSONObject("line")) }).firstOrNull()
+                ?: line.copy(isCustomItem = true)
+            validated
+        }
+    }
+
+    open suspend fun setSplitTipMode(
+        deviceId: String,
+        tipMode: String,
+        frozenTipCents: Long = 0L
+    ): Result<PaymentLedgerState> {
+        val body = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("tipMode", tipMode)
+            put("frozenTipCents", frozenTipCents)
+        }
+        return postJsonEndpoint("/split/tipMode", body).map { json ->
+            parsePaymentLedger(json.optJSONObject("paymentLedger")) ?: PaymentLedgerState(tipMode = tipMode, frozenTipCents = frozenTipCents)
+        }
+    }
+
+    open suspend fun createEqualSplitPlan(
+        deviceId: String,
+        splitCount: Int
+    ): Result<PaymentLedgerState> {
+        val body = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("splitCount", splitCount)
+        }
+        return postJsonEndpoint("/split/equalPlan", body).map { json ->
+            parsePaymentLedger(json.optJSONObject("paymentLedger")) ?: PaymentLedgerState()
+        }
+    }
+
+    open suspend fun recordSplitCashTender(
+        deviceId: String,
+        amountCents: Long,
+        cashReceivedCents: Long,
+        idempotencyKey: String,
+        shareIndex: Int? = null
+    ): Result<SplitCashApiResult> {
+        val body = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("amountCents", amountCents)
+            put("cashReceivedCents", cashReceivedCents)
+            put("idempotencyKey", idempotencyKey)
+            if (shareIndex != null) put("shareIndex", shareIndex)
+        }
+        return postJsonEndpoint("/split/cash", body, readTimeoutMs = 9000).map { json ->
+            SplitCashApiResult(
+                success = json.optBoolean("success", true),
+                settled = json.optBoolean("settled", false),
+                orderId = json.optString("orderId", "").ifBlank { null },
+                cashReceived = json.optDouble("cashReceived", cashReceivedCents / 100.0),
+                changeDue = json.optDouble("changeDue", 0.0),
+                amountApplied = json.optDouble("amountApplied", amountCents / 100.0),
+                paymentLedger = parsePaymentLedger(json.optJSONObject("paymentLedger"))
+            )
+        }
+    }
+
+    open suspend fun startSplitCardTender(
+        deviceId: String,
+        amountCents: Long,
+        shareIndex: Int? = null
+    ): Result<PaymentLedgerState> {
+        val body = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("amountCents", amountCents)
+            if (shareIndex != null) put("shareIndex", shareIndex)
+        }
+        return postJsonEndpoint("/split/card/start", body, readTimeoutMs = 9000).map { json ->
+            parsePaymentLedger(json.optJSONObject("paymentLedger")) ?: PaymentLedgerState()
+        }
+    }
+
+    open suspend fun startSplitTerminalTender(
+        deviceId: String,
+        amountCents: Long,
+        terminalDeviceId: String
+    ): Result<PaymentLedgerState> {
+        val body = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("amountCents", amountCents)
+            put("terminalDeviceId", terminalDeviceId)
+        }
+        return postJsonEndpoint("/split/terminal/start", body, readTimeoutMs = 9000).map { json ->
+            parsePaymentLedger(json.optJSONObject("paymentLedger")) ?: PaymentLedgerState()
+        }
+    }
+
+    open suspend fun cancelAndReverseSplit(
+        deviceId: String,
+        managerPin: String,
+        reason: String = "Split checkout canceled by cashier"
+    ): Result<PaymentLedgerState> {
+        val body = JSONObject().apply {
+            put("deviceId", deviceId)
+            put("managerPin", managerPin)
+            put("reason", reason)
+        }
+        return postJsonEndpoint("/split/cancelAndReverse", body, readTimeoutMs = 10000).map { json ->
+            parsePaymentLedger(json.optJSONObject("paymentLedger")) ?: PaymentLedgerState(ledgerStatus = "CANCELED")
+        }
+    }
+
+    private fun parseSplitTenders(arr: JSONArray?): List<SplitTenderRecord> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<SplitTenderRecord>()
+        for (i in 0 until arr.length()) {
+            val t = arr.optJSONObject(i) ?: continue
+            val method = t.optString("method", t.optString("type", "CARD_PIXEL"))
+            val isCash = method.equals("CASH", ignoreCase = true) || t.optString("type", "").equals("CASH", ignoreCase = true)
+            val cardBrand = if (t.has("cardBrand") && !t.isNull("cardBrand")) t.optString("cardBrand", "") else ""
+            val last4 = if (t.has("last4") && !t.isNull("last4")) t.optString("last4", "") else ""
+            val defaultLabel = if (isCash) "Cash" else if (last4.isNotBlank() && last4 != "XXXX") "${cardBrand.ifBlank { "Card" }} ending in $last4" else cardBrand.ifBlank { "Card" }
+            out.add(
+                SplitTenderRecord(
+                    tenderId = t.optString("tenderId", "tnd_$i"),
+                    sequence = t.optInt("sequence", i + 1),
+                    type = if (isCash) "CASH" else "CARD",
+                    method = method,
+                    label = t.optString("label", t.optString("receiptLabel", defaultLabel)).ifBlank { defaultLabel },
+                    principalCents = t.optLong("principalAmountCents", t.optLong("principalCents", 0L)),
+                    frozenTipShareCents = t.optLong("frozenTipShareCents", 0L),
+                    appliedAmountCents = t.optLong("appliedAmountCents", t.optLong("amountCents", t.optLong("principalAmountCents", 0L))),
+                    tipAmountCents = t.optLong("tipAmountCents", t.optLong("tipCents", 0L)),
+                    totalChargedCents = t.optLong("totalChargedCents", t.optLong("amountCents", 0L)),
+                    cashReceivedCents = t.optLong("cashReceivedCents", 0L),
+                    changeDueCents = t.optLong("changeDueCents", 0L),
+                    status = t.optString("status", "AUTHORIZED"),
+                    squarePaymentId = if (t.has("squarePaymentId") && !t.isNull("squarePaymentId")) t.optString("squarePaymentId", "") else "",
+                    squareOrderId = if (t.has("squareOrderId") && !t.isNull("squareOrderId")) t.optString("squareOrderId", "") else "",
+                    cardBrand = cardBrand,
+                    last4 = last4,
+                    authorizationCode = if (t.has("authorizationCode") && !t.isNull("authorizationCode")) t.optString("authorizationCode", "") else "",
+                    errorMessage = if (t.has("errorMessage") && !t.isNull("errorMessage")) t.optString("errorMessage", "") else "",
+                    createdAt = t.optLong("createdAt", 0L)
+                )
+            )
+        }
+        return out
+    }
+
+    private fun parsePaymentLedger(obj: JSONObject?): PaymentLedgerState? {
+        if (obj == null) return null
+        val activeObj = obj.optJSONObject("activeSplitTender")
+        val activeTender = if (activeObj != null) {
+            ActiveSplitTenderState(
+                tenderId = activeObj.optString("tenderId", ""),
+                sequence = activeObj.optInt("sequence", 1),
+                method = activeObj.optString("method", "CARD_PIXEL"),
+                squareOrderId = activeObj.optString("squareOrderId", ""),
+                amountCents = activeObj.optLong("amountCents", 0L),
+                principalAmountCents = activeObj.optLong("principalAmountCents", 0L),
+                frozenTipShareCents = activeObj.optLong("frozenTipShareCents", 0L),
+                allocatedPreTaxBasisCents = activeObj.optLong("allocatedPreTaxBasisCents", 0L),
+                allowCustomerTip = activeObj.optBoolean("allowCustomerTip", true),
+                selectedTipType = activeObj.optString("selectedTipType", "no_tip"),
+                tipCents = activeObj.optLong("tipCents", 0L),
+                tipRevision = activeObj.optLong("tipRevision", 0L),
+                totalToTapCents = activeObj.optLong("totalToTapCents", 0L),
+                paymentAttemptId = activeObj.optString("paymentAttemptId", ""),
+                shareIndex = if (activeObj.has("shareIndex") && !activeObj.isNull("shareIndex")) activeObj.optInt("shareIndex") else null,
+                status = activeObj.optString("status", "READY_FOR_PAYMENT"),
+                errorMessage = if (activeObj.has("errorMessage") && !activeObj.isNull("errorMessage")) activeObj.optString("errorMessage", "") else ""
+            )
+        } else null
+
+        val planObj = obj.optJSONObject("equalSplitPlan")
+        val plan = if (planObj != null) {
+            val shArr = planObj.optJSONArray("shares") ?: JSONArray()
+            val sharesList = mutableListOf<EqualSplitShare>()
+            for (k in 0 until shArr.length()) {
+                val sh = shArr.optJSONObject(k) ?: continue
+                sharesList.add(
+                    EqualSplitShare(
+                        shareIndex = sh.optInt("shareIndex", k + 1),
+                        label = sh.optString("label", "Share ${k + 1}"),
+                        amountCents = sh.optLong("amountCents", 0L),
+                        status = sh.optString("status", "UNPAID"),
+                        tenderId = if (sh.has("tenderId") && !sh.isNull("tenderId")) sh.optString("tenderId") else null
+                    )
+                )
+            }
+            EqualSplitPlan(
+                splitCount = planObj.optInt("splitCount", 2),
+                totalSplitCents = planObj.optLong("totalSplitCents", 0L),
+                shares = sharesList
+            )
+        } else null
+
+        return PaymentLedgerState(
+            baseTotalCents = obj.optLong("baseTotalCents", 0L),
+            tipMode = obj.optString("tipMode", "PER_TENDER"),
+            frozenTipCents = obj.optLong("frozenTipCents", 0L),
+            splitTargetCents = obj.optLong("splitTargetCents", 0L),
+            squareOrderId = if (obj.has("squareOrderId") && !obj.isNull("squareOrderId")) obj.optString("squareOrderId", "") else "",
+            settled = obj.optBoolean("settled", false),
+            orderSnapshotLocked = obj.optBoolean("orderSnapshotLocked", false),
+            hasCompletedOrAuthorizedTenders = obj.optBoolean("hasCompletedOrAuthorizedTenders", false),
+            ledgerStatus = obj.optString("ledgerStatus", "UNPAID"),
+            collectedCashCents = obj.optLong("collectedCashCents", 0L),
+            authorizedCardPrincipalCents = obj.optLong("authorizedCardPrincipalCents", 0L),
+            capturedCardPrincipalCents = obj.optLong("capturedCardPrincipalCents", 0L),
+            authorizedCardTipCents = obj.optLong("authorizedCardTipCents", 0L),
+            capturedTipCents = obj.optLong("capturedTipCents", 0L),
+            collectedTipSoFarCents = obj.optLong("collectedTipSoFarCents", 0L),
+            totalTipCents = obj.optLong("totalTipCents", 0L),
+            totalAppliedToBalanceCents = obj.optLong("totalAppliedToBalanceCents", 0L),
+            remainingBalanceCents = obj.optLong("remainingBalanceCents", 0L),
+            tenders = parseSplitTenders(obj.optJSONArray("tenders")),
+            activeSplitTender = activeTender,
+            equalSplitPlan = plan
         )
     }
 }

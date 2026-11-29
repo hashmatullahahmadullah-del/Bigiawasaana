@@ -24,14 +24,124 @@ enum class OrderType(val code: String, val label: String) {
     CATERING("catering", "Catering")
 }
 
+enum class TaxClassification(val code: String, val label: String, val taxable: Boolean) {
+    PREPARED_FOOD_TAXABLE("PREPARED_FOOD_TAXABLE", "Prepared Food (10.25% Tax)", true),
+    COLD_EXEMPT_GROCERY("COLD_EXEMPT_GROCERY", "Cold Grocery (Tax-Exempt 0%)", false),
+    NON_TAXABLE_FEE("NON_TAXABLE_FEE", "Service / Non-Taxable (0%)", false)
+}
+
 enum class PaymentState(val label: String) {
     UNPAID("Ready to Charge"),
     WAITING_FOR_CUSTOMER("Waiting for Tip / Customer"),
+    PARTIALLY_PAID("Partially Paid"),
     PAYMENT_PROCESSING("Tap / Card Processing..."),
     PAID("Paid"),
     FAILED("Payment Declined / Failed"),
     CANCELED("Checkout Canceled"),
     RECONCILING("Reconciling Payment...")
+}
+
+data class SplitTenderRecord(
+    val tenderId: String,
+    val sequence: Int = 1,
+    val type: String = "CARD", // CASH | CARD
+    val method: String = "CARD_PIXEL", // CASH | CARD_PIXEL | CARD_TERMINAL
+    val label: String = "Card",
+    val principalCents: Long = 0L,
+    val frozenTipShareCents: Long = 0L,
+    val appliedAmountCents: Long = 0L,
+    val tipAmountCents: Long = 0L,
+    val totalChargedCents: Long = 0L,
+    val cashReceivedCents: Long = 0L,
+    val changeDueCents: Long = 0L,
+    val status: String = "AUTHORIZED", // AUTHORIZED | CAPTURED | FAILED | CANCELED | REFUNDED | REVERSED
+    val squarePaymentId: String = "",
+    val squareOrderId: String = "",
+    val cardBrand: String = "",
+    val last4: String = "",
+    val authorizationCode: String = "",
+    val errorMessage: String = "",
+    val createdAt: Long = 0L
+)
+
+data class ActiveSplitTenderState(
+    val tenderId: String = "",
+    val sequence: Int = 1,
+    val method: String = "CARD_PIXEL",
+    val squareOrderId: String = "",
+    val amountCents: Long = 0L,
+    val principalAmountCents: Long = 0L,
+    val frozenTipShareCents: Long = 0L,
+    val allocatedPreTaxBasisCents: Long = 0L,
+    val allowCustomerTip: Boolean = true,
+    val selectedTipType: String = "no_tip",
+    val tipCents: Long = 0L,
+    val tipRevision: Long = 0L,
+    val totalToTapCents: Long = 0L,
+    val paymentAttemptId: String = "",
+    val shareIndex: Int? = null,
+    val status: String = "READY_FOR_PAYMENT",
+    val errorMessage: String = ""
+)
+
+data class EqualSplitShare(
+    val shareIndex: Int,
+    val label: String,
+    val amountCents: Long,
+    val status: String = "UNPAID",
+    val tenderId: String? = null
+)
+
+data class EqualSplitPlan(
+    val splitCount: Int = 2,
+    val totalSplitCents: Long = 0L,
+    val shares: List<EqualSplitShare> = emptyList()
+)
+
+data class PaymentLedgerState(
+    val baseTotalCents: Long = 0L,
+    val tipMode: String = "PER_TENDER", // PER_TENDER | ORDER_FROZEN
+    val frozenTipCents: Long = 0L,
+    val splitTargetCents: Long = 0L,
+    val squareOrderId: String = "",
+    val settled: Boolean = false,
+    val orderSnapshotLocked: Boolean = false,
+    val hasCompletedOrAuthorizedTenders: Boolean = false,
+    val ledgerStatus: String = "UNPAID", // UNPAID | PARTIALLY_PAID | PAYMENT_PROCESSING | READY_TO_SETTLE | PAID | REFUND_PENDING | CANCELED
+    val collectedCashCents: Long = 0L,
+    val authorizedCardPrincipalCents: Long = 0L,
+    val capturedCardPrincipalCents: Long = 0L,
+    val authorizedCardTipCents: Long = 0L,
+    val capturedTipCents: Long = 0L,
+    val collectedTipSoFarCents: Long = 0L,
+    val totalTipCents: Long = 0L,
+    val totalAppliedToBalanceCents: Long = 0L,
+    val remainingBalanceCents: Long = 0L,
+    val tenders: List<SplitTenderRecord> = emptyList(),
+    val activeSplitTender: ActiveSplitTenderState? = null,
+    val equalSplitPlan: EqualSplitPlan? = null
+)
+
+data class CustomItemConfig(
+    val allowCustomItems: Boolean = true,
+    val maxCashierUnitPriceCents: Long = 10000L,
+    val maxManagerUnitPriceCents: Long = 100000L,
+    val requirePinForTaxExempt: Boolean = true,
+    val requireManagerPinAlways: Boolean = false
+)
+
+object SplitMathEngine {
+    fun computeEqualSharesCents(totalCents: Long, peopleCount: Int): List<Long> {
+        val safeTotal = totalCents.coerceAtLeast(0L)
+        val safeCount = peopleCount.coerceIn(2, 12)
+        val base = safeTotal / safeCount
+        val rem = (safeTotal % safeCount).toInt()
+        return (0 until safeCount).map { idx -> base + if (idx < rem) 1L else 0L }
+    }
+
+    fun isValidSplitPaymentAmount(amountCents: Long, remainingCents: Long): Boolean {
+        return amountCents > 0L && amountCents <= remainingCents
+    }
 }
 
 enum class SyncConnectionState(val label: String) {
@@ -108,7 +218,13 @@ data class CartLineItem(
     val img: String = "",
     val modifiers: List<SelectedModifier> = emptyList(),
     val notes: String = "",
-    val isPromotionalReward: Boolean = false
+    val isPromotionalReward: Boolean = false,
+    val isCustomItem: Boolean = false,
+    val taxClass: String = TaxClassification.PREPARED_FOOD_TAXABLE.code,
+    val taxable: Boolean = true,
+    val approvedByManager: Boolean = false,
+    val managerAuthorized: Boolean = false,
+    val managerAuthDigest: String = ""
 )
 
 data class FinancialSnapshot(
@@ -116,6 +232,8 @@ data class FinancialSnapshot(
     val discountPercent: Double = 0.0,
     val discountAmount: Double = 0.0,
     val discountedSubtotal: Double = 0.0,
+    val taxableSubtotal: Double = 0.0,
+    val nonTaxableSubtotal: Double = 0.0,
     val salesTax: Double = 0.0,
     val taxRate: Double = 0.1025, // CDTFA Los Angeles / Reseda 10.25%
     val tipAmount: Double = 0.0,
@@ -158,7 +276,8 @@ data class CustomerDisplayState(
     val boundDeviceId: String = "",
     val boundAtMs: Long = 0L,
     val isExpired: Boolean = false,
-    val paymentAttemptId: String? = null
+    val paymentAttemptId: String? = null,
+    val paymentLedger: PaymentLedgerState? = null
 )
 
 data class PaymentDetails(
@@ -202,6 +321,12 @@ data class PosOrder(
     val balanceDue: Double = 0.0,
     val paymentStatus: String = "PAID",
     val tenderType: String = "Cash",
+    val isSplitPayment: Boolean = false,
+    val tenders: List<SplitTenderRecord> = emptyList(),
+    val cashCollected: Double = 0.0,
+    val cardCollected: Double = 0.0,
+    val refundedAmount: Double = 0.0,
+    val squareOrderId: String = "",
     val status: String = "pending",
     val rawStatus: String = "pending",
     val itemCount: Int = 0,
@@ -335,6 +460,11 @@ object PosPricingEngine {
             if (line.isPromotionalReward) 0L
             else (line.unitPrice * 100.0).roundToLong() * line.quantity.coerceAtLeast(1)
         }
+        val taxableBaseCents = lines.sumOf { line ->
+            if (line.isPromotionalReward || !line.taxable) 0L
+            else (line.unitPrice * 100.0).roundToLong() * line.quantity.coerceAtLeast(1)
+        }
+        val nonTaxableBaseCents = (baseSubtotalCents - taxableBaseCents).coerceAtLeast(0L)
 
         val discountCents = when {
             discountPercent > 0.0 -> {
@@ -348,7 +478,14 @@ object PosPricingEngine {
         }
 
         val discountedSubtotalCents = (baseSubtotalCents - discountCents).coerceAtLeast(0L)
-        val taxCents = (discountedSubtotalCents * CDTFA_TAX_RATE).roundToLong()
+        val taxableDiscountCents = when {
+            discountCents <= 0L || baseSubtotalCents <= 0L || taxableBaseCents <= 0L -> 0L
+            nonTaxableBaseCents == 0L -> discountCents
+            else -> (discountCents * (taxableBaseCents.toDouble() / baseSubtotalCents.toDouble())).roundToLong()
+        }
+        val discountedTaxableCents = (taxableBaseCents - taxableDiscountCents).coerceAtLeast(0L)
+        val discountedNonTaxableCents = (discountedSubtotalCents - discountedTaxableCents).coerceAtLeast(0L)
+        val taxCents = (discountedTaxableCents * CDTFA_TAX_RATE).roundToLong()
         val tipCents = (tipAmount * 100.0).roundToLong().coerceIn(0L, 10000L)
         val grandTotalCents = discountedSubtotalCents + taxCents + tipCents
 
@@ -357,6 +494,8 @@ object PosPricingEngine {
             discountPercent = discountPercent,
             discountAmount = discountCents / 100.0,
             discountedSubtotal = discountedSubtotalCents / 100.0,
+            taxableSubtotal = discountedTaxableCents / 100.0,
+            nonTaxableSubtotal = discountedNonTaxableCents / 100.0,
             salesTax = taxCents / 100.0,
             taxRate = CDTFA_TAX_RATE,
             tipAmount = tipCents / 100.0,

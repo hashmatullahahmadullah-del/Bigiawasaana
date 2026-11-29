@@ -63,15 +63,20 @@ fun ActiveCartPanel(
     onReconcilePayment: () -> Unit = {},
     onReconnectPixel: () -> Unit = {},
     onOpenCashTender: () -> Unit,
+    onOpenSplitPayment: () -> Unit = {},
+    onOpenSplitVoid: () -> Unit = {},
     onHoldOrder: () -> Unit,
     onClearCart: () -> Unit,
     onApprovePromotion: () -> Unit,
     onRejectPromotion: () -> Unit,
     onStartNewTicket: () -> Unit,
+    paymentLedger: PaymentLedgerState? = null,
+    settledReceiptTenders: List<SplitTenderRecord> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     var orderTypeExpanded by remember { mutableStateOf(false) }
-    val lockEdits = isPaid || paymentState == PaymentState.PAYMENT_PROCESSING
+    val hasPartialTenders = paymentLedger?.hasCompletedOrAuthorizedTenders == true
+    val lockEdits = isPaid || paymentState == PaymentState.PAYMENT_PROCESSING || hasPartialTenders
     val isCompactHeight = LocalConfiguration.current.screenHeightDp < 520
 
     Surface(
@@ -501,9 +506,103 @@ fun ActiveCartPanel(
                         paidMethod = paidMethod ?: "Approved",
                         grandTotal = financials.grandTotal,
                         orderId = completedOrderId,
+                        tenders = settledReceiptTenders,
                         onStartNewTicket = onStartNewTicket
                     )
                 } else {
+                    if (hasPartialTenders && paymentLedger != null) {
+                        val paidAndAuthorized = paymentLedger.collectedCashCents +
+                            paymentLedger.authorizedCardPrincipalCents +
+                            paymentLedger.capturedCardPrincipalCents +
+                            paymentLedger.collectedTipSoFarCents
+                        val remainingDue = paymentLedger.remainingBalanceCents.coerceAtLeast(0L)
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = BigiSpacing.xs)
+                                .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                .background(BigiSurface)
+                                .border(width = 2.dp, color = BigiAccessibleOrange, shape = RoundedCornerShape(BigiSizes.RadiusSm))
+                                .padding(BigiSpacing.sm)
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "SPLIT ACTIVE • CART LOCKED",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = BigiAccessibleOrange
+                                )
+                                Text(
+                                    text = "${paymentLedger.tenders.count { it.status == "CAPTURED" || it.status == "AUTHORIZED" }} tender(s)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BigiTextSecondary
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Paid: $${"%.2f".format(paidAndAuthorized / 100.0)}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = BigiGreen
+                                )
+                                Text(
+                                    text = "Remaining: $${"%.2f".format(remainingDue / 100.0)}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Black,
+                                    color = BigiTextPrimary
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = onOpenSplitPayment,
+                                    colors = ButtonDefaults.buttonColors(containerColor = BigiAccessibleOrange),
+                                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                                    modifier = Modifier
+                                        .weight(1.4f)
+                                        .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
+                                ) {
+                                    Text(
+                                        text = "Resume Split ($${"%.2f".format(remainingDue / 100.0)})",
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.5.sp,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenSplitVoid,
+                                    shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                                    border = BorderStroke(1.dp, BigiRed),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = BigiRed),
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .defaultMinSize(minHeight = BigiSizes.TouchTargetMin)
+                                ) {
+                                    Text(
+                                        text = "Void/Refund",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (isChargingOnPixel || paymentState == PaymentState.PAYMENT_PROCESSING || paymentState == PaymentState.RECONCILING) {
                         Row(
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -550,7 +649,10 @@ fun ActiveCartPanel(
                         horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        val chargeEnabled = cartLines.isNotEmpty() && !isChargingOnPixel && paymentState != PaymentState.PAYMENT_PROCESSING
+                        val chargeEnabled = cartLines.isNotEmpty() &&
+                            !isChargingOnPixel &&
+                            paymentState != PaymentState.PAYMENT_PROCESSING &&
+                            !hasPartialTenders
                         Button(
                             onClick = onChargeOnPixel,
                             enabled = chargeEnabled,
@@ -591,7 +693,9 @@ fun ActiveCartPanel(
                             }
                         }
 
-                        val cashEnabled = cartLines.isNotEmpty() && paymentState != PaymentState.PAYMENT_PROCESSING
+                        val cashEnabled = cartLines.isNotEmpty() &&
+                            paymentState != PaymentState.PAYMENT_PROCESSING &&
+                            !hasPartialTenders
                         Button(
                             onClick = onOpenCashTender,
                             enabled = cashEnabled,
@@ -624,13 +728,16 @@ fun ActiveCartPanel(
                             }
                         }
 
+                        val clearEnabled = cartLines.isNotEmpty() &&
+                            paymentState != PaymentState.PAYMENT_PROCESSING &&
+                            !hasPartialTenders
                         OutlinedButton(
                             onClick = onClearCart,
-                            enabled = cartLines.isNotEmpty() && paymentState != PaymentState.PAYMENT_PROCESSING,
+                            enabled = clearEnabled,
                             shape = RoundedCornerShape(BigiSizes.RadiusSm),
                             border = BorderStroke(
                                 1.dp,
-                                if (cartLines.isNotEmpty() && paymentState != PaymentState.PAYMENT_PROCESSING) BigiRed else BigiBorder
+                                if (clearEnabled) BigiRed else BigiBorder
                             ),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 contentColor = BigiRed,
@@ -640,6 +747,38 @@ fun ActiveCartPanel(
                             modifier = Modifier.size(BigiSizes.TouchTargetMin)
                         ) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = "Clear", modifier = Modifier.size(20.dp))
+                        }
+                    }
+
+                    if (!hasPartialTenders) {
+                        Spacer(modifier = Modifier.height(BigiSpacing.xs))
+                        val splitEnabled = cartLines.isNotEmpty() &&
+                            paymentState != PaymentState.PAYMENT_PROCESSING
+                        OutlinedButton(
+                            onClick = onOpenSplitPayment,
+                            enabled = splitEnabled,
+                            shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                            border = BorderStroke(
+                                1.5.dp,
+                                if (splitEnabled) BigiCharcoal else BigiBorder
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = BigiSurface,
+                                contentColor = BigiCharcoal,
+                                disabledContentColor = BigiDisabledText
+                            ),
+                            contentPadding = PaddingValues(horizontal = BigiSpacing.md, vertical = BigiSpacing.xs),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = BigiSizes.SecondaryButtonHeight)
+                        ) {
+                            Text(
+                                text = "Split Pay / Custom Amounts",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -668,7 +807,7 @@ fun CartLineItemRow(
         modifier = modifier
             .fillMaxWidth()
             .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
-            .clickable(enabled = enabled && !line.isPromotionalReward, onClick = onEdit)
+            .clickable(enabled = enabled && !line.isPromotionalReward && !line.isCustomItem, onClick = onEdit)
             .padding(BigiSpacing.sm)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs)) {
@@ -722,9 +861,37 @@ fun CartLineItemRow(
                         color = if (line.isPromotionalReward) BigiGreen else BigiTextSecondary,
                         maxLines = 1
                     )
+                    if (line.isCustomItem || !line.taxable) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            if (line.isCustomItem) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                        .background(BigiCharcoal)
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text("CUSTOM", fontSize = 9.5.sp, fontWeight = FontWeight.Black, color = Color.White)
+                                }
+                            }
+                            if (!line.taxable) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                        .background(BigiLightGray)
+                                        .border(1.dp, BigiBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                ) {
+                                    Text("0% TAX-EXEMPT", fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = BigiTextSecondary)
+                                }
+                            }
+                        }
+                    }
                 }
 
-                if (enabled && !line.isPromotionalReward) {
+                if (enabled && !line.isPromotionalReward && !line.isCustomItem) {
                     IconButton(
                         onClick = onEdit,
                         modifier = Modifier.size(BigiSizes.TouchTargetMin)

@@ -183,17 +183,22 @@ class SquareSandboxPaymentsBridge(
         session: CheckoutSession,
         simulationShouldSucceed: Boolean
     ): SquarePaymentResult {
-        // Enforce safe pre-tax calculations
-        val foodPlusTaxCents = session.financials.discountedSubtotalCents + session.financials.salesTaxCents
-        val tipCents = session.calculatedTipCents
+        val splitActive = session.paymentLedger?.activeSplitTender
+        val foodPlusTaxCents = splitActive?.principalAmountCents
+            ?: (session.financials.discountedSubtotalCents + session.financials.salesTaxCents)
+        val tipCents = splitActive?.tipCents ?: session.calculatedTipCents
         val grandTotalCents = foodPlusTaxCents + tipCents
+        val autocomplete = splitActive == null
+        val splitOrderId = splitActive?.squareOrderId?.takeIf { it.isNotBlank() }
 
         val amountMoney = Money(foodPlusTaxCents, CurrencyCode.USD)
         val tipMoney = Money(tipCents, CurrencyCode.USD)
 
         // Fresh client-generated unique ID for this specific payment attempt.
         // Square IdempotencyKeyStorage rejects any reused paymentAttemptId with mpsdk_payment_attempt_id_reused.
-        val paymentAttemptId = session.paymentAttemptId.ifBlank {
+        val rawAttemptId = splitActive?.paymentAttemptId?.ifBlank { session.paymentAttemptId }
+            ?: session.paymentAttemptId
+        val paymentAttemptId = rawAttemptId.ifBlank {
             UUID.randomUUID().toString().replace("-", "").take(45)
         }
 
@@ -214,13 +219,14 @@ class SquareSandboxPaymentsBridge(
             }
             return SquarePaymentResult.Success(
                 paymentId = "WWqUbrByD7HC1ZaZAC9L819Vzx6YY",
-                orderId = session.sessionId,
+                orderId = splitOrderId ?: session.sessionId,
                 totalMoneyCents = grandTotalCents,
                 tipMoneyCents = tipCents,
                 cardBrand = "VISA",
                 lastFour = "1111",
                 entryMethod = "CONTACTLESS",
-                authorizationCode = "AUTH_UNIT_TEST"
+                authorizationCode = "AUTH_UNIT_TEST",
+                paymentStatus = if (autocomplete) "COMPLETED" else "APPROVED"
             )
         }
 
@@ -235,19 +241,28 @@ class SquareSandboxPaymentsBridge(
                 // CRITICAL FIXES FOR SQUARE MOBILE PAYMENTS SDK 2.7.0:
                 // 1. ProcessingMode.ONLINE_ONLY: Square Sandbox does NOT support offline transactions.
                 // 2. Fresh UUID paymentAttemptId: Never reuse session nonce or empty strings; Square IdempotencyKeyStorage prevents replay.
-                // 3. tipMoney separate from amountMoney: Square calculates Total = amountMoney (food+tax) + tipMoney = grandTotal ($45.07).
-                // 4. referenceId: Contains session.sessionId for authoritative backend correlation.
-                val paymentParams = PaymentParameters.Builder(
+                // 3. tipMoney separate from amountMoney: Square calculates Total = amountMoney + tipMoney.
+                // 4. For Split Payments: autocomplete=false and orderId attaches partial payment onto the shared Square Order.
+                val paymentParamsBuilder = PaymentParameters.Builder(
                     amountMoney,
                     ProcessingMode.ONLINE_ONLY,
-                    true, // autocomplete
+                    autocomplete,
                     paymentAttemptId
                 )
                     .tipMoney(tipMoney)
                     .locationId(effectiveLocationId)
-                    .referenceId(session.sessionId.take(40))
-                    .note("Bigi Awasaana Sandbox Order ${session.sessionId}")
-                    .build()
+                    .referenceId((splitActive?.tenderId ?: session.sessionId).take(40))
+                    .note(
+                        if (splitActive != null) {
+                            "Bigi Awasaana Split #${splitActive.sequence} (${splitActive.tenderId})"
+                        } else {
+                            "Bigi Awasaana Sandbox Order ${session.sessionId}"
+                        }
+                    )
+                if (splitOrderId != null) {
+                    paymentParamsBuilder.orderId(splitOrderId)
+                }
+                val paymentParams = paymentParamsBuilder.build()
 
                 val promptParams = PromptParameters(
                     PromptMode.DEFAULT,
@@ -328,20 +343,31 @@ class SquareSandboxPaymentsBridge(
                                     }
 
                                     val authCode = paymentId.takeLast(6)
+                                    val sqOrderId = try {
+                                        onlinePayment?.javaClass?.getMethod("getOrderId")?.invoke(onlinePayment) as? String
+                                    } catch (_: Throwable) {
+                                        null
+                                    } ?: splitOrderId ?: session.sessionId
+                                    val sqPayStatus = try {
+                                        onlinePayment?.javaClass?.getMethod("getStatus")?.invoke(onlinePayment)?.toString()
+                                    } catch (_: Throwable) {
+                                        null
+                                    } ?: if (autocomplete) "COMPLETED" else "APPROVED"
 
-                                    Log.i(TAG, "Square SDK payment callback SUCCESS: paymentId=$paymentId, total=$totalMoneyVal, brand=$brand, last4=$last4, entry=$entry")
+                                    Log.i(TAG, "Square SDK payment callback SUCCESS: paymentId=$paymentId, status=$sqPayStatus, total=$totalMoneyVal, brand=$brand, last4=$last4, entry=$entry")
 
                                     if (continuation.isActive) {
                                         continuation.resume(
                                             SquarePaymentResult.Success(
                                                 paymentId = paymentId,
-                                                orderId = session.sessionId,
+                                                orderId = sqOrderId,
                                                 totalMoneyCents = totalMoneyVal,
                                                 tipMoneyCents = tipMoneyVal,
                                                 cardBrand = brand,
                                                 lastFour = last4,
                                                 entryMethod = entry,
-                                                authorizationCode = authCode
+                                                authorizationCode = authCode,
+                                                paymentStatus = sqPayStatus
                                             )
                                         )
                                     }

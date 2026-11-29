@@ -164,37 +164,75 @@ class CustomerTerminalViewModel(
                                     startSession(activeSession)
                                 }
                             } else {
+                                val newActiveSplit = activeSession.paymentLedger?.activeSplitTender
+                                val curActiveSplit = current.paymentLedger?.activeSplitTender
                                 if (currentScreen == ScreenState.PAYMENT_PROCESSING && !isPaymentSdkInFlight) {
                                     when (activeSession.status) {
                                         "PAYMENT_SUCCESS" -> {
                                             sessionTimerJob?.cancel()
-                                            _currentSession.update { it?.copy(completedOrderId = activeSession.completedOrderId) }
+                                            _currentSession.update {
+                                                it?.copy(
+                                                    completedOrderId = activeSession.completedOrderId,
+                                                    paymentLedger = activeSession.paymentLedger
+                                                )
+                                            }
                                             _screenState.value = ScreenState.PAYMENT_SUCCESS
                                             startAutoReturnToIdle(activeSession.sessionId)
                                         }
                                         "PAYMENT_DECLINED" -> {
                                             _currentSession.update {
                                                 it?.copy(
-                                                    paymentErrorReason = "Card payment did not complete. Try again or ask cashier.",
-                                                    paymentVerificationPending = false
+                                                    paymentErrorReason = activeSession.paymentErrorReason.ifBlank {
+                                                        "Card payment did not complete. Try again or ask cashier."
+                                                    },
+                                                    paymentVerificationPending = false,
+                                                    paymentLedger = activeSession.paymentLedger
                                                 )
                                             }
                                             _screenState.value = ScreenState.PAYMENT_FAILURE
+                                        }
+                                        "PARTIALLY_PAID" -> {
+                                            val lastOk = activeSession.paymentLedger?.tenders?.lastOrNull {
+                                                it.status == "AUTHORIZED" || it.status == "CAPTURED"
+                                            }
+                                            _currentSession.value = activeSession.copy(lastPartialTenderApproved = lastOk)
+                                            _screenState.value = ScreenState.PARTIAL_PAYMENT_APPROVED
+                                        }
+                                        "SPLIT_CARD_PAYMENT" -> {
+                                            startSession(activeSession)
                                         }
                                         "READY_FOR_PAYMENT", "WAITING_FOR_TIP" -> {
                                             _screenState.value = ScreenState.ORDER_REVIEW
                                         }
                                     }
+                                } else if (activeSession.status == "PAYMENT_SUCCESS" && currentScreen != ScreenState.PAYMENT_SUCCESS && !isPaymentSdkInFlight) {
+                                    sessionTimerJob?.cancel()
+                                    _currentSession.value = activeSession
+                                    _screenState.value = ScreenState.PAYMENT_SUCCESS
+                                    startAutoReturnToIdle(activeSession.sessionId)
+                                } else if (newActiveSplit != null && curActiveSplit?.tenderId != newActiveSplit.tenderId && !isPaymentSdkInFlight) {
+                                    startSession(activeSession)
+                                } else if (activeSession.status == "PARTIALLY_PAID" && newActiveSplit == null && currentScreen != ScreenState.PARTIAL_PAYMENT_APPROVED && !isPaymentSdkInFlight) {
+                                    val lastOk = activeSession.paymentLedger?.tenders?.lastOrNull {
+                                        it.status == "AUTHORIZED" || it.status == "CAPTURED"
+                                    }
+                                    _currentSession.value = activeSession.copy(lastPartialTenderApproved = lastOk)
+                                    _screenState.value = ScreenState.PARTIAL_PAYMENT_APPROVED
                                 } else {
                                     val promoChanged = current.promotionState != activeSession.promotionState ||
                                         current.appliedRewardLabel != activeSession.appliedRewardLabel
+                                    val splitChanged = current.paymentLedger?.remainingBalanceCents != activeSession.paymentLedger?.remainingBalanceCents ||
+                                        current.paymentLedger?.tenders?.size != activeSession.paymentLedger?.tenders?.size ||
+                                        current.paymentLedger?.tipMode != activeSession.paymentLedger?.tipMode ||
+                                        curActiveSplit?.status != newActiveSplit?.status
                                     val contentChanged = current.quoteVersion != activeSession.quoteVersion ||
                                         current.cartRevision != activeSession.cartRevision ||
                                         current.lines != activeSession.lines ||
                                         current.financials.discountedSubtotalCents != activeSession.financials.discountedSubtotalCents ||
                                         current.financials.discountCents != activeSession.financials.discountCents ||
                                         current.status != activeSession.status ||
-                                        promoChanged
+                                        promoChanged ||
+                                        splitChanged
                                     if (contentChanged) {
                                         onSessionUpdated(activeSession)
                                     }
@@ -261,14 +299,37 @@ class CustomerTerminalViewModel(
             return
         }
 
-        // No Tip is strictly the default at fresh session start (preserve server tip only if recovering WAITING/READY with tip)
-        val initialTipOpt = if (session.financials.tipCents > 0L && session.status == "READY_FOR_PAYMENT") {
+        val activeSplit = session.paymentLedger?.activeSplitTender
+        if (session.status == "PARTIALLY_PAID" && activeSplit == null) {
+            val lastOk = session.paymentLedger?.tenders?.lastOrNull {
+                it.status == "AUTHORIZED" || it.status == "CAPTURED"
+            }
+            _currentSession.value = session.copy(lastPartialTenderApproved = lastOk)
+            _remainingSeconds.value = 480
+            _screenState.value = ScreenState.PARTIAL_PAYMENT_APPROVED
+            startSessionTimer()
+            return
+        }
+
+        // No Tip is strictly the default at fresh session / split card start (preserve frozen tip in Mode A)
+        val initialTipOpt = if (activeSplit != null) {
+            if (!activeSplit.allowCustomerTip) TipOption.NO_TIP
+            else when (activeSplit.selectedTipType) {
+                "10%" -> TipOption.TIP_10
+                "15%" -> TipOption.TIP_15
+                "18%" -> TipOption.TIP_18
+                "20%" -> TipOption.TIP_20
+                "custom" -> TipOption.CUSTOM
+                else -> TipOption.NO_TIP
+            }
+        } else if (session.financials.tipCents > 0L && session.status == "READY_FOR_PAYMENT") {
             TipOption.CUSTOM
         } else {
             TipOption.NO_TIP
         }
         val initialCustomInput = if (initialTipOpt == TipOption.CUSTOM) {
-            String.format(java.util.Locale.US, "%.2f", session.financials.tipCents / 100.0)
+            val cents = activeSplit?.tipCents ?: session.financials.tipCents
+            String.format(java.util.Locale.US, "%.2f", cents / 100.0)
         } else ""
         val updated = recalculateFinancials(session, initialTipOpt, initialCustomInput)
         _currentSession.value = updated
@@ -277,10 +338,12 @@ class CustomerTerminalViewModel(
         // Refresh drink options/images asynchronously cleanly
         refreshEligibleDrinks()
 
-        if (session.promotionState.approvalStatus == PromotionApprovalStatus.APPROVED ||
+        if (activeSplit != null ||
+            session.promotionState.approvalStatus == PromotionApprovalStatus.APPROVED ||
             session.promotionState.approvalStatus == PromotionApprovalStatus.REJECTED ||
             session.status == "ORDER_REVIEW" ||
-            session.status == "READY_FOR_PAYMENT"
+            session.status == "READY_FOR_PAYMENT" ||
+            session.status == "SPLIT_CARD_PAYMENT"
         ) {
             _screenState.value = ScreenState.ORDER_REVIEW
         } else {
@@ -323,8 +386,15 @@ class CustomerTerminalViewModel(
                     }
                     _screenState.value = ScreenState.PAYMENT_FAILURE
                 }
-                outcome.unlocked && outcome.status == "READY_FOR_PAYMENT" -> {
+                outcome.unlocked && (outcome.status == "READY_FOR_PAYMENT" || outcome.status == "SPLIT_CARD_PAYMENT") -> {
                     _screenState.value = ScreenState.ORDER_REVIEW
+                }
+                outcome.status == "PARTIALLY_PAID" -> {
+                    _screenState.value = if (session.paymentLedger?.activeSplitTender != null) {
+                        ScreenState.ORDER_REVIEW
+                    } else {
+                        ScreenState.PARTIAL_PAYMENT_APPROVED
+                    }
                 }
                 !outcome.verified -> {
                     _currentSession.update {
@@ -351,7 +421,8 @@ class CustomerTerminalViewModel(
         _currentSession.value = fresh.copy(
             promotionState = updatedSession.promotionState,
             appliedRewardLabel = updatedSession.appliedRewardLabel,
-            paymentVerificationPending = current.paymentVerificationPending
+            paymentVerificationPending = current.paymentVerificationPending,
+            lastPartialTenderApproved = current.lastPartialTenderApproved
         )
 
         // If subtotal/quote changed while synced to backend & customer had a tip chosen, keep server & Cashier synchronized
@@ -507,6 +578,10 @@ class CustomerTerminalViewModel(
 
     fun selectTip(option: TipOption, customTipString: String = "") {
         val session = _currentSession.value ?: return
+        val splitActive = session.paymentLedger?.activeSplitTender
+        if (splitActive != null && !splitActive.allowCustomerTip) {
+            return
+        }
         val sanitizedCustom = if (option == TipOption.CUSTOM) {
             val res = CustomTipValidator.sanitizeInput(customTipString)
             _customTipWarning.value = res.warningMessage
@@ -530,6 +605,9 @@ class CustomerTerminalViewModel(
         customTipString: String,
         explicitRevision: Int? = null
     ) {
+        val splitActive = session.paymentLedger?.activeSplitTender
+        if (splitActive != null && !splitActive.allowCustomerTip) return
+
         val targetRevision = explicitRevision ?: (++currentTipRevision)
         val engine = syncEngine ?: return
 
@@ -541,20 +619,43 @@ class CustomerTerminalViewModel(
                     CustomTipValidator.sanitizeInput(customTipString).tipCents / 100.0
                 } else 0.0
 
-                val result = engine.confirmTip(
-                    sessionId = session.sessionId,
-                    tipType = tipType,
-                    customAmount = customVal,
-                    quoteVersion = session.quoteVersion,
-                    tipRevision = targetRevision
-                )
+                val result = if (splitActive != null) {
+                    engine.confirmSplitCardTip(
+                        sessionId = session.sessionId,
+                        tenderId = splitActive.tenderId,
+                        tipType = tipType,
+                        customAmount = customVal.toString(),
+                        tipRevision = targetRevision
+                    )
+                } else {
+                    engine.confirmTip(
+                        sessionId = session.sessionId,
+                        tipType = tipType,
+                        customAmount = customVal,
+                        quoteVersion = session.quoteVersion,
+                        tipRevision = targetRevision
+                    )
+                }
                 if (result is com.bigiawasaana.pos.customer.sync.TipConfirmResult.Success) {
                     acknowledgedTipRevision = result.tipRevision
                     _currentSession.update { cur ->
                         if (cur != null && cur.sessionId == session.sessionId && cur.tipRevision <= result.tipRevision) {
+                            val updatedLedger = cur.paymentLedger?.activeSplitTender?.let { active ->
+                                if (splitActive != null && active.tenderId == splitActive.tenderId) {
+                                    cur.paymentLedger.copy(
+                                        activeSplitTender = active.copy(
+                                            tipCents = result.tipCents,
+                                            totalToTapCents = result.finalTotalCents,
+                                            paymentNonce = result.paymentNonce,
+                                            tipRevision = result.tipRevision
+                                        )
+                                    )
+                                } else cur.paymentLedger
+                            } ?: cur.paymentLedger
                             cur.copy(
                                 paymentNonce = result.paymentNonce,
-                                tipRevision = result.tipRevision
+                                tipRevision = result.tipRevision,
+                                paymentLedger = updatedLedger
                             )
                         } else cur
                     }
@@ -586,14 +687,20 @@ class CustomerTerminalViewModel(
         }
 
         _screenState.value = ScreenState.PAYMENT_PROCESSING
-        val attemptId = UUID.randomUUID().toString().replace("-", "").take(45)
+        val splitActive = session.paymentLedger?.activeSplitTender
+        val attemptId = splitActive?.paymentAttemptId?.takeIf { it.isNotBlank() }
+            ?: UUID.randomUUID().toString().replace("-", "").take(45)
         _currentSession.update { it?.copy(paymentAttemptId = attemptId) }
 
         viewModelScope.launch {
             val engine = syncEngine
             if (engine != null) {
                 try {
-                    engine.notifyPaymentProcessing(session.sessionId, attemptId)
+                    if (splitActive != null) {
+                        engine.notifySplitCardStatus(session.sessionId, splitActive.tenderId, "PAYMENT_PROCESSING", attemptId)
+                    } else {
+                        engine.notifyPaymentProcessing(session.sessionId, attemptId)
+                    }
                 } catch (_: Exception) {}
 
                 try {
@@ -601,7 +708,42 @@ class CustomerTerminalViewModel(
                 } catch (_: Exception) {}
 
                 val latestBeforeNonce = _currentSession.value ?: session
-                if (latestBeforeNonce.paymentNonce.isBlank() || acknowledgedTipRevision < currentTipRevision) {
+                val latestSplit = latestBeforeNonce.paymentLedger?.activeSplitTender
+                if (latestSplit != null) {
+                    if (latestSplit.allowCustomerTip && (latestSplit.paymentNonce.isBlank() || acknowledgedTipRevision < currentTipRevision)) {
+                        val customVal = if (latestBeforeNonce.selectedTipOption == TipOption.CUSTOM) {
+                            latestBeforeNonce.calculatedTipCents / 100.0
+                        } else 0.0
+                        val nextRev = ++currentTipRevision
+                        val tipRes = engine.confirmSplitCardTip(
+                            sessionId = latestBeforeNonce.sessionId,
+                            tenderId = latestSplit.tenderId,
+                            tipType = tipTypeCode(latestBeforeNonce.selectedTipOption),
+                            customAmount = customVal.toString(),
+                            tipRevision = nextRev
+                        )
+                        if (tipRes is com.bigiawasaana.pos.customer.sync.TipConfirmResult.Success) {
+                            acknowledgedTipRevision = tipRes.tipRevision
+                            _currentSession.update { cur ->
+                                val active = cur?.paymentLedger?.activeSplitTender
+                                if (cur != null && active != null && active.tenderId == latestSplit.tenderId) {
+                                    cur.copy(
+                                        paymentNonce = tipRes.paymentNonce,
+                                        tipRevision = tipRes.tipRevision,
+                                        paymentLedger = cur.paymentLedger.copy(
+                                            activeSplitTender = active.copy(
+                                                tipCents = tipRes.tipCents,
+                                                totalToTapCents = tipRes.finalTotalCents,
+                                                paymentNonce = tipRes.paymentNonce,
+                                                tipRevision = tipRes.tipRevision
+                                            )
+                                        )
+                                    )
+                                } else cur
+                            }
+                        }
+                    }
+                } else if (latestBeforeNonce.paymentNonce.isBlank() || acknowledgedTipRevision < currentTipRevision) {
                     val customVal = if (latestBeforeNonce.selectedTipOption == TipOption.CUSTOM) {
                         latestBeforeNonce.calculatedTipCents / 100.0
                     } else 0.0
@@ -626,6 +768,7 @@ class CustomerTerminalViewModel(
             }
 
             val latestSession = (_currentSession.value ?: session).copy(paymentAttemptId = attemptId)
+            val latestActiveSplit = latestSession.paymentLedger?.activeSplitTender
             val result = try {
                 isPaymentSdkInFlight = true
                 paymentSdkBridge.executePayment(latestSession, true)
@@ -648,19 +791,36 @@ class CustomerTerminalViewModel(
                 }
                 is SquarePaymentResult.Failure -> {
                     try {
-                        engine?.completeSquarePayment(latestSession.sessionId, latestSession.paymentNonce, result)
+                        if (latestActiveSplit != null) {
+                            engine?.completeSplitCardPayment(
+                                latestSession.sessionId,
+                                latestActiveSplit.tenderId,
+                                latestActiveSplit.paymentNonce,
+                                result
+                            )
+                        } else {
+                            engine?.completeSquarePayment(latestSession.sessionId, latestSession.paymentNonce, result)
+                        }
                     } catch (_: Exception) {}
-                    _currentSession.update {
-                        it?.copy(
+                    _currentSession.update { cur ->
+                        val nextLedger = if (latestActiveSplit != null) {
+                            cur?.paymentLedger?.copy(activeSplitTender = null)
+                        } else cur?.paymentLedger
+                        cur?.copy(
                             paymentErrorReason = result.errorMessage.takeIf { m -> !m.contains("{") } ?: "Card payment failed. Please retry.",
-                            paymentVerificationPending = false
+                            paymentVerificationPending = false,
+                            paymentLedger = nextLedger
                         )
                     }
                     _screenState.value = ScreenState.PAYMENT_FAILURE
                 }
                 is SquarePaymentResult.Canceled -> {
                     try {
-                        engine?.notifyPaymentCanceled(latestSession.sessionId)
+                        if (latestActiveSplit != null) {
+                            engine?.notifySplitCardStatus(latestSession.sessionId, latestActiveSplit.tenderId, "READY_FOR_PAYMENT")
+                        } else {
+                            engine?.notifyPaymentCanceled(latestSession.sessionId)
+                        }
                     } catch (_: Exception) {}
                     _screenState.value = ScreenState.ORDER_REVIEW
                 }
@@ -673,6 +833,63 @@ class CustomerTerminalViewModel(
         result: SquarePaymentResult.Success
     ) {
         val engine = syncEngine ?: return
+        val splitActive = session.paymentLedger?.activeSplitTender
+        if (splitActive != null) {
+            var tapResult = engine.completeSplitCardPayment(
+                session.sessionId,
+                splitActive.tenderId,
+                splitActive.paymentNonce,
+                result
+            )
+            if (tapResult !is PaymentTapResult.Success) {
+                tapResult = engine.reconcilePayment(session.sessionId, result.paymentId)
+            }
+            if (tapResult is PaymentTapResult.Success) {
+                pendingVerifiedPayment = null
+                val fetchedSession = if (tapResult.paymentLedger == null) engine.fetchActiveSession() else null
+                val latestLedger = tapResult.paymentLedger ?: fetchedSession?.paymentLedger
+                val isFullySettled = tapResult.settled && (latestLedger == null || latestLedger.settled || latestLedger.remainingBalanceCents == 0L)
+                val lastTender = tapResult.tender ?: latestLedger?.tenders?.lastOrNull {
+                    it.status == "AUTHORIZED" || it.status == "CAPTURED"
+                }
+                _currentSession.update { cur ->
+                    val settledTip = latestLedger?.totalTipCents ?: cur?.calculatedTipCents ?: 0L
+                    val settledGrand = if (latestLedger != null) {
+                        latestLedger.baseTotalCents + latestLedger.totalTipCents
+                    } else {
+                        cur?.calculatedGrandTotalCents ?: 0L
+                    }
+                    cur?.copy(
+                        completedOrderId = tapResult.orderId.ifBlank { fetchedSession?.completedOrderId ?: cur.completedOrderId },
+                        paymentVerificationPending = false,
+                        paymentErrorReason = "",
+                        paymentLedger = latestLedger ?: cur.paymentLedger,
+                        lastPartialTenderApproved = lastTender,
+                        calculatedTipCents = if (isFullySettled) settledTip else cur.calculatedTipCents,
+                        calculatedGrandTotalCents = if (isFullySettled) settledGrand else cur.calculatedGrandTotalCents
+                    )
+                }
+                if (isFullySettled) {
+                    _screenState.value = ScreenState.PAYMENT_SUCCESS
+                    startAutoReturnToIdle(session.sessionId)
+                } else {
+                    _screenState.value = ScreenState.PARTIAL_PAYMENT_APPROVED
+                }
+            } else {
+                val reason = (tapResult as? PaymentTapResult.Declined)?.reason
+                    ?: "Awaiting backend verification. Do not tap card again."
+                pendingVerifiedPayment = session.sessionId to result
+                _currentSession.update {
+                    it?.copy(
+                        paymentErrorReason = reason,
+                        paymentVerificationPending = true
+                    )
+                }
+                _screenState.value = ScreenState.PAYMENT_FAILURE
+            }
+            return
+        }
+
         var tapResult = engine.completeSquarePayment(session.sessionId, session.paymentNonce, result)
         if (tapResult !is PaymentTapResult.Success) {
             tapResult = engine.reconcilePayment(session.sessionId, result.paymentId)
@@ -741,6 +958,42 @@ class CustomerTerminalViewModel(
         option: TipOption,
         customInput: String
     ): CheckoutSession {
+        val splitActive = session.paymentLedger?.activeSplitTender
+        if (splitActive != null) {
+            val tipCents: Long = if (!splitActive.allowCustomerTip) {
+                splitActive.frozenTipShareCents
+            } else {
+                val basisCents = splitActive.allocatedPreTaxBasisCents
+                when (option) {
+                    TipOption.NO_TIP -> 0L
+                    TipOption.TIP_10 -> (basisCents * 0.10).roundToLong()
+                    TipOption.TIP_15 -> (basisCents * 0.15).roundToLong()
+                    TipOption.TIP_18 -> (basisCents * 0.18).roundToLong()
+                    TipOption.TIP_20 -> (basisCents * 0.20).roundToLong()
+                    TipOption.CUSTOM -> {
+                        val trimmed = customInput.replace("$", "").trim()
+                        val rawNum = trimmed.toDoubleOrNull()
+                        if (rawNum != null && rawNum < 0.0) 0L
+                        else CustomTipValidator.sanitizeInput(trimmed).tipCents
+                    }
+                }
+            }
+            val tapTotalCents = splitActive.principalAmountCents + tipCents
+            val updatedSplit = splitActive.copy(
+                selectedTipType = if (!splitActive.allowCustomerTip) "frozen" else tipTypeCode(option),
+                tipCents = tipCents,
+                totalToTapCents = tapTotalCents
+            )
+            val updatedLedger = session.paymentLedger.copy(activeSplitTender = updatedSplit)
+            return session.copy(
+                selectedTipOption = if (!splitActive.allowCustomerTip) TipOption.NO_TIP else option,
+                customTipInput = if (!splitActive.allowCustomerTip) "" else customInput,
+                calculatedTipCents = tipCents,
+                calculatedGrandTotalCents = tapTotalCents,
+                paymentLedger = updatedLedger
+            )
+        }
+
         val subtotalCents = session.financials.discountedSubtotalCents
         val taxCents = session.financials.salesTaxCents
 
@@ -824,6 +1077,11 @@ class CustomerTerminalViewModel(
         val session = _currentSession.value
         if (session?.paymentVerificationPending == true) {
             retryPaymentVerification()
+        } else if (session?.paymentLedger != null &&
+            session.paymentLedger.activeSplitTender == null &&
+            session.paymentLedger.tenders.isNotEmpty()
+        ) {
+            _screenState.value = ScreenState.PARTIAL_PAYMENT_APPROVED
         } else {
             _screenState.value = ScreenState.ORDER_REVIEW
         }

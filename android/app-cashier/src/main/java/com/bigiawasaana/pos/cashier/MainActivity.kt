@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
+import com.bigiawasaana.pos.cashier.data.model.PaymentState
 import com.bigiawasaana.pos.cashier.data.model.PosRegisterTab
 import com.bigiawasaana.pos.cashier.ui.components.*
 import com.bigiawasaana.pos.cashier.ui.theme.*
@@ -251,6 +252,59 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
+                            if (uiState.activeCustomItemModal) {
+                                CustomSaleItemDialog(
+                                    config = uiState.customItemConfig,
+                                    isLoading = uiState.isNetworkLoading,
+                                    onDismiss = { viewModel.closeCustomItemModal() },
+                                    onSubmit = { desc, unitCents, qty, taxClass, notes, pin, onErr ->
+                                        viewModel.submitCustomSaleItem(
+                                            description = desc,
+                                            unitPriceCents = unitCents,
+                                            quantity = qty,
+                                            taxClassification = taxClass,
+                                            notes = notes,
+                                            managerPin = pin,
+                                            onValidationFailed = onErr
+                                        )
+                                    }
+                                )
+                            }
+
+                            if (uiState.activeSplitModal) {
+                                uiState.paymentLedger?.let { activeLedger ->
+                                    SplitPaymentDialog(
+                                        ledger = activeLedger,
+                                        paymentState = uiState.paymentState,
+                                        isChargingOnPixel = uiState.isChargingOnPixel,
+                                        isPixelConnected = uiState.isPixelConnected,
+                                        isNetworkLoading = uiState.isNetworkLoading,
+                                        lastPaymentError = uiState.lastPaymentError,
+                                        onTipModeSelected = { viewModel.setSplitTipMode(it) },
+                                        onCreateEqualPlan = { viewModel.createEqualSplitPlan(it) },
+                                        onRecordCashSplit = { amtCents, recvCents, shareIdx ->
+                                            viewModel.executeSplitCashTender(amtCents, recvCents, shareIdx)
+                                        },
+                                        onChargeCardSplit = { amtCents, shareIdx ->
+                                            viewModel.startSplitCardOnPixel(amtCents, shareIdx)
+                                        },
+                                        onCheckPaymentStatus = { viewModel.reconcileActivePayment() },
+                                        onOpenVoidPinModal = { viewModel.openSplitVoidPinModal() },
+                                        onDismiss = { viewModel.closeSplitPaymentModal() }
+                                    )
+                                }
+                            }
+
+                            if (uiState.activeSplitVoidPinModal) {
+                                SplitVoidManagerPinDialog(
+                                    isLoading = uiState.isNetworkLoading,
+                                    onDismiss = { viewModel.closeSplitVoidPinModal() },
+                                    onConfirmVoid = { pin, reason ->
+                                        viewModel.cancelAndReverseSplit(pin, reason)
+                                    }
+                                )
+                            }
+
                             if (showStaffControlDialog) {
                                 CashierStaffControlDialog(
                                     isFullscreen = isFullscreenEnabled,
@@ -424,7 +478,11 @@ fun RegisterScreen(
                     selectedCategory = uiState.selectedCategory,
                     onCategorySelected = { viewModel.selectCategory(it) },
                     searchQuery = uiState.searchQuery,
-                    onSearchQueryChanged = { viewModel.updateSearchQuery(it) }
+                    onSearchQueryChanged = { viewModel.updateSearchQuery(it) },
+                    onOpenCustomItem = { viewModel.openCustomItemModal() },
+                    customItemEnabled = !uiState.isPaid &&
+                        uiState.paymentState != PaymentState.PAYMENT_PROCESSING &&
+                        uiState.paymentLedger?.hasCompletedOrAuthorizedTenders != true
                 )
 
                 ProductCatalogGrid(
@@ -462,11 +520,15 @@ fun RegisterScreen(
                 onReconcilePayment = { viewModel.reconcileActivePayment() },
                 onReconnectPixel = { viewModel.reconnectPixelTerminal() },
                 onOpenCashTender = { viewModel.openCashTenderModal() },
+                onOpenSplitPayment = { viewModel.openSplitPaymentModal() },
+                onOpenSplitVoid = { viewModel.openSplitVoidPinModal() },
                 onHoldOrder = { viewModel.holdOrder() },
                 onClearCart = { viewModel.clearCart() },
                 onApprovePromotion = { viewModel.approvePromotion() },
                 onRejectPromotion = { viewModel.rejectPromotion() },
                 onStartNewTicket = { viewModel.startNewTicket() },
+                paymentLedger = uiState.paymentLedger,
+                settledReceiptTenders = uiState.settledReceiptTenders,
                 modifier = Modifier
                     .weight(0.44f)
                     .fillMaxHeight()
@@ -527,6 +589,8 @@ fun RegisterScreen(
                     onReconcilePayment = { viewModel.reconcileActivePayment() },
                     onReconnectPixel = { viewModel.reconnectPixelTerminal() },
                     onOpenCashTender = { viewModel.openCashTenderModal() },
+                    onOpenSplitPayment = { viewModel.openSplitPaymentModal() },
+                    onOpenSplitVoid = { viewModel.openSplitVoidPinModal() },
                     onHoldOrder = {
                         viewModel.holdOrder()
                         showPortraitCart = false
@@ -538,6 +602,8 @@ fun RegisterScreen(
                         viewModel.startNewTicket()
                         showPortraitCart = false
                     },
+                    paymentLedger = uiState.paymentLedger,
+                    settledReceiptTenders = uiState.settledReceiptTenders,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 )
             }
@@ -548,7 +614,11 @@ fun RegisterScreen(
                     selectedCategory = uiState.selectedCategory,
                     onCategorySelected = { viewModel.selectCategory(it) },
                     searchQuery = uiState.searchQuery,
-                    onSearchQueryChanged = { viewModel.updateSearchQuery(it) }
+                    onSearchQueryChanged = { viewModel.updateSearchQuery(it) },
+                    onOpenCustomItem = { viewModel.openCustomItemModal() },
+                    customItemEnabled = !uiState.isPaid &&
+                        uiState.paymentState != PaymentState.PAYMENT_PROCESSING &&
+                        uiState.paymentLedger?.hasCompletedOrAuthorizedTenders != true
                 )
 
                 ProductCatalogGrid(

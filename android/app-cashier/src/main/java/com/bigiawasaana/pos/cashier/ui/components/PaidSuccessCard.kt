@@ -1,5 +1,6 @@
 package com.bigiawasaana.pos.cashier.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -15,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.bigiawasaana.pos.cashier.data.model.SplitTenderRecord
 import com.bigiawasaana.pos.cashier.ui.theme.*
 import com.bigiawasaana.pos.design.BigiSizes
 import com.bigiawasaana.pos.design.BigiSpacing
@@ -24,9 +26,17 @@ fun PaidSuccessCard(
     paidMethod: String,
     grandTotal: Double,
     orderId: String?,
+    tenders: List<SplitTenderRecord> = emptyList(),
     onStartNewTicket: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeTenders = tenders.filter { it.status == "CAPTURED" || it.status == "AUTHORIZED" }
+    val receiptTotalPaid = if (activeTenders.isNotEmpty()) {
+        activeTenders.sumOf { it.totalChargedCents } / 100.0
+    } else {
+        grandTotal
+    }
+
     Surface(
         color = BigiSurface,
         shape = RoundedCornerShape(BigiSizes.RadiusMd),
@@ -51,11 +61,12 @@ fun PaidSuccessCard(
                 )
                 Spacer(modifier = Modifier.width(BigiSpacing.xs))
                 val conciseMethod = when {
+                    activeTenders.size > 1 -> "Split (${activeTenders.size} Tenders)"
                     paidMethod.contains("Square", ignoreCase = true) -> "Square Card"
                     else -> paidMethod
                 }
                 Text(
-                    text = "PAID: $${"%.2f".format(grandTotal)} ($conciseMethod)",
+                    text = "PAID: $${"%.2f".format(receiptTotalPaid)} ($conciseMethod)",
                     color = BigiGreen,
                     fontWeight = FontWeight.Black,
                     fontSize = 14.5.sp,
@@ -75,6 +86,66 @@ fun PaidSuccessCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (activeTenders.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(BigiSpacing.xs))
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(BigiLightGray, RoundedCornerShape(BigiSizes.RadiusSm))
+                        .border(1.dp, BigiBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                        .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
+                ) {
+                    activeTenders.forEach { t ->
+                        val methodTitle = when {
+                            t.type == "CASH" -> "Cash"
+                            t.cardBrand.isNotBlank() && t.last4.isNotBlank() -> "${t.cardBrand} ending in ${t.last4}"
+                            t.label.isNotBlank() -> t.label
+                            else -> "Card"
+                        }
+                        val amountText = buildString {
+                            append("$${"%.2f".format(t.appliedAmountCents / 100.0)}")
+                            if (t.tipAmountCents > 0L && t.tipAmountCents != t.frozenTipShareCents) {
+                                append(" (+$${"%.2f".format(t.tipAmountCents / 100.0)} tip)")
+                            }
+                            if (t.changeDueCents > 0L) {
+                                append(" (Chg $${"%.2f".format(t.changeDueCents / 100.0)})")
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = methodTitle,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BigiTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = amountText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = BigiTextPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = BigiBorder, modifier = Modifier.padding(vertical = 2.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("BALANCE DUE", fontSize = 11.sp, fontWeight = FontWeight.Black, color = BigiGreen)
+                        Text("$0.00", fontSize = 11.sp, fontWeight = FontWeight.Black, color = BigiGreen)
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(BigiSpacing.sm))

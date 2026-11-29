@@ -33,6 +33,8 @@ fun CategoryFilterBar(
     onCategorySelected: (String) -> Unit,
     searchQuery: String,
     onSearchQueryChanged: (String) -> Unit,
+    onOpenCustomItem: () -> Unit = {},
+    customItemEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -88,7 +90,7 @@ fun CategoryFilterBar(
             Box(
                 contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
-                    .widthIn(min = 132.dp, max = 180.dp)
+                    .widthIn(min = 104.dp, max = 160.dp)
                     .defaultMinSize(minHeight = 40.dp)
                     .clip(RoundedCornerShape(BigiSizes.RadiusSm))
                     .background(BigiLightGray)
@@ -140,6 +142,33 @@ fun CategoryFilterBar(
                         }
                     }
                 }
+            }
+
+            Spacer(modifier = Modifier.width(BigiSpacing.xs))
+
+            OutlinedButton(
+                onClick = onOpenCustomItem,
+                enabled = customItemEnabled,
+                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    if (customItemEnabled) BigiAccessibleOrange else BigiBorder
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = BigiSurface,
+                    contentColor = BigiAccessibleOrange,
+                    disabledContentColor = BigiTextSecondary
+                ),
+                contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 6.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 40.dp)
+            ) {
+                Text(
+                    text = "+ Custom",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Black,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

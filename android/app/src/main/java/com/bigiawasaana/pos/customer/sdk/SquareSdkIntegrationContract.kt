@@ -55,7 +55,8 @@ sealed class SquarePaymentResult {
         val cardBrand: String,
         val lastFour: String,
         val entryMethod: String, // CONTACTLESS, CHIP, SWIPE
-        val authorizationCode: String
+        val authorizationCode: String,
+        val paymentStatus: String = "COMPLETED" // COMPLETED | APPROVED
     ) : SquarePaymentResult()
 
     data class Failure(
@@ -100,9 +101,10 @@ class SimulatedSquarePaymentsSdkBridge : SquarePaymentsSdkBridge {
         session: CheckoutSession,
         simulationShouldSucceed: Boolean
     ): SquarePaymentResult {
-        // Enforce safe pre-tax calculations
-        val foodPlusTaxCents = session.financials.discountedSubtotalCents + session.financials.salesTaxCents
-        val tipCents = session.calculatedTipCents
+        val activeSplit = session.paymentLedger?.activeSplitTender
+        val foodPlusTaxCents = activeSplit?.principalAmountCents
+            ?: (session.financials.discountedSubtotalCents + session.financials.salesTaxCents)
+        val tipCents = activeSplit?.tipCents ?: session.calculatedTipCents
         val grandTotalCents = foodPlusTaxCents + tipCents
 
         // Simulate contactless NFC tap read latency (1.2 seconds)
@@ -121,13 +123,14 @@ class SimulatedSquarePaymentsSdkBridge : SquarePaymentsSdkBridge {
 
         return SquarePaymentResult.Success(
             paymentId = mockPaymentId,
-            orderId = session.sessionId,
+            orderId = activeSplit?.squareOrderId?.ifBlank { session.sessionId } ?: session.sessionId,
             totalMoneyCents = grandTotalCents,
             tipMoneyCents = tipCents,
             cardBrand = "VISA",
             lastFour = "4242",
             entryMethod = "CONTACTLESS",
-            authorizationCode = mockAuthCode
+            authorizationCode = mockAuthCode,
+            paymentStatus = if (activeSplit != null) "APPROVED" else "COMPLETED"
         )
     }
 }

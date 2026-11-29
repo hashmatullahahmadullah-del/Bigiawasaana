@@ -37,7 +37,13 @@ data class CashierUiState(
     val discountAmount: Double = 0.0,
     val financials: FinancialSnapshot = FinancialSnapshot(),
     val activeModifierModal: ModifierModalState? = null,
+    val activeCustomItemModal: Boolean = false,
     val activeCashTenderModal: Boolean = false,
+    val activeSplitModal: Boolean = false,
+    val activeSplitVoidPinModal: Boolean = false,
+    val customItemConfig: CustomItemConfig = CustomItemConfig(),
+    val paymentLedger: PaymentLedgerState? = null,
+    val settledReceiptTenders: List<SplitTenderRecord> = emptyList(),
     val cashReceived: Double = 0.0,
     val cashChangeDue: Double = 0.0,
     val pairedDeviceId: String = "pixel8a_terminal_01",
@@ -147,6 +153,11 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
         startCustomerDisplayPoller()
         startOrdersPoller()
+        viewModelScope.launch {
+            apiClient.fetchCustomItemConfig().onSuccess { cfg ->
+                _uiState.update { it.copy(customItemConfig = cfg) }
+            }
+        }
     }
 
     fun selectTab(tab: PosRegisterTab) {
@@ -197,6 +208,10 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         }
         if (current.paymentState == PaymentState.PAYMENT_PROCESSING) {
             showToast("Payment is processing on Customer Pixel.")
+            return
+        }
+        if (current.paymentLedger?.hasCompletedOrAuthorizedTenders == true) {
+            showToast("Partial payment collected. Finish split checkout or authorize Void/Refund.")
             return
         }
 
@@ -446,7 +461,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
     fun updateLineQuantity(lineId: String, delta: Int) {
         val state = _uiState.value
-        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING || state.paymentLedger?.hasCompletedOrAuthorizedTenders == true) {
             showToast("Cannot change quantities during or after payment.")
             return
         }
@@ -484,7 +499,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
     fun removeLine(lineId: String) {
         val state = _uiState.value
-        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+        if (state.isPaid || state.paymentState == PaymentState.PAYMENT_PROCESSING || state.paymentLedger?.hasCompletedOrAuthorizedTenders == true) {
             showToast("Cannot remove items during or after payment.")
             return
         }
@@ -565,6 +580,11 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             showToast("Check previous card payment before clearing cart.")
             return
         }
+        if (current.paymentLedger?.hasCompletedOrAuthorizedTenders == true && !current.isPaid) {
+            showToast("Partial payment collected. Finish split checkout or authorize Void/Refund.")
+            _uiState.update { it.copy(activeSplitModal = true) }
+            return
+        }
         pendingCashIdempotencyKey = null
         _uiState.update {
             it.copy(
@@ -586,7 +606,10 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 customerEditRequested = false,
                 appliedRewardLabel = "",
                 lastPaymentError = null,
-                pendingPromotion = null
+                pendingPromotion = null,
+                paymentLedger = null,
+                settledReceiptTenders = emptyList(),
+                activeSplitModal = false
             )
         }
         syncCartToBackend()
@@ -777,6 +800,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                                 paidMethod = "Square Card",
                                 completedOrderId = ordId.ifBlank { it.completedOrderId },
                                 isChargingOnPixel = false,
+                                activeSplitModal = false,
                                 lastPaymentError = null
                             )
                         }
@@ -786,26 +810,34 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                     return@launch
                 }
 
-                if (unlocked || recStatus == "CANCELLED" || recStatus == "PAYMENT_DECLINED" || recStatus == "READY_FOR_PAYMENT") {
-                    val resolvedState = when (recStatus) {
-                        "PAYMENT_DECLINED" -> PaymentState.FAILED
-                        "READY_FOR_PAYMENT" -> PaymentState.WAITING_FOR_CUSTOMER
+                if (unlocked || recStatus == "PARTIALLY_PAID" || recStatus == "CANCELLED" || recStatus == "PAYMENT_DECLINED" || recStatus == "READY_FOR_PAYMENT") {
+                    val pollNow = apiClient.pollCustomerSession(state.pairedDeviceId)
+                    if (pollNow.isSuccess) {
+                        handlePolledSession(pollNow.getOrThrow())
+                    }
+                    val updatedLedger = _uiState.value.paymentLedger
+                    val hasPartials = updatedLedger?.hasCompletedOrAuthorizedTenders == true || recStatus == "PARTIALLY_PAID"
+                    val resolvedState = when {
+                        hasPartials -> PaymentState.PARTIALLY_PAID
+                        recStatus == "PAYMENT_DECLINED" -> PaymentState.FAILED
+                        recStatus == "READY_FOR_PAYMENT" -> PaymentState.WAITING_FOR_CUSTOMER
                         else -> PaymentState.CANCELED
                     }
                     _uiState.update { current ->
+                        val activeTip = if (updatedLedger != null) updatedLedger.totalTipCents / 100.0 else 0.0
                         val recalc = calculateFinancials(
                             lines = current.cartLines,
                             discountPercent = current.discountPercent,
                             discountAmount = current.discountAmount,
-                            tipAmount = 0.0
+                            tipAmount = activeTip
                         )
                         current.copy(
                             isChargingOnPixel = resolvedState == PaymentState.WAITING_FOR_CUSTOMER,
                             paymentState = resolvedState,
-                            pixelSessionStatus = recStatus.ifBlank { "CANCELLED" },
+                            pixelSessionStatus = recStatus.ifBlank { if (hasPartials) "PARTIALLY_PAID" else "CANCELLED" },
                             syncState = if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
-                            customerTipAmount = 0.0,
-                            customerTipPercent = "",
+                            customerTipAmount = activeTip,
+                            customerTipPercent = if (activeTip == 0.0) "" else current.customerTipPercent,
                             customerEditRequested = false,
                             financials = recalc,
                             lastPaymentError = if (resolvedState == PaymentState.FAILED) {
@@ -974,6 +1006,392 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         _uiState.update { it.copy(activeCashTenderModal = false) }
     }
 
+    // ─── V2.2 CUSTOM SALE ITEMS (AUTHORIZED & TAX-CLASSIFIED) ─────────────────
+
+    fun openCustomItemModal() {
+        val state = _uiState.value
+        if (state.isPaid) {
+            showToast("Completed ticket active. Tap Next Customer first.")
+            return
+        }
+        if (state.paymentState == PaymentState.PAYMENT_PROCESSING || state.paymentLedger?.hasCompletedOrAuthorizedTenders == true) {
+            showToast("Cannot add items after partial or active payment.")
+            return
+        }
+        viewModelScope.launch {
+            apiClient.fetchCustomItemConfig().onSuccess { cfg ->
+                _uiState.update { it.copy(customItemConfig = cfg) }
+            }
+        }
+        _uiState.update { it.copy(activeCustomItemModal = true) }
+    }
+
+    fun closeCustomItemModal() {
+        _uiState.update { it.copy(activeCustomItemModal = false) }
+    }
+
+    fun submitCustomSaleItem(
+        description: String,
+        unitPriceCents: Long,
+        quantity: Int,
+        taxClassification: TaxClassification,
+        notes: String,
+        managerPin: String,
+        onValidationFailed: (String) -> Unit
+    ) {
+        val cleanDesc = description.trim()
+        if (cleanDesc.isBlank()) {
+            onValidationFailed("Enter a description for the custom sale item.")
+            return
+        }
+        if (unitPriceCents <= 0L) {
+            onValidationFailed("Unit price must be greater than $0.00.")
+            return
+        }
+        val safeQty = quantity.coerceIn(1, 99)
+        val draftLine = CartLineItem(
+            lineId = "line_custom_${System.currentTimeMillis()}_${(100..999).random()}",
+            itemId = "custom_${System.currentTimeMillis()}",
+            name = cleanDesc,
+            basePrice = unitPriceCents / 100.0,
+            unitPrice = unitPriceCents / 100.0,
+            quantity = safeQty,
+            lineTotal = (unitPriceCents * safeQty) / 100.0,
+            notes = notes.trim(),
+            isCustomItem = true,
+            taxClass = taxClassification.code,
+            taxable = taxClassification.taxable
+        )
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            val res = apiClient.validateCustomSaleItem(draftLine, managerPin.trim())
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                val authorizedLine = res.getOrThrow()
+                _uiState.update { current ->
+                    val updatedLines = current.cartLines + authorizedLine
+                    pendingCashIdempotencyKey = null
+                    val newFinancials = calculateFinancials(updatedLines, current.discountPercent, current.discountAmount, 0.0)
+                    current.copy(
+                        cartLines = updatedLines,
+                        financials = newFinancials,
+                        activeCustomItemModal = false,
+                        isPaid = false,
+                        paymentState = PaymentState.UNPAID,
+                        customerTipAmount = 0.0,
+                        customerTipPercent = "",
+                        lastPaymentError = null
+                    )
+                }
+                logDiagnostic("Added custom item: ${authorizedLine.name} ($${"%.2f".format(authorizedLine.unitPrice)} x${authorizedLine.quantity}, ${authorizedLine.taxClass})")
+                showToast("Added custom item: ${authorizedLine.name}")
+                syncCartToBackend()
+            } else {
+                val err = res.exceptionOrNull()
+                val msg = sanitizeUserError(err, "Custom item authorization failed.")
+                logDiagnostic("Custom item rejected: ${toDiagnosticError(err)}")
+                onValidationFailed(msg)
+            }
+        }
+    }
+
+    // ─── V2.2 SPLIT PAYMENTS & MULTIPLE TENDERS ───────────────────────────────
+
+    fun openSplitPaymentModal() {
+        val state = _uiState.value
+        if (state.cartLines.isEmpty()) {
+            showToast("Cart is empty. Add dishes first.")
+            return
+        }
+        if (state.isPaid) {
+            showToast("Order is already PAID. Tap Next Customer.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            if (state.activeSessionId.isNullOrBlank() || state.paymentLedger == null) {
+                localCartRevision += 1L
+                val syncRes = apiClient.updateCart(
+                    deviceId = state.pairedDeviceId,
+                    sessionId = state.activeSessionId,
+                    lines = state.cartLines,
+                    discountPercent = state.discountPercent,
+                    discountAmount = state.discountAmount,
+                    orderType = state.orderType.code,
+                    customerName = state.customerName,
+                    cartRevision = localCartRevision,
+                    isDraft = true
+                )
+                if (syncRes.isSuccess) {
+                    val synced = syncRes.getOrThrow()
+                    val baseFin = calculateFinancials(state.cartLines, state.discountPercent, state.discountAmount, state.customerTipAmount)
+                    val baseCents = ((baseFin.discountedSubtotal + baseFin.salesTax) * 100.0).roundToLong()
+                    val ledger = synced.paymentLedger ?: PaymentLedgerState(
+                        baseTotalCents = baseCents,
+                        splitTargetCents = baseCents,
+                        remainingBalanceCents = baseCents
+                    )
+                    _uiState.update {
+                        it.copy(
+                            activeSessionId = synced.sessionId.ifBlank { it.activeSessionId },
+                            paymentLedger = ledger,
+                            activeSplitModal = true,
+                            isNetworkLoading = false
+                        )
+                    }
+                    return@launch
+                }
+            }
+            val baseCents = ((state.financials.discountedSubtotal + state.financials.salesTax) * 100.0).roundToLong()
+            val frozenTipCents = if (state.paymentLedger?.tipMode == "ORDER_FROZEN") {
+                state.paymentLedger.frozenTipCents
+            } else {
+                (state.customerTipAmount * 100.0).roundToLong()
+            }
+            val defaultTarget = baseCents + frozenTipCents
+            _uiState.update {
+                it.copy(
+                    paymentLedger = it.paymentLedger ?: PaymentLedgerState(
+                        baseTotalCents = baseCents,
+                        tipMode = if (frozenTipCents > 0L) "ORDER_FROZEN" else "PER_TENDER",
+                        frozenTipCents = frozenTipCents,
+                        splitTargetCents = defaultTarget,
+                        remainingBalanceCents = defaultTarget
+                    ),
+                    activeSplitModal = true,
+                    isNetworkLoading = false
+                )
+            }
+        }
+    }
+
+    fun closeSplitPaymentModal() {
+        _uiState.update { it.copy(activeSplitModal = false) }
+    }
+
+    fun setSplitTipMode(mode: String) {
+        val state = _uiState.value
+        val frozenCents = if (mode == "ORDER_FROZEN") (state.customerTipAmount * 100.0).roundToLong() else 0L
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            val res = apiClient.setSplitTipMode(state.pairedDeviceId, mode, frozenCents)
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                val ledger = res.getOrThrow()
+                _uiState.update { cur ->
+                    val newFin = calculateFinancials(cur.cartLines, cur.discountPercent, cur.discountAmount, ledger.totalTipCents / 100.0)
+                    cur.copy(paymentLedger = ledger, financials = newFin)
+                }
+                showToast(if (mode == "ORDER_FROZEN") "Whole-order tip locked." else "Switched to individual card tips.")
+            } else {
+                showToast(sanitizeUserError(res.exceptionOrNull(), "Unable to update tip mode."))
+            }
+        }
+    }
+
+    fun createEqualSplitPlan(peopleCount: Int) {
+        val state = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            val res = apiClient.createEqualSplitPlan(state.pairedDeviceId, peopleCount)
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                _uiState.update { it.copy(paymentLedger = res.getOrThrow()) }
+            } else {
+                showToast(sanitizeUserError(res.exceptionOrNull(), "Unable to calculate equal split."))
+            }
+        }
+    }
+
+    fun executeSplitCashTender(amountCents: Long, cashReceivedCents: Long, shareIndex: Int? = null) {
+        val state = _uiState.value
+        if (cashTenderInFlight || state.isNetworkLoading || state.isPaid) return
+        val remainingCents = state.paymentLedger?.remainingBalanceCents ?: ((state.financials.grandTotal * 100.0).roundToLong())
+        if (!SplitMathEngine.isValidSplitPaymentAmount(amountCents, remainingCents)) {
+            showToast("Enter a cash amount between \$0.01 and $${"%.2f".format(remainingCents / 100.0)}.")
+            return
+        }
+        if (cashReceivedCents < amountCents) {
+            showToast("Cash received must be at least $${"%.2f".format(amountCents / 100.0)}.")
+            return
+        }
+
+        val idemp = "sc_${System.currentTimeMillis()}_${(1000..9999).random()}"
+        cashTenderInFlight = true
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            val res = apiClient.recordSplitCashTender(
+                deviceId = state.pairedDeviceId,
+                amountCents = amountCents,
+                cashReceivedCents = cashReceivedCents,
+                idempotencyKey = idemp,
+                shareIndex = shareIndex
+            )
+            cashTenderInFlight = false
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                val out = res.getOrThrow()
+                val updatedLedger = out.paymentLedger
+                val appliedFormatted = "$${"%.2f".format(out.amountApplied)}"
+                val changeFormatted = "$${"%.2f".format(out.changeDue)}"
+                if (out.settled) {
+                    val activeTenders = updatedLedger?.tenders?.filter { it.status == "CAPTURED" || it.status == "AUTHORIZED" }.orEmpty()
+                    val totalTip = (updatedLedger?.totalTipCents ?: 0L) / 100.0
+                    val paidFin = calculateFinancials(state.cartLines, state.discountPercent, state.discountAmount, totalTip)
+                    val summaryLabel = buildMixedSummaryLabel(activeTenders)
+                    _uiState.update {
+                        it.copy(
+                            paymentLedger = updatedLedger,
+                            settledReceiptTenders = activeTenders,
+                            isPaid = true,
+                            paymentState = PaymentState.PAID,
+                            paidMethod = summaryLabel,
+                            completedOrderId = out.orderId ?: it.completedOrderId,
+                            isChargingOnPixel = false,
+                            activeSplitModal = false,
+                            financials = paidFin,
+                            lastPaymentError = null
+                        )
+                    }
+                    logDiagnostic("Settled split order #${out.orderId} (final cash $appliedFormatted, change $changeFormatted)")
+                    showToast("Order Paid • Cash $appliedFormatted (Change $changeFormatted)")
+                    loadOrders()
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            paymentLedger = updatedLedger,
+                            paymentState = PaymentState.PARTIALLY_PAID,
+                            isChargingOnPixel = false,
+                            lastPaymentError = null
+                        )
+                    }
+                    val leftDollars = "$${"%.2f".format((updatedLedger?.remainingBalanceCents ?: 0L) / 100.0)}"
+                    logDiagnostic("Recorded partial CASH $appliedFormatted (change $changeFormatted); remaining=$leftDollars")
+                    showToast("Cash $appliedFormatted recorded (Change $changeFormatted) • $leftDollars remaining")
+                }
+            } else {
+                val err = res.exceptionOrNull()
+                logDiagnostic("Split cash error: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to record cash payment."))
+            }
+        }
+    }
+
+    fun startSplitCardOnPixel(amountCents: Long, shareIndex: Int? = null) {
+        val state = _uiState.value
+        val remainingCents = state.paymentLedger?.remainingBalanceCents ?: ((state.financials.grandTotal * 100.0).roundToLong())
+        if (!SplitMathEngine.isValidSplitPaymentAmount(amountCents, remainingCents)) {
+            showToast("Enter a card amount between \$0.01 and $${"%.2f".format(remainingCents / 100.0)}.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            val res = apiClient.startSplitCardTender(state.pairedDeviceId, amountCents, shareIndex)
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                val ledger = res.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        paymentLedger = ledger,
+                        isChargingOnPixel = true,
+                        paymentState = PaymentState.WAITING_FOR_CUSTOMER,
+                        pixelSessionStatus = "SPLIT_CARD_PAYMENT",
+                        lastPaymentError = null
+                    )
+                }
+                startCustomerDisplayPoller()
+                logDiagnostic("Sent partial card request $${"%.2f".format(amountCents / 100.0)} to Pixel 8a")
+                showToast("Sent $${"%.2f".format(amountCents / 100.0)} card prompt to Pixel 8a.")
+            } else {
+                val err = res.exceptionOrNull()
+                logDiagnostic("Split card start failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to send card prompt to Pixel 8a."))
+            }
+        }
+    }
+
+    fun startSplitOnSquareTerminal(amountCents: Long, terminalDeviceId: String) {
+        val state = _uiState.value
+        val remainingCents = state.paymentLedger?.remainingBalanceCents ?: 0L
+        if (!SplitMathEngine.isValidSplitPaymentAmount(amountCents, remainingCents)) {
+            showToast("Enter a valid split amount up to remaining balance.")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            val res = apiClient.startSplitTerminalTender(state.pairedDeviceId, amountCents, terminalDeviceId)
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                val ledger = res.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        paymentLedger = ledger,
+                        paymentState = PaymentState.PAYMENT_PROCESSING,
+                        isChargingOnPixel = true
+                    )
+                }
+                showToast("Sent $${"%.2f".format(amountCents / 100.0)} to Square Terminal.")
+            } else {
+                val err = res.exceptionOrNull()
+                logDiagnostic("Split terminal fallback failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Square Terminal split fallback unavailable."))
+            }
+        }
+    }
+
+    fun openSplitVoidPinModal() {
+        _uiState.update { it.copy(activeSplitVoidPinModal = true) }
+    }
+
+    fun closeSplitVoidPinModal() {
+        _uiState.update { it.copy(activeSplitVoidPinModal = false) }
+    }
+
+    fun cancelAndReverseSplit(managerPin: String, reason: String = "Cashier split reversal") {
+        val state = _uiState.value
+        viewModelScope.launch {
+            _uiState.update { it.copy(isNetworkLoading = true) }
+            val res = apiClient.cancelAndReverseSplit(state.pairedDeviceId, managerPin, reason)
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                val ledger = res.getOrThrow()
+                _uiState.update {
+                    it.copy(
+                        paymentLedger = ledger,
+                        activeSplitVoidPinModal = false,
+                        activeSplitModal = false,
+                        isChargingOnPixel = false,
+                        isPaid = false,
+                        paymentState = PaymentState.CANCELED,
+                        pixelSessionStatus = "CANCELLED",
+                        settledReceiptTenders = emptyList(),
+                        lastPaymentError = null
+                    )
+                }
+                logDiagnostic("Authorized split reversal completed cleanly.")
+                showToast("Collected payments voided/reversed cleanly.")
+                loadOrders()
+            } else {
+                val err = res.exceptionOrNull()
+                logDiagnostic("Split reversal failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to reverse split payment."))
+            }
+        }
+    }
+
+    private fun buildMixedSummaryLabel(tenders: List<SplitTenderRecord>): String {
+        if (tenders.isEmpty()) return "Paid"
+        if (tenders.size == 1) return tenders.first().label
+        val cashCount = tenders.count { it.type == "CASH" }
+        val cardCount = tenders.count { it.type != "CASH" }
+        return when {
+            cashCount > 0 && cardCount > 0 -> if (cardCount > 1) "Mixed (Cash + $cardCount Cards)" else "Mixed (Cash + Card)"
+            cardCount > 1 -> "Split Cards ($cardCount)"
+            else -> "Split Cash ($cashCount)"
+        }
+    }
+
     fun updateCashReceived(amount: Double) {
         val state = _uiState.value
         val baseTotalNoTip = calculateFinancials(state.cartLines, state.discountPercent, state.discountAmount, 0.0).grandTotal
@@ -1113,6 +1531,11 @@ class CashierRegisterViewModel @JvmOverloads constructor(
 
     fun startNewTicket() {
         val current = _uiState.value
+        if (!current.isPaid && current.paymentLedger?.hasCompletedOrAuthorizedTenders == true) {
+            showToast("Cannot discard partially paid order. Complete payment or Void/Refund with Manager PIN.")
+            _uiState.update { it.copy(activeSplitModal = true) }
+            return
+        }
         lastClosedSessionId = current.activeSessionId
         lastClosedOrderId = current.completedOrderId
         lastAutoReconcileKey = null
@@ -1131,7 +1554,12 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 discountPercent = 0.0,
                 discountAmount = 0.0,
                 activeModifierModal = null,
+                activeCustomItemModal = false,
                 activeCashTenderModal = false,
+                activeSplitModal = false,
+                activeSplitVoidPinModal = false,
+                paymentLedger = null,
+                settledReceiptTenders = emptyList(),
                 activeSessionId = null,
                 isPaid = false,
                 paidMethod = null,
@@ -1405,7 +1833,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             try { resetSessionJob?.join() } catch (_: Throwable) {}
             delay(220) // Fast 220ms debounce prevents excessive writes while remaining responsive
             val s = _uiState.value
-            if (s.isPaid || s.paymentState == PaymentState.PAYMENT_PROCESSING) return@launch
+            if (s.isPaid || s.paymentState == PaymentState.PAYMENT_PROCESSING || s.paymentLedger?.hasCompletedOrAuthorizedTenders == true) return@launch
 
             localCartRevision += 1L
             val sentRevision = localCartRevision
@@ -1551,11 +1979,22 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         val isSuccess = live.status == "PAYMENT_SUCCESS" || live.paymentStatus == "PAID"
         val isProcessing = live.status == "PAYMENT_PROCESSING" || live.status == "PAYMENT_VERIFICATION_FAILED"
         val isDeclined = live.status == "PAYMENT_DECLINED" || live.status == "FAILED"
-        val isWaiting = live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT"
+        val ledger = live.paymentLedger
+        val hasSplitPartials = ledger?.hasCompletedOrAuthorizedTenders == true && !isSuccess
+        val isWaiting = live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT" || live.status == "SPLIT_CARD_PAYMENT"
+        val effectiveTipDollars = if (ledger != null) (ledger.totalTipCents / 100.0) else live.tipAmount
+        val recalculatedWithLedger = calculateFinancials(
+            lines = enrichedLines,
+            discountPercent = 0.0,
+            discountAmount = live.discountTotal,
+            tipAmount = effectiveTipDollars
+        )
 
         val recoveredPayState = when {
             isSuccess -> PaymentState.PAID
             isProcessing -> PaymentState.PAYMENT_PROCESSING
+            hasSplitPartials && live.status == "SPLIT_CARD_PAYMENT" -> PaymentState.WAITING_FOR_CUSTOMER
+            hasSplitPartials -> PaymentState.PARTIALLY_PAID
             isDeclined -> PaymentState.FAILED
             isWaiting -> PaymentState.WAITING_FOR_CUSTOMER
             else -> PaymentState.UNPAID
@@ -1566,12 +2005,15 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             else -> SyncConnectionState.DISCONNECTED
         }
 
+        val activeSettledTenders = ledger?.tenders?.filter { it.status == "CAPTURED" || it.status == "AUTHORIZED" }.orEmpty()
         _uiState.update { state ->
             state.copy(
                 cartLines = enrichedLines,
                 discountPercent = 0.0,
                 discountAmount = live.discountTotal,
-                financials = recalculated,
+                financials = recalculatedWithLedger,
+                paymentLedger = ledger,
+                settledReceiptTenders = if (isSuccess) activeSettledTenders else emptyList(),
                 activeSessionId = live.sessionId.ifBlank { state.activeSessionId },
                 isPixelConnected = live.isDeviceConnected,
                 syncState = recoveredSyncState,
@@ -1580,10 +2022,10 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 lastSyncLatencyMs = latencyMs,
                 lastSyncError = null,
                 isPaid = isSuccess,
-                paidMethod = if (isSuccess) (live.paymentDetails?.method ?: "Square Card") else null,
+                paidMethod = if (isSuccess) (live.paymentDetails?.method ?: if (activeSettledTenders.size > 1) buildMixedSummaryLabel(activeSettledTenders) else "Square Card") else null,
                 completedOrderId = if (isSuccess) live.completedOrderId else null,
-                isChargingOnPixel = isProcessing || isWaiting,
-                customerTipAmount = live.tipAmount,
+                isChargingOnPixel = isProcessing || isWaiting || (ledger?.activeSplitTender != null),
+                customerTipAmount = effectiveTipDollars,
                 customerTipPercent = live.tipPercent,
                 customerTipRevision = live.tipRevision,
                 customerEditRequested = live.editRequested && !isProcessing && !isSuccess,
@@ -1632,8 +2074,12 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                     "PAYMENT_SUCCESS",
                     "WAITING_FOR_TIP",
                     "READY_FOR_PAYMENT",
+                    "SPLIT_CARD_PAYMENT",
+                    "PARTIALLY_PAID",
+                    "READY_TO_SETTLE",
                     "PAYMENT_DECLINED"
-                ) || (live.status == "PROMOTION" && !live.isExpired)
+                ) || (live.status == "PROMOTION" && !live.isExpired) ||
+                    live.paymentLedger?.hasCompletedOrAuthorizedTenders == true
             )
             if (shouldRecover) {
                 recoverServerSessionIntoCashier(live, latencyMs)
@@ -1700,18 +2146,40 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             live.discountTotal
         } else current.discountAmount
 
-        val effectiveTip = if (tipChanged || isPaymentSuccess) live.tipAmount else current.customerTipAmount
+        val liveLedger = live.paymentLedger
+        val hasSplitPartials = liveLedger?.hasCompletedOrAuthorizedTenders == true && !isPaymentSuccess
+        val isSplitCardActive = live.status == "SPLIT_CARD_PAYMENT" || liveLedger?.activeSplitTender != null
+        val effectiveTip = when {
+            liveLedger != null && liveLedger.tipMode == "PER_TENDER" -> {
+                val activeTenderTip = liveLedger.activeSplitTender?.tipCents ?: 0L
+                (liveLedger.totalTipCents + activeTenderTip) / 100.0
+            }
+            liveLedger != null && liveLedger.tipMode == "ORDER_FROZEN" -> {
+                liveLedger.frozenTipCents / 100.0
+            }
+            tipChanged || isPaymentSuccess -> live.tipAmount
+            else -> current.customerTipAmount
+        }
         val recalculatedFinancials = calculateFinancials(
             effectiveLines,
             current.discountPercent,
             effectiveDiscountAmount,
             effectiveTip
         )
+        val settledTendersNow = if (isPaymentSuccess) {
+            liveLedger?.tenders?.filter { it.status == "CAPTURED" || it.status == "AUTHORIZED" }.orEmpty()
+        } else current.settledReceiptTenders
 
         if (isPaymentSuccess && !current.isPaid) {
             showToast("Payment Approved: $${"%.2f".format(recalculatedFinancials.grandTotal)} • Order #${live.completedOrderId ?: ""}")
             logDiagnostic("Verified payment success via poller: Order #${live.completedOrderId} Total: $${recalculatedFinancials.grandTotal} Tip: $${effectiveTip}")
             loadOrders()
+        } else if (hasSplitPartials && liveLedger != current.paymentLedger && (liveLedger?.tenders?.size ?: 0) > (current.paymentLedger?.tenders?.size ?: 0)) {
+            val latestTender = liveLedger?.tenders?.lastOrNull()
+            if (latestTender != null && (latestTender.status == "AUTHORIZED" || latestTender.status == "CAPTURED")) {
+                showToast("${latestTender.label} $${"%.2f".format(latestTender.totalChargedCents / 100.0)} authorized • $${"%.2f".format((liveLedger.remainingBalanceCents) / 100.0)} left")
+            }
+            logDiagnostic("Split tender update synchronized: status=${live.status}, remaining=${liveLedger?.remainingBalanceCents}")
         } else if (tipChanged && (current.cartLines.isNotEmpty() || current.isChargingOnPixel)) {
             logDiagnostic("Synchronized tip from Pixel 8a: $${"%.2f".format(live.tipAmount)} (${live.tipPercent}, rev=${live.tipRevision})")
         } else if (isDeclined && current.paymentState != PaymentState.FAILED) {
@@ -1731,8 +2199,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             current.isPaid || isPaymentSuccess -> PaymentState.PAID
             isProcessing -> PaymentState.PAYMENT_PROCESSING
             isDeclined -> PaymentState.FAILED
+            hasSplitPartials && !isSplitCardActive -> PaymentState.PARTIALLY_PAID
             isCanceled -> PaymentState.CANCELED
-            live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT" -> PaymentState.WAITING_FOR_CUSTOMER
+            isSplitCardActive || live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT" -> PaymentState.WAITING_FOR_CUSTOMER
             else -> if (current.isChargingOnPixel) PaymentState.WAITING_FOR_CUSTOMER else PaymentState.UNPAID
         }
 
@@ -1747,9 +2216,12 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             state.copy(
                 cartLines = effectiveLines,
                 discountAmount = effectiveDiscountAmount,
-                financials = if (tipChanged || isPaymentSuccess || effectiveLines !== state.cartLines || effectiveDiscountAmount != state.discountAmount) {
+                financials = if (tipChanged || isPaymentSuccess || effectiveLines !== state.cartLines || effectiveDiscountAmount != state.discountAmount || liveLedger != null) {
                     recalculatedFinancials
                 } else state.financials,
+                paymentLedger = liveLedger ?: state.paymentLedger,
+                settledReceiptTenders = settledTendersNow,
+                activeSplitModal = if (isPaymentSuccess) false else state.activeSplitModal,
                 activeSessionId = live.sessionId.ifBlank { state.activeSessionId },
                 isPixelConnected = live.isDeviceConnected,
                 syncState = resolvedSyncState,
@@ -1758,21 +2230,23 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 lastSyncLatencyMs = latencyMs,
                 lastSyncError = null,
                 isPaid = state.isPaid || isPaymentSuccess,
-                paidMethod = if (isPaymentSuccess) (live.paymentDetails?.method ?: "Square Card") else state.paidMethod,
+                paidMethod = if (isPaymentSuccess) (live.paymentDetails?.method ?: if (settledTendersNow.size > 1) buildMixedSummaryLabel(settledTendersNow) else "Square Card") else state.paidMethod,
                 completedOrderId = if (isPaymentSuccess) (live.completedOrderId ?: state.completedOrderId) else state.completedOrderId,
                 isChargingOnPixel = when {
                     isPaymentSuccess || isDeclined || isCanceled -> false
-                    isProcessing || live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT" -> true
+                    isProcessing || isSplitCardActive || live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT" -> true
+                    hasSplitPartials -> false
                     else -> state.isChargingOnPixel
                 },
-                customerTipAmount = if (tipChanged || isPaymentSuccess) live.tipAmount else state.customerTipAmount,
+                customerTipAmount = effectiveTip,
                 customerTipPercent = if (tipChanged || isPaymentSuccess) live.tipPercent else state.customerTipPercent,
                 customerTipRevision = maxOf(state.customerTipRevision, live.tipRevision),
                 customerEditRequested = live.editRequested && !isProcessing && !isPaymentSuccess,
                 appliedRewardLabel = live.appliedRewardLabel.ifBlank { state.appliedRewardLabel },
                 lastPaymentError = when {
                     isDeclined -> live.lastError?.takeIf { it.isNotBlank() && !it.contains("{") } ?: "Card payment declined ($0 charged). Edit or retry."
-                    isPaymentSuccess || isCanceled -> null
+                    isPaymentSuccess || isCanceled || (hasSplitPartials && live.lastError.isNullOrBlank()) -> null
+                    !live.lastError.isNullOrBlank() && hasSplitPartials -> live.lastError.takeIf { !it.contains("{") }
                     else -> state.lastPaymentError
                 },
                 pendingPromotion = when {

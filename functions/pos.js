@@ -7,6 +7,7 @@
 
 const { functions, admin, db, TAX_RATE, isAdminContext } = require('./shared');
 const crypto = require('crypto');
+const splitEngine = require('./pos-split-ledger');
 
 function isProductionEnv() {
   let projectId = process.env.GCLOUD_PROJECT;
@@ -164,6 +165,10 @@ function resolveLinePricingFromMenu(line, menuData, options = {}) {
   const itemId = line.itemId || line.id || '';
   const qty = Math.max(1, Math.min(100, parseInt(line.quantity || line.qty || 1, 10) || 1));
 
+  if (line.isCustomItem === true || String(line.itemId || line.id || '').startsWith('custom_')) {
+    return splitEngine.parseCustomSaleLine(line);
+  }
+
   if (line.isPromotionalReward === true) {
     const promoBasePrice = Math.max(0, Number(line.basePrice || (menuData && menuData.price) || 0));
     return {
@@ -316,7 +321,9 @@ function resolveLinePricingFromMenu(line, menuData, options = {}) {
       lineTotal,
       lineTotalCents,
       modifiers: verifiedModifiers,
-      notes: (line.notes || '').toString().slice(0, 150)
+      notes: (line.notes || '').toString().slice(0, 150),
+      taxClass: splitEngine.normalizeTaxClass(menuData.taxClass, menuData.taxExempt ? false : (menuData.taxable !== false)),
+      taxable: !(menuData.taxExempt === true || menuData.taxable === false)
     };
   }
 
@@ -348,6 +355,7 @@ function resolveLinePricingFromMenu(line, menuData, options = {}) {
 
   const unitPriceCents = configuredBaseCents + modSurchargeCents;
   const lineTotalCents = unitPriceCents * qty;
+  const resolvedTaxClass = splitEngine.normalizeTaxClass(line.taxClass, line.taxable);
   return {
     lineId: line.lineId || `line_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
     itemId,
@@ -361,7 +369,9 @@ function resolveLinePricingFromMenu(line, menuData, options = {}) {
     lineTotal: lineTotalCents / 100,
     lineTotalCents,
     modifiers: cleanedMods,
-    notes: (line.notes || '').toString().slice(0, 150)
+    notes: (line.notes || '').toString().slice(0, 150),
+    taxClass: resolvedTaxClass,
+    taxable: resolvedTaxClass === splitEngine.TAX_CLASSES.PREPARED_FOOD_TAXABLE
   };
 }
 
@@ -370,7 +380,12 @@ async function deductInventoryForPaidOrder(orderId, orderDoc, customDb = db) {
     return { deducted: false, reason: 'NO_LINES' };
   }
   const orderRef = customDb.collection('orders').doc(orderId);
-  const lines = (orderDoc.lines || orderDoc.items).filter(l => l && !l.isPromotionalReward);
+  const lines = (orderDoc.lines || orderDoc.items).filter(l =>
+    l &&
+    !l.isPromotionalReward &&
+    !l.isCustomItem &&
+    !String(l.itemId || l.id || '').startsWith('custom_')
+  );
   const itemIds = [...new Set(lines.map(l => l.itemId || l.id).filter(Boolean))];
   if (itemIds.length === 0) {
     return { deducted: false, reason: 'NO_MENU_IDS' };
@@ -481,76 +496,56 @@ async function validateOrderFinancials(lines, discountPercent = 0, discountAmoun
     throw new functions.https.HttpsError('invalid-argument', 'Order must contain at least one line item.');
   }
 
-  // 1. Fetch menu documents if not provided
+  const itemIds = [...new Set(
+    lines
+      .filter(l => !l.isPromotionalReward && !l.isCustomItem && !String(l.itemId || l.id || '').startsWith('custom_'))
+      .map(l => l.itemId || l.id)
+      .filter(Boolean)
+  )];
   const map = menuDocsMap || new Map();
-  if (!menuDocsMap) {
-    const itemIds = [...new Set(lines.filter(l => !l.isPromotionalReward).map(l => l.itemId || l.id).filter(Boolean))];
+  if (!menuDocsMap && itemIds.length > 0) {
     const itemSnaps = await Promise.all(itemIds.map(id => db.collection('menu').doc(id).get()));
     itemSnaps.forEach(snap => {
       if (snap.exists) map.set(snap.id, snap.data());
     });
   }
 
-  let baseSubtotalCents = 0;
   const verifiedLines = [];
 
   for (const line of lines) {
     const itemId = line.itemId || line.id;
-    const menuData = map.get(itemId);
+    const isCustom = line.isCustomItem === true || String(itemId || '').startsWith('custom_');
+    const menuData = isCustom ? null : map.get(itemId);
 
-    if (!line.isPromotionalReward && !menuData) {
+    if (!line.isPromotionalReward && !isCustom && !menuData) {
       throw new functions.https.HttpsError('not-found', `Menu item "${itemId}" not found in catalog.`);
     }
 
-    const resolvedLine = resolveLinePricingFromMenu(line, menuData, { enforceExplicitRequired: true, checkSoldOut: true });
-    baseSubtotalCents += resolvedLine.lineTotalCents;
+    const resolvedLine = resolveLinePricingFromMenu(line, menuData, { enforceExplicitRequired: !isCustom, checkSoldOut: !isCustom });
     verifiedLines.push(resolvedLine);
   }
 
-  // Discount calculation
-  let discountCents = 0;
-  const numDiscPercent = Number(discountPercent) || 0;
-  const numDiscAmount = Number(discountAmount) || 0;
-
-  if (numDiscPercent > 0) {
-    const cappedPercent = Math.min(100, Math.max(0, numDiscPercent));
-    discountCents = Math.round(baseSubtotalCents * (cappedPercent / 100));
-  } else if (numDiscAmount > 0) {
-    discountCents = Math.min(baseSubtotalCents, Math.round(numDiscAmount * 100));
-  }
-  const discountedSubtotalCents = Math.max(0, baseSubtotalCents - discountCents);
-
-  // Authoritative Sales Tax: strictly 10.25% on discounted subtotal
-  const salesTaxCents = Math.round(discountedSubtotalCents * TAX_RATE);
-
-  // Tip calculation: strictly on PRE-TAX discounted subtotal, capped at $100 (10000 cents)
   let tipCents = 0;
   const numCustomTip = Number(customTip) || 0;
   const numTipPercent = Number(tipPercent) || 0;
+  const prelim = splitEngine.computeOrderFinancialTotals(verifiedLines, { discountPercent, discountAmount, taxRate: TAX_RATE });
 
   if (numCustomTip > 0) {
     tipCents = Math.round(numCustomTip * 100);
   } else if (numTipPercent > 0) {
-    tipCents = Math.round(discountedSubtotalCents * (numTipPercent / 100));
+    tipCents = Math.round(prelim.discountedSubtotalCents * (numTipPercent / 100));
   }
   tipCents = Math.max(0, Math.min(10000, tipCents));
 
-  const grandTotalCents = discountedSubtotalCents + salesTaxCents + tipCents;
+  const totals = splitEngine.computeOrderFinancialTotals(verifiedLines, {
+    discountPercent,
+    discountAmount,
+    tipCents,
+    taxRate: TAX_RATE
+  });
 
   return {
-    baseSubtotalCents,
-    baseSubtotal: baseSubtotalCents / 100,
-    discountCents,
-    discountTotal: discountCents / 100,
-    discountedSubtotalCents,
-    discountedSubtotal: discountedSubtotalCents / 100,
-    salesTaxCents,
-    salesTax: salesTaxCents / 100,
-    taxRate: TAX_RATE,
-    tipCents,
-    tipAmount: tipCents / 100,
-    grandTotalCents,
-    grandTotal: grandTotalCents / 100,
+    ...totals,
     verifiedLines
   };
 }
@@ -1625,6 +1620,23 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
   const urlPath = req.path || req.url || '';
 
   try {
+    // ─── DELEGATED V2.2 ROUTES: /customItem/* & /split/* ───────────────────────
+    if (urlPath.includes('/customItem/') || urlPath.includes('/split/')) {
+      const handled = await splitEngine.handleSplitAndCustomRoutes({
+        req,
+        res,
+        urlPath,
+        db,
+        admin,
+        TAX_RATE,
+        getSquareSandboxAccessToken,
+        getSquareExpectedLocationId,
+        deductInventoryForPaidOrder,
+        resolveLinePricingFromMenu
+      });
+      if (handled !== null) return handled;
+    }
+
     // ─── ROUTE 0: GET /menu (Authoritative Menu Snapshot for Native Cashier App)
     if (req.method === 'GET' && (urlPath.includes('/menu') || urlPath.includes('/catalog'))) {
       const snap = await db.collection('menu').get();
@@ -1719,6 +1731,29 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         });
       }
 
+      if (curSess.paymentLedger?.hasCompletedOrAuthorizedTenders && curSess.paymentStatus !== 'PAID') {
+        return res.status(409).json({
+          error: 'SPLIT_PAYMENT_ACTIVE: Finish remaining balance or void collected tenders via Split Payment.',
+          code: 'SPLIT_PAYMENT_ACTIVE',
+          message: 'Partial payments already exist on this order. Use Split Pay to complete or cancel.'
+        });
+      }
+
+      try {
+        await splitEngine.validateCustomLinesAuthorization({
+          db,
+          lines,
+          bodyManagerPin: body.managerPin || '',
+          registerId: 'reg_chromebook_01'
+        });
+      } catch (authErr) {
+        return res.status(authErr.httpStatus || 403).json({
+          error: `${authErr.code || 'CUSTOM_ITEM_ERROR'}: ${authErr.message}`,
+          code: authErr.code || 'CUSTOM_ITEM_ERROR',
+          message: authErr.message
+        });
+      }
+
       // Optional client idempotency check
       const cleanIdempKey = (typeof idempotencyKey === 'string' && idempotencyKey.trim()) ? idempotencyKey.trim().slice(0, 100) : null;
       if (cleanIdempKey) {
@@ -1752,6 +1787,27 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       const orderId = `pos_cash_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
       const resolvedSessionId = sessionId || (curSess.paymentStatus !== 'PAID' ? curSess.sessionId : null) || `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
 
+      const cashTenderId = `tnd_cash_${Date.now()}_${Math.random().toString(36).substr(2, 4)}`;
+      const cashTenderRecord = {
+        tenderId: cashTenderId,
+        sequence: 1,
+        type: 'CASH',
+        method: 'CASH',
+        label: 'Cash',
+        principalCents: grandTotalCents,
+        amountCents: grandTotalCents,
+        amount: grandTotal,
+        tipCents: 0,
+        tipAmount: 0.0,
+        totalChargedCents: grandTotalCents,
+        totalCharged: grandTotal,
+        cashReceivedCents: receivedCents,
+        changeDueCents,
+        status: 'CAPTURED',
+        createdAt: Date.now(),
+        capturedAt: Date.now()
+      };
+
       const orderDoc = {
         orderId,
         id: orderId,
@@ -1766,23 +1822,38 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         lines: serverFinancials.verifiedLines,
         financials: serverFinancials,
         baseSubtotal: serverFinancials.baseSubtotal,
+        taxableSubtotal: serverFinancials.taxableSubtotal,
+        nonTaxableSubtotal: serverFinancials.nonTaxableSubtotal,
         discountTotal: serverFinancials.discountTotal,
         discountedSubtotal: serverFinancials.discountedSubtotal,
         salesTax: serverFinancials.salesTax,
         tax: serverFinancials.salesTax,
+        taxCents: serverFinancials.salesTaxCents,
         taxRate: serverFinancials.taxRate,
         tipAmount: 0.0,
         tip: 0.0,
+        tipCents: 0,
         grandTotal: serverFinancials.grandTotal,
         total: serverFinancials.grandTotal,
+        totalCents: serverFinancials.grandTotalCents,
+        grossTotalCents: serverFinancials.grandTotalCents,
         status: 'pending',
         kdsHidden: false,
         tenderType: 'Cash',
+        isSplitPayment: false,
+        tenders: [cashTenderRecord],
+        cashCollectedCents: grandTotalCents,
+        cashCollected: grandTotal,
+        cardCollectedCents: 0,
+        cardCollected: 0,
+        balanceDueCents: 0,
+        balanceDue: 0,
         paymentStatus: 'PAID',
         paymentDetails: {
           method: 'Cash',
           cashReceived: received,
           changeDue,
+          tenders: [cashTenderRecord],
           status: 'COMPLETED'
         },
         notes: (notes || '').trim().slice(0, 200),
@@ -1800,6 +1871,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         status: 'PAYMENT_SUCCESS',
         paymentStatus: 'PAID',
         completedOrderId: orderId,
+        paymentLedger: null,
         editRequested: false,
         finalTotal: grandTotal,
         finalTotalCents: serverFinancials.grandTotalCents,
@@ -1808,7 +1880,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         paymentDetails: {
           method: 'Cash',
           cashReceived: received,
-          changeDue
+          changeDue,
+          tenders: [cashTenderRecord]
         },
         updatedAt: Date.now()
       }, { merge: true });
@@ -1920,7 +1993,10 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
             modifiers: mods,
             notes: (l.notes || l.specialInstructions || '').toString(),
             img: lookupImg,
-            isPromotionalReward: Boolean(l.isPromotionalReward)
+            isPromotionalReward: Boolean(l.isPromotionalReward),
+            isCustomItem: Boolean(l.isCustomItem || String(itemId).startsWith('custom_')),
+            taxClass: l.taxClass || 'PREPARED_FOOD_TAXABLE',
+            taxable: l.taxable !== false
           };
         });
       };
@@ -1987,6 +2063,13 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           balanceDue: Number(d.balanceDue ?? (paymentStatus === 'PAID' ? 0 : grandTotal)),
           paymentStatus,
           tenderType,
+          isSplitPayment: Boolean(d.isSplitPayment || (Array.isArray(d.tenders) && d.tenders.length > 1)),
+          tenders: Array.isArray(d.tenders) ? d.tenders : (Array.isArray(d.paymentDetails?.tenders) ? d.paymentDetails.tenders : []),
+          cashCollected: Number(d.cashCollected || 0),
+          cardCollected: Number(d.cardCollected || 0),
+          refundedAmount: Number(d.refundedAmount || 0),
+          squareOrderId: d.squareOrderId || d.paymentDetails?.squareOrderId || '',
+          customItemCount: Number(d.customItemCount || lines.filter(l => l.isCustomItem).length),
           status,
           rawStatus,
           itemCount,
@@ -2258,15 +2341,22 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
 
       const s = sSnap.data();
-      const paymentProtectedStatuses = ['PAYMENT_PROCESSING', 'PAYMENT_VERIFICATION_FAILED', 'PAYMENT_SUCCESS'];
-      const isPaymentProtected = paymentProtectedStatuses.includes(s.status);
+      const paymentProtectedStatuses = [
+        'PAYMENT_PROCESSING',
+        'PAYMENT_VERIFICATION_FAILED',
+        'PAYMENT_SUCCESS',
+        'SPLIT_CARD_PAYMENT',
+        'PARTIALLY_PAID',
+        'READY_TO_SETTLE'
+      ];
+      const isPaymentProtected = paymentProtectedStatuses.includes(s.status) || Boolean(s.paymentLedger?.hasCompletedOrAuthorizedTenders);
 
       // Idle/closed states always present welcome screen
       if (!s.lines || s.lines.length === 0 || s.status === 'WELCOME_IDLE' || s.status === 'CANCELLED' || s.status === 'CLOSED' || s.status === 'EXPIRED') {
         return res.status(200).json({ success: true, session: null, state: 'WELCOME_IDLE' });
       }
 
-      // Never hide PAYMENT_PROCESSING / PAYMENT_SUCCESS / PAYMENT_VERIFICATION_FAILED behind WELCOME_IDLE on TTL expiration
+      // Never hide PAYMENT_PROCESSING / PAYMENT_SUCCESS / SPLIT active states behind WELCOME_IDLE on TTL expiration
       if (!isPaymentProtected && s.expiresAt && s.expiresAt < now) {
         return res.status(200).json({ success: true, session: null, state: 'WELCOME_IDLE', expiredSessionId: s.sessionId || null });
       }
@@ -2298,7 +2388,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         });
       }
 
-      // If client explicitly requests updating an existing session that is already paid, return 409
+      // If client explicitly requests updating an existing session that is already paid or has partial tenders, return 409
       if (body.sessionId && body.sessionId === curData.sessionId && (curData.paymentStatus === 'PAID' || curData.status === 'PAYMENT_SUCCESS')) {
         return res.status(409).json({
           error: 'CANNOT_MODIFY_PAID_SESSION: Session is already paid.',
@@ -2308,6 +2398,17 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           status: curData.status,
           paymentStatus: curData.paymentStatus,
           completedOrderId: curData.completedOrderId || null
+        });
+      }
+
+      if (curData.paymentLedger?.hasCompletedOrAuthorizedTenders || curData.paymentLedger?.orderSnapshotLocked) {
+        return res.status(409).json({
+          error: 'ORDER_FINANCIAL_LOCKED_AFTER_TENDER: Cannot edit cart items after partial payment has been collected.',
+          code: 'ORDER_FINANCIAL_LOCKED_AFTER_TENDER',
+          message: 'Partial payment collected. Finish split checkout or authorize void/reversal first.',
+          sessionId: curData.sessionId,
+          status: curData.status,
+          paymentStatus: curData.paymentStatus || 'PARTIALLY_PAID'
         });
       }
 
@@ -2349,7 +2450,29 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           cartRevision: existingRev
         });
       }
-      const itemIds = [...new Set(rawLines.filter(l => l && !l.isPromotionalReward).map(l => l.itemId || l.id).filter(Boolean))];
+
+      try {
+        await splitEngine.validateCustomLinesAuthorization({
+          db,
+          lines: rawLines,
+          bodyManagerPin: body.managerPin || '',
+          registerId: body.registerId || 'reg_chromebook_01',
+          skipAudit: true
+        });
+      } catch (authErr) {
+        return res.status(authErr.httpStatus || 403).json({
+          error: `${authErr.code || 'CUSTOM_ITEM_ERROR'}: ${authErr.message}`,
+          code: authErr.code || 'CUSTOM_ITEM_ERROR',
+          message: authErr.message
+        });
+      }
+
+      const itemIds = [...new Set(
+        rawLines
+          .filter(l => l && !l.isPromotionalReward && !l.isCustomItem && !String(l.itemId || l.id || '').startsWith('custom_'))
+          .map(l => l.itemId || l.id)
+          .filter(Boolean)
+      )];
       const menuMap = new Map();
       if (itemIds.length > 0) {
         const menuSnaps = await Promise.all(itemIds.map(id => db.collection('menu').doc(id).get()));
@@ -2359,7 +2482,6 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
 
       const verifiedLines = [];
-      let baseSubtotalCents = 0;
       try {
         for (const l of rawLines) {
           if (!l) continue;
@@ -2369,41 +2491,24 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
             checkSoldOut: true
           });
           verifiedLines.push(resolved);
-          baseSubtotalCents += resolved.lineTotalCents;
         }
       } catch (lineErr) {
         return res.status(400).json({ error: lineErr.message || 'Invalid cart line configuration.' });
       }
 
-      let discountCents = 0;
-      if (Number(discountPercent) > 0) {
-        const cappedPct = Math.min(100, Math.max(0, Number(discountPercent)));
-        discountCents = Math.round(baseSubtotalCents * (cappedPct / 100));
-      } else if (Number(discountAmount) > 0) {
-        discountCents = Math.min(baseSubtotalCents, Math.round(Number(discountAmount) * 100));
-      } else if (!isNewSession && curData.promotionStatus === 'APPROVED' && curData.promotionRequest?.type === 'discount_2' && baseSubtotalCents > 0) {
-        discountCents = Math.min(baseSubtotalCents, 200);
-      }
-
-      const discountedSubtotalCents = Math.max(0, baseSubtotalCents - discountCents);
-      const salesTaxCents = Math.round(discountedSubtotalCents * TAX_RATE);
-      const grandTotalCents = discountedSubtotalCents + salesTaxCents;
-
-      const financials = {
-        baseSubtotalCents,
-        baseSubtotal: baseSubtotalCents / 100,
-        discountCents,
-        discountTotal: discountCents / 100,
-        discountedSubtotalCents,
-        discountedSubtotal: discountedSubtotalCents / 100,
-        salesTaxCents,
-        salesTax: salesTaxCents / 100,
-        taxRate: TAX_RATE,
+      const promoDiscCents = (!isNewSession && curData.promotionStatus === 'APPROVED' && curData.promotionRequest?.type === 'discount_2')
+        ? 200
+        : 0;
+      const financials = splitEngine.computeOrderFinancialTotals(verifiedLines, {
+        discountPercent,
+        discountAmount,
+        promoDiscountCents: promoDiscCents,
         tipCents: 0,
-        tipAmount: 0.0,
-        grandTotalCents,
-        grandTotal: grandTotalCents / 100
-      };
+        taxRate: TAX_RATE
+      });
+      const discountedSubtotalCents = financials.discountedSubtotalCents;
+      const salesTaxCents = financials.salesTaxCents;
+      const grandTotalCents = financials.grandTotalCents;
 
       const nextCartRevision = isNewSession ? Math.max(1, incomingRev) : Math.max(incomingRev, existingRev + 1);
       const quoteVersion = crypto.createHash('sha256')
@@ -2441,6 +2546,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         completedOrderId: null,
         paymentStatus: 'UNPAID',
         paymentDetails: null,
+        paymentLedger: null,
         updatedAt: Date.now(),
         expiresAt: Date.now() + (8 * 60 * 1000)
       };
@@ -2479,6 +2585,14 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           error: 'PAYMENT_IN_FLIGHT: Customer payment is already processing.',
           code: 'PAYMENT_IN_FLIGHT',
           message: 'Payment is actively processing.',
+          sessionId: s.sessionId
+        });
+      }
+      if (s.paymentLedger?.hasCompletedOrAuthorizedTenders) {
+        return res.status(409).json({
+          error: 'SPLIT_PAYMENT_ACTIVE: Use Split Payment to charge remaining balance.',
+          code: 'SPLIT_PAYMENT_ACTIVE',
+          message: 'Partial payments already exist on this order. Use Split Pay for remaining balance.',
           sessionId: s.sessionId
         });
       }
@@ -3061,6 +3175,15 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           status: curData.status
         });
       }
+      if (curData && curData.paymentLedger?.hasCompletedOrAuthorizedTenders && curData.paymentStatus !== 'PAID') {
+        return res.status(409).json({
+          error: 'CANNOT_CANCEL_WITH_COLLECTED_TENDERS',
+          code: 'CANNOT_CANCEL_WITH_COLLECTED_TENDERS',
+          message: 'Partial payments are already collected. Finish split checkout or authorize Void/Refund.',
+          sessionId: curData.sessionId,
+          status: curData.status
+        });
+      }
 
       await sessRef.set({
         status: 'CANCELLED',
@@ -3096,12 +3219,21 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         });
       }
 
-      // Protection: Never wipe an unresolved active payment session without reconciling first
+      // Protection: Never wipe an unresolved active payment or partially paid session without reconciling/reversing first
       if (curData.status === 'PAYMENT_PROCESSING' || curData.status === 'PAYMENT_VERIFICATION_FAILED') {
         return res.status(409).json({
           error: 'CANNOT_RESET_DURING_PAYMENT',
           code: 'CANNOT_RESET_DURING_PAYMENT',
           message: 'Check previous card payment status before resetting checkout.',
+          sessionId: curData.sessionId,
+          status: curData.status
+        });
+      }
+      if (curData.paymentLedger?.hasCompletedOrAuthorizedTenders && curData.paymentStatus !== 'PAID') {
+        return res.status(409).json({
+          error: 'CANNOT_RESET_PARTIALLY_PAID',
+          code: 'CANNOT_RESET_PARTIALLY_PAID',
+          message: 'Partial payments collected cannot be discarded. Collect remaining balance or authorize Void/Refund.',
           sessionId: curData.sessionId,
           status: curData.status
         });
@@ -3155,6 +3287,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         completedOrderId: null,
         paymentStatus: 'UNPAID',
         paymentDetails: null,
+        paymentLedger: null,
         previousClosedOrderId: curData.completedOrderId || null,
         previousClosedSessionId: curData.sessionId || null,
         updatedAt: Date.now(),
@@ -3374,7 +3507,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           isExpired: isSessionExpired,
           promotionRequest: s.promotionRequest || null,
           promotionStatus: s.promotionStatus || null,
-          appliedRewardLabel: s.appliedRewardLabel || null
+          appliedRewardLabel: s.appliedRewardLabel || null,
+          paymentLedger: s.paymentLedger || null
         }
       });
     }
@@ -3457,6 +3591,26 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           paymentDetails: ord.paymentDetails,
           unlocked: false
         });
+      }
+
+      // V2.2 Split-Payment Active Tender Reconciliation (never restarts whole bill or discards prior tenders)
+      if (s.paymentLedger && s.paymentLedger.activeSplitTender) {
+        const splitRec = await splitEngine.reconcileSplitSessionTender({
+          db,
+          admin,
+          sessRef,
+          s,
+          targetDevice,
+          paymentId,
+          paymentAttemptId,
+          unlockIfUnpaid,
+          forceUnlock: body.forceUnlock === true,
+          sqToken: getSquareSandboxAccessToken(),
+          deductInventoryForPaidOrder
+        });
+        if (splitRec) {
+          return res.status(splitRec.httpStatus || 200).json(splitRec);
+        }
       }
 
       const sqToken = getSquareSandboxAccessToken();
@@ -4011,6 +4165,32 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       const entryMethod = sqPayment.card_details?.entry_method || 'CONTACTLESS';
       const authCode = sqPayment.card_details?.auth_result_code || sqPayment.id.slice(-6);
 
+      const singleTipCents = sqPayment.tip_money?.amount || 0;
+      const singlePrincipalCents = Math.max(0, sqPayment.total_money.amount - singleTipCents);
+      const singleCardTender = {
+        tenderId: `tnd_card_${Date.now()}`,
+        sequence: 1,
+        type: 'CARD',
+        method: 'CARD_PIXEL',
+        label: `${cardBrand.charAt(0).toUpperCase() + cardBrand.slice(1).toLowerCase()} ending in ${last4}`,
+        principalCents: singlePrincipalCents,
+        amountCents: singlePrincipalCents,
+        amount: singlePrincipalCents / 100.0,
+        tipCents: singleTipCents,
+        tipAmount: singleTipCents / 100.0,
+        totalChargedCents: sqPayment.total_money.amount,
+        totalCharged: sqPayment.total_money.amount / 100.0,
+        cardBrand,
+        last4,
+        entryMethod,
+        squarePaymentId: sqPayment.id,
+        squareOrderId: sqPayment.order_id || null,
+        authorizationCode: authCode,
+        status: 'CAPTURED',
+        createdAt: Date.now(),
+        capturedAt: Date.now()
+      };
+
       const paymentDetails = {
         method: 'Square_MobilePaymentsSDK',
         paymentId: sqPayment.id,
@@ -4020,9 +4200,10 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         entryMethod,
         sandbox: true,
         totalCents: sqPayment.total_money.amount,
-        tipCents: sqPayment.tip_money?.amount || 0,
+        tipCents: singleTipCents,
         squareOrderId: sqPayment.order_id || null,
-        squareCreatedAt: sqPayment.created_at
+        squareCreatedAt: sqPayment.created_at,
+        tenders: [singleCardTender]
       };
 
       const paidOrderDoc = {
@@ -4037,22 +4218,37 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         items: s.lines || [],
         lines: s.lines || [],
         baseSubtotal: f.baseSubtotal || 0,
+        taxableSubtotal: f.taxableSubtotal ?? f.discountedSubtotal ?? f.baseSubtotal ?? 0,
+        nonTaxableSubtotal: f.nonTaxableSubtotal || 0,
         discountTotal: f.discountTotal || 0,
         discountedSubtotal: f.discountedSubtotal || f.baseSubtotal || 0,
         salesTax: f.salesTax || 0,
         taxRate: f.taxRate || 0.1025,
-        tipAmount: (sqPayment.tip_money?.amount || 0) / 100.0,
+        tipAmount: singleTipCents / 100.0,
+        tipCents: singleTipCents,
         grandTotal: sqPayment.total_money.amount / 100.0,
+        total: sqPayment.total_money.amount / 100.0,
+        totalCents: sqPayment.total_money.amount,
+        grossTotalCents: sqPayment.total_money.amount,
         financials: {
           ...f,
-          tipCents: sqPayment.tip_money?.amount || 0,
-          tipAmount: (sqPayment.tip_money?.amount || 0) / 100.0,
+          tipCents: singleTipCents,
+          tipAmount: singleTipCents / 100.0,
           grandTotalCents: sqPayment.total_money.amount,
           grandTotal: sqPayment.total_money.amount / 100.0
         },
         status: 'received', // LIVE on staging KDS
         kdsHidden: false, // Visible on KDS display
         paymentStatus: 'PAID', // Confirmed payment
+        tenderType: singleCardTender.label,
+        isSplitPayment: false,
+        tenders: [singleCardTender],
+        cashCollectedCents: 0,
+        cashCollected: 0,
+        cardCollectedCents: sqPayment.total_money.amount,
+        cardCollected: sqPayment.total_money.amount / 100.0,
+        balanceDueCents: 0,
+        balanceDue: 0,
         paymentDetails,
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp()
@@ -4100,6 +4296,7 @@ module.exports = {
   resolveMenuImgUrl,
   deductInventoryForPaidOrder,
   isPosAuthorized,
+  splitEngine,
   validateAndSavePosDraft: exports.validateAndSavePosDraft,
   claimPosDraft: exports.claimPosDraft,
   releasePosDraft: exports.releasePosDraft,

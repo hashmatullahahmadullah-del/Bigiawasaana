@@ -15,6 +15,7 @@ enum class ScreenState {
     CUSTOMER_CONFIRMATION,
     SIMULATED_TAP_TO_PAY,
     PAYMENT_PROCESSING,
+    PARTIAL_PAYMENT_APPROVED,
     PAYMENT_SUCCESS,
     PAYMENT_FAILURE,
     RECEIPT_SELECTION,
@@ -84,7 +85,9 @@ data class LineItem(
     val modifiers: List<ModifierItem> = emptyList(),
     val notes: String = "",
     val imageUrl: String = "",
-    val isPromotionalReward: Boolean = false
+    val isPromotionalReward: Boolean = false,
+    val isCustomItem: Boolean = false,
+    val taxable: Boolean = true
 )
 
 /**
@@ -188,7 +191,58 @@ data class CheckoutSession(
     val completedOrderId: String = "",
     val receiptChoice: ReceiptChoice = ReceiptChoice.NONE,
     val receiptContact: String = "",
-    val expiresAt: Long = 0L
+    val expiresAt: Long = 0L,
+    val paymentStatus: String = "UNPAID",
+    val paymentLedger: CustomerPaymentLedger? = null,
+    val lastPartialTenderApproved: CustomerSplitTenderSummary? = null
+)
+
+data class CustomerActiveSplitTender(
+    val tenderId: String,
+    val sequence: Int = 1,
+    val method: String = "CARD_PIXEL",
+    val squareOrderId: String = "",
+    val amountCents: Long = 0L,
+    val principalAmountCents: Long = 0L,
+    val frozenTipShareCents: Long = 0L,
+    val allocatedPreTaxBasisCents: Long = 0L,
+    val allowCustomerTip: Boolean = true,
+    val selectedTipType: String = "no_tip",
+    val tipCents: Long = 0L,
+    val tipRevision: Int = 0,
+    val totalToTapCents: Long = 0L,
+    val paymentAttemptId: String = "",
+    val paymentNonce: String = "",
+    val status: String = "READY_FOR_PAYMENT"
+)
+
+data class CustomerSplitTenderSummary(
+    val tenderId: String,
+    val sequence: Int = 1,
+    val method: String = "CARD_PIXEL",
+    val appliedAmountCents: Long = 0L,
+    val tipAmountCents: Long = 0L,
+    val totalChargedCents: Long = 0L,
+    val status: String = "AUTHORIZED",
+    val cardBrand: String = "",
+    val last4: String = ""
+)
+
+data class CustomerPaymentLedger(
+    val baseTotalCents: Long = 0L,
+    val tipMode: String = "PER_TENDER",
+    val frozenTipCents: Long = 0L,
+    val splitTargetCents: Long = 0L,
+    val squareOrderId: String = "",
+    val settled: Boolean = false,
+    val ledgerStatus: String = "UNPAID",
+    val collectedCashCents: Long = 0L,
+    val authorizedCardPrincipalCents: Long = 0L,
+    val capturedCardPrincipalCents: Long = 0L,
+    val totalTipCents: Long = 0L,
+    val remainingBalanceCents: Long = 0L,
+    val tenders: List<CustomerSplitTenderSummary> = emptyList(),
+    val activeSplitTender: CustomerActiveSplitTender? = null
 )
 
 data class ReconcileSessionOutcome(

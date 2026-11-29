@@ -423,4 +423,304 @@ class CustomerTerminalViewModelTest {
 
         vm.stopSyncForTest()
     }
+
+    @Test
+    fun testSplitCardPerTenderTipCalculationAndPartialApprovalScreen() = runTest(testDispatcher) {
+        val approvedTender = CustomerSplitTenderSummary(
+            tenderId = "tnd_card_1",
+            sequence = 1,
+            method = "CARD_PIXEL",
+            appliedAmountCents = 2205L,
+            tipAmountCents = 300L,
+            totalChargedCents = 2505L,
+            status = "AUTHORIZED",
+            cardBrand = "VISA",
+            last4 = "4242"
+        )
+        val splitLedgerAfterCard1 = CustomerPaymentLedger(
+            baseTotalCents = 4410L,
+            tipMode = "PER_TENDER",
+            splitTargetCents = 4410L,
+            settled = false,
+            ledgerStatus = "PARTIALLY_PAID",
+            authorizedCardPrincipalCents = 2205L,
+            totalTipCents = 300L,
+            remainingBalanceCents = 2205L,
+            tenders = listOf(approvedTender),
+            activeSplitTender = null
+        )
+
+        var completeSplitCalled = false
+        var currentPollSession: CheckoutSession? = null
+        val fakeSync = object : com.bigiawasaana.pos.customer.sync.PosTerminalSyncEngine(
+            initialBaseUrl = "https://localhost.test",
+            deviceId = "pixel8a_split_test",
+            deviceAuthToken = "tok_split"
+        ) {
+            override suspend fun requestSdkAuthorization(): com.bigiawasaana.pos.customer.sync.SdkAuthResult =
+                com.bigiawasaana.pos.customer.sync.SdkAuthResult.Failure("unit test")
+            override suspend fun fetchEligibleDrinks(): List<EligibleDrink> = emptyList()
+            override suspend fun sendHeartbeat(isOnline: Boolean): Boolean = true
+            override suspend fun pollSession(): SessionPollResult =
+                currentPollSession?.let { SessionPollResult.Active(it) } ?: SessionPollResult.Idle
+            override suspend fun notifySplitCardStatus(
+                sessionId: String,
+                tenderId: String,
+                status: String,
+                paymentAttemptId: String?,
+                lastError: String?
+            ): Boolean = true
+
+            override suspend fun confirmSplitCardTip(
+                sessionId: String,
+                tenderId: String,
+                tipType: String,
+                customAmount: String,
+                tipRevision: Int
+            ): com.bigiawasaana.pos.customer.sync.TipConfirmResult {
+                return com.bigiawasaana.pos.customer.sync.TipConfirmResult.Success(
+                    tipCents = 300L,
+                    finalTotalCents = 2505L,
+                    paymentNonce = "nonce_split_1",
+                    tipRevision = tipRevision
+                )
+            }
+
+            override suspend fun completeSplitCardPayment(
+                sessionId: String,
+                tenderId: String,
+                paymentNonce: String,
+                squareResult: SquarePaymentResult
+            ): com.bigiawasaana.pos.customer.sync.PaymentTapResult {
+                completeSplitCalled = true
+                currentPollSession = currentPollSession?.copy(
+                    status = "PARTIALLY_PAID",
+                    paymentLedger = CustomerPaymentLedger(
+                        baseTotalCents = 4410L,
+                        tipMode = "PER_TENDER",
+                        splitTargetCents = 4410L,
+                        settled = false,
+                        ledgerStatus = "PARTIALLY_PAID",
+                        authorizedCardPrincipalCents = 2205L,
+                        totalTipCents = 300L,
+                        remainingBalanceCents = 2205L,
+                        tenders = listOf(approvedTender),
+                        activeSplitTender = null
+                    )
+                )
+                return com.bigiawasaana.pos.customer.sync.PaymentTapResult.Success(
+                    orderId = "",
+                    isSimulation = false,
+                    settled = false,
+                    paymentLedger = splitLedgerAfterCard1,
+                    tender = approvedTender
+                )
+            }
+        }
+
+        val fakeBridge = object : SquarePaymentsSdkBridge {
+            override suspend fun initializeDeviceAttestation(): Boolean = true
+            override suspend fun executePayment(session: CheckoutSession, simulationShouldSucceed: Boolean): SquarePaymentResult {
+                val split = session.paymentLedger?.activeSplitTender
+                return SquarePaymentResult.Success(
+                    paymentId = "sq_split_card_1",
+                    orderId = split?.squareOrderId ?: session.sessionId,
+                    totalMoneyCents = (split?.principalAmountCents ?: 0L) + (split?.tipCents ?: 0L),
+                    tipMoneyCents = split?.tipCents ?: 0L,
+                    cardBrand = "VISA",
+                    lastFour = "4242",
+                    entryMethod = "CONTACTLESS",
+                    authorizationCode = "AUTH_SPLIT_1",
+                    paymentStatus = "APPROVED"
+                )
+            }
+        }
+
+        val vm = CustomerTerminalViewModel(paymentSdkBridge = fakeBridge, autoReturnDelaySeconds = 5)
+        try {
+            vm.startLiveSync(fakeSync)
+
+            val activeSplitSession = sampleSession.copy(
+                sessionId = "sess_split_per_tender",
+                status = "SPLIT_CARD_PAYMENT",
+                financials = sampleSession.financials.copy(
+                    baseSubtotalCents = 4000L,
+                    discountedSubtotalCents = 4000L,
+                    salesTaxCents = 410L,
+                    grandTotalCents = 4410L,
+                    grandTotal = 44.10
+                ),
+                paymentLedger = CustomerPaymentLedger(
+                    baseTotalCents = 4410L,
+                    tipMode = "PER_TENDER",
+                    splitTargetCents = 4410L,
+                    remainingBalanceCents = 4410L,
+                    activeSplitTender = CustomerActiveSplitTender(
+                        tenderId = "tnd_card_1",
+                        sequence = 1,
+                        squareOrderId = "sq_ord_split_1",
+                        amountCents = 2205L,
+                        principalAmountCents = 2205L,
+                        allocatedPreTaxBasisCents = 2000L,
+                        allowCustomerTip = true,
+                        totalToTapCents = 2205L,
+                        paymentAttemptId = "att_split_1",
+                        paymentNonce = "nonce_init_1"
+                    )
+                )
+            )
+            currentPollSession = activeSplitSession
+
+            vm.startSession(activeSplitSession)
+            assertEquals(ScreenState.ORDER_REVIEW, vm.screenState.value)
+
+            // 15% tip in PER_TENDER mode must compute on allocated pre-tax basis (2000c -> 300c, NOT full 4000c -> 600c)
+            vm.selectTip(TipOption.TIP_15)
+            testDispatcher.scheduler.advanceTimeBy(150)
+            testDispatcher.scheduler.runCurrent()
+            assertEquals(300L, vm.currentSession.value?.calculatedTipCents)
+            assertEquals(2505L, vm.currentSession.value?.calculatedGrandTotalCents)
+
+            // Complete partial card tender -> MUST enter PARTIAL_PAYMENT_APPROVED and NEVER auto-return to WELCOME_IDLE
+            vm.startPayment()
+            testDispatcher.scheduler.advanceTimeBy(200)
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(completeSplitCalled)
+            assertEquals(ScreenState.PARTIAL_PAYMENT_APPROVED, vm.screenState.value)
+            assertEquals(2205L, vm.currentSession.value?.paymentLedger?.remainingBalanceCents)
+
+            testDispatcher.scheduler.advanceTimeBy(6000)
+            assertEquals(ScreenState.PARTIAL_PAYMENT_APPROVED, vm.screenState.value)
+        } finally {
+            vm.stopSyncForTest()
+        }
+    }
+
+    @Test
+    fun testSplitCardOrderFrozenTipPreventsDoubleTippingAndFinalTenderSettlesOrder() = runTest(testDispatcher) {
+        val finalTender = CustomerSplitTenderSummary(
+            tenderId = "tnd_card_2",
+            sequence = 2,
+            method = "CARD_PIXEL",
+            appliedAmountCents = 2500L,
+            tipAmountCents = 250L,
+            totalChargedCents = 2500L,
+            status = "CAPTURED"
+        )
+        val settledLedger = CustomerPaymentLedger(
+            baseTotalCents = 4410L,
+            tipMode = "ORDER_FROZEN",
+            frozenTipCents = 500L,
+            splitTargetCents = 4910L,
+            settled = true,
+            ledgerStatus = "PAID",
+            capturedCardPrincipalCents = 4410L,
+            totalTipCents = 500L,
+            remainingBalanceCents = 0L,
+            tenders = listOf(finalTender),
+            activeSplitTender = null
+        )
+
+        var currentPollSession: CheckoutSession? = null
+        val fakeSync = object : com.bigiawasaana.pos.customer.sync.PosTerminalSyncEngine(
+            initialBaseUrl = "https://localhost.test",
+            deviceId = "pixel8a_frozen_test",
+            deviceAuthToken = "tok_frozen"
+        ) {
+            override suspend fun requestSdkAuthorization(): com.bigiawasaana.pos.customer.sync.SdkAuthResult =
+                com.bigiawasaana.pos.customer.sync.SdkAuthResult.Failure("unit test")
+            override suspend fun fetchEligibleDrinks(): List<EligibleDrink> = emptyList()
+            override suspend fun sendHeartbeat(isOnline: Boolean): Boolean = true
+            override suspend fun pollSession(): SessionPollResult =
+                currentPollSession?.let { SessionPollResult.Active(it) } ?: SessionPollResult.Idle
+            override suspend fun notifySplitCardStatus(
+                sessionId: String,
+                tenderId: String,
+                status: String,
+                paymentAttemptId: String?,
+                lastError: String?
+            ): Boolean = true
+            override suspend fun completeSplitCardPayment(
+                sessionId: String,
+                tenderId: String,
+                paymentNonce: String,
+                squareResult: SquarePaymentResult
+            ): com.bigiawasaana.pos.customer.sync.PaymentTapResult {
+                currentPollSession = currentPollSession?.copy(
+                    status = "PAYMENT_SUCCESS",
+                    completedOrderId = "pos_split_final_99",
+                    paymentLedger = settledLedger
+                )
+                return com.bigiawasaana.pos.customer.sync.PaymentTapResult.Success(
+                    orderId = "pos_split_final_99",
+                    isSimulation = false,
+                    settled = true,
+                    paymentLedger = settledLedger,
+                    tender = finalTender
+                )
+            }
+        }
+
+        val fakeBridge = object : SquarePaymentsSdkBridge {
+            override suspend fun initializeDeviceAttestation(): Boolean = true
+            override suspend fun executePayment(session: CheckoutSession, simulationShouldSucceed: Boolean): SquarePaymentResult =
+                SquarePaymentResult.Success("sq_frozen_2", "sq_ord_split_frozen", 2500L, 250L, "VISA", "4242", "CONTACTLESS", "AUTH_2", "APPROVED")
+        }
+
+        val vm = CustomerTerminalViewModel(paymentSdkBridge = fakeBridge, autoReturnDelaySeconds = 5)
+        try {
+            vm.startLiveSync(fakeSync)
+
+            val frozenSession = sampleSession.copy(
+                sessionId = "sess_split_frozen",
+                status = "SPLIT_CARD_PAYMENT",
+                paymentLedger = CustomerPaymentLedger(
+                    baseTotalCents = 4410L,
+                    tipMode = "ORDER_FROZEN",
+                    frozenTipCents = 500L,
+                    splitTargetCents = 4910L,
+                    remainingBalanceCents = 2500L,
+                    activeSplitTender = CustomerActiveSplitTender(
+                        tenderId = "tnd_card_2",
+                        sequence = 2,
+                        squareOrderId = "sq_ord_split_frozen",
+                        amountCents = 2500L,
+                        principalAmountCents = 2250L,
+                        frozenTipShareCents = 250L,
+                        allocatedPreTaxBasisCents = 2000L,
+                        allowCustomerTip = false,
+                        selectedTipType = "frozen",
+                        tipCents = 250L,
+                        totalToTapCents = 2500L,
+                        paymentAttemptId = "att_frozen_2",
+                        paymentNonce = "nonce_frozen_2"
+                    )
+                )
+            )
+            currentPollSession = frozenSession
+
+            vm.startSession(frozenSession)
+            assertEquals(250L, vm.currentSession.value?.calculatedTipCents)
+            assertEquals(2500L, vm.currentSession.value?.calculatedGrandTotalCents)
+
+            // Attempting to add another 20% tip when frozen MUST be ignored
+            vm.selectTip(TipOption.TIP_20)
+            assertEquals(250L, vm.currentSession.value?.calculatedTipCents)
+            assertEquals(2500L, vm.currentSession.value?.calculatedGrandTotalCents)
+
+            // Completing final tender MUST settle into PAYMENT_SUCCESS and show full $49.10 order paid
+            vm.startPayment()
+            testDispatcher.scheduler.advanceTimeBy(200)
+            testDispatcher.scheduler.runCurrent()
+            assertEquals(ScreenState.PAYMENT_SUCCESS, vm.screenState.value)
+            assertEquals("pos_split_final_99", vm.currentSession.value?.completedOrderId)
+            assertEquals(4910L, vm.currentSession.value?.calculatedGrandTotalCents)
+
+            // Auto-return timer resets cleanly to IDLE once settled
+            testDispatcher.scheduler.advanceTimeBy(5500)
+            assertEquals(ScreenState.WELCOME_IDLE, vm.screenState.value)
+        } finally {
+            vm.stopSyncForTest()
+        }
+    }
 }

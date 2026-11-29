@@ -550,6 +550,34 @@ fun OrderDetailsDialog(
                                     fontSize = 13.5.sp,
                                     color = BigiTextPrimary
                                 )
+                                if (line.isCustomItem || !line.taxable) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                                        modifier = Modifier.padding(top = 2.dp)
+                                    ) {
+                                        if (line.isCustomItem) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                                    .background(BigiCharcoal)
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("CUSTOM ITEM", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color.White)
+                                            }
+                                        }
+                                        if (!line.taxable) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(BigiSizes.RadiusSm))
+                                                    .background(BigiLightGray)
+                                                    .border(1.dp, BigiBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("0% TAX-EXEMPT", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = BigiTextSecondary)
+                                            }
+                                        }
+                                    }
+                                }
                                 line.modifiers.forEach { mod ->
                                     val modPriceText = when {
                                         mod.isVariant && mod.priceMode == "replacement" && mod.price > 0 ->
@@ -608,6 +636,109 @@ fun OrderDetailsDialog(
                                 if (order.isCatering) {
                                     OrderMoneyRow("Deposit Paid", order.depositPaid, BigiGreen)
                                     OrderMoneyRow("Remaining Balance Due", order.balanceDue, BigiTextPrimary, isBold = true)
+                                }
+                                if (order.cashCollected > 0.0 || order.cardCollected > 0.0 || order.refundedAmount > 0.0) {
+                                    HorizontalDivider(color = BigiBorder, modifier = Modifier.padding(vertical = 3.dp))
+                                    if (order.cashCollected > 0.0) {
+                                        OrderMoneyRow("Cash Collected", order.cashCollected, BigiGreen)
+                                    }
+                                    if (order.cardCollected > 0.0) {
+                                        OrderMoneyRow("Card Collected", order.cardCollected, BigiTextPrimary)
+                                    }
+                                    if (order.refundedAmount > 0.0) {
+                                        OrderMoneyRow("Refunded", -order.refundedAmount, BigiRed)
+                                    }
+                                }
+                                if (order.squareOrderId.isNotBlank()) {
+                                    Text(
+                                        text = "Square Order ID: ${order.squareOrderId}",
+                                        fontSize = 11.sp,
+                                        color = BigiTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (order.tenders.isNotEmpty()) {
+                        item {
+                            Surface(
+                                color = BigiSurface,
+                                shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(width = 1.dp, color = BigiBorder, shape = RoundedCornerShape(BigiSizes.RadiusSm))
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(BigiSpacing.xs),
+                                    modifier = Modifier.padding(BigiSpacing.md)
+                                ) {
+                                    Text(
+                                        text = if (order.tenders.size > 1) {
+                                            "PAYMENT TENDERS (${order.tenders.size})"
+                                        } else {
+                                            "PAYMENT TENDER"
+                                        },
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 11.5.sp,
+                                        color = BigiTextSecondary
+                                    )
+                                    order.tenders.forEach { t ->
+                                        val label = buildString {
+                                            append("#${t.sequence} ")
+                                            when {
+                                                t.type == "CASH" -> append("Cash")
+                                                t.cardBrand.isNotBlank() && t.last4.isNotBlank() ->
+                                                    append("${t.cardBrand} ending in ${t.last4}")
+                                                t.label.isNotBlank() -> append(t.label)
+                                                else -> append(t.method)
+                                            }
+                                            append(" (${t.status})")
+                                        }
+                                        val amountStr = buildString {
+                                            append("$${"%.2f".format(t.appliedAmountCents / 100.0)}")
+                                            if (t.tipAmountCents > 0L) {
+                                                append(" + $${"%.2f".format(t.tipAmountCents / 100.0)} tip")
+                                            }
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(BigiLightGray, RoundedCornerShape(BigiSizes.RadiusSm))
+                                                .border(1.dp, BigiBorder, RoundedCornerShape(BigiSizes.RadiusSm))
+                                                .padding(BigiSpacing.sm)
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = BigiTextPrimary,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = amountStr,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = BigiTextPrimary
+                                                )
+                                            }
+                                            if (t.squarePaymentId.isNotBlank() || t.changeDueCents > 0L) {
+                                                val meta = buildList {
+                                                    if (t.squarePaymentId.isNotBlank()) add("Sq: ${t.squarePaymentId}")
+                                                    if (t.changeDueCents > 0L) add("Change: $${"%.2f".format(t.changeDueCents / 100.0)}")
+                                                }.joinToString(" • ")
+                                                Text(
+                                                    text = meta,
+                                                    fontSize = 10.5.sp,
+                                                    color = BigiTextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

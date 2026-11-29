@@ -4,6 +4,7 @@ import android.app.Application
 import com.bigiawasaana.pos.cashier.data.model.*
 import com.bigiawasaana.pos.cashier.data.network.PosApiErrorParser
 import com.bigiawasaana.pos.cashier.data.network.PosCashierApiClient
+import com.bigiawasaana.pos.cashier.data.network.SplitCashApiResult
 import com.bigiawasaana.pos.cashier.data.repository.PosCatalogRepository
 import com.bigiawasaana.pos.cashier.util.PosOrderNotificationHelper
 import com.bigiawasaana.pos.cashier.viewmodel.CashierRegisterViewModel
@@ -197,6 +198,104 @@ private class FakePosCashierApiClient : PosCashierApiClient(initialBaseUrl = "ht
 
     override suspend fun fetchDeviceStatus(deviceId: String): Result<Boolean> =
         Result.success(sessionState.isDeviceConnected)
+
+    var nextCustomValidateError: Throwable? = null
+    var splitLedgerState: PaymentLedgerState? = null
+    var splitCashRecordCount = 0
+
+    override suspend fun fetchCustomItemConfig(): Result<CustomItemConfig> =
+        Result.success(CustomItemConfig())
+
+    override suspend fun validateCustomSaleItem(
+        line: CartLineItem,
+        managerPin: String
+    ): Result<CartLineItem> {
+        nextCustomValidateError?.let { return Result.failure(it) }
+        if (!line.taxable && managerPin != "1234") {
+            return Result.failure(IllegalArgumentException("Manager PIN required for tax-exempt custom items."))
+        }
+        return Result.success(
+            line.copy(
+                approvedByManager = !line.taxable,
+                managerAuthorized = !line.taxable,
+                managerAuthDigest = if (!line.taxable) "fake_digest" else ""
+            )
+        )
+    }
+
+    override suspend fun recordSplitCashTender(
+        deviceId: String,
+        amountCents: Long,
+        cashReceivedCents: Long,
+        idempotencyKey: String,
+        shareIndex: Int?
+    ): Result<SplitCashApiResult> {
+        splitCashRecordCount++
+        val baseTotal = (sessionState.finalTotal * 100.0).toLong().coerceAtLeast(amountCents)
+        val cur = splitLedgerState ?: PaymentLedgerState(
+            baseTotalCents = baseTotal,
+            splitTargetCents = baseTotal,
+            remainingBalanceCents = baseTotal
+        )
+        val newCash = cur.collectedCashCents + amountCents
+        val newRem = (cur.baseTotalCents - newCash - cur.authorizedCardPrincipalCents - cur.capturedCardPrincipalCents).coerceAtLeast(0L)
+        val newTender = SplitTenderRecord(
+            tenderId = "tnd_cash_$splitCashRecordCount",
+            sequence = cur.tenders.size + 1,
+            type = "CASH",
+            method = "CASH",
+            label = "Cash",
+            principalCents = amountCents,
+            appliedAmountCents = amountCents,
+            totalChargedCents = amountCents,
+            cashReceivedCents = cashReceivedCents,
+            changeDueCents = (cashReceivedCents - amountCents).coerceAtLeast(0L),
+            status = "CAPTURED"
+        )
+        val settled = newRem == 0L
+        val nextLedger = cur.copy(
+            settled = settled,
+            orderSnapshotLocked = true,
+            hasCompletedOrAuthorizedTenders = true,
+            ledgerStatus = if (settled) "PAID" else "PARTIALLY_PAID",
+            collectedCashCents = newCash,
+            totalAppliedToBalanceCents = newCash + cur.authorizedCardPrincipalCents + cur.capturedCardPrincipalCents,
+            remainingBalanceCents = newRem,
+            tenders = cur.tenders + newTender
+        )
+        splitLedgerState = nextLedger
+        sessionState = sessionState.copy(
+            status = if (settled) "PAYMENT_SUCCESS" else "PARTIALLY_PAID",
+            paymentStatus = if (settled) "PAID" else "PARTIALLY_PAID",
+            completedOrderId = if (settled) "pos_split_cash_$splitCashRecordCount" else null,
+            paymentLedger = nextLedger
+        )
+        return Result.success(
+            SplitCashApiResult(
+                success = true,
+                settled = settled,
+                orderId = if (settled) "pos_split_cash_$splitCashRecordCount" else null,
+                cashReceived = cashReceivedCents / 100.0,
+                changeDue = (cashReceivedCents - amountCents).coerceAtLeast(0L) / 100.0,
+                amountApplied = amountCents / 100.0,
+                paymentLedger = nextLedger
+            )
+        )
+    }
+
+    override suspend fun cancelAndReverseSplit(
+        deviceId: String,
+        managerPin: String,
+        reason: String
+    ): Result<PaymentLedgerState> {
+        if (managerPin != "1234") {
+            return Result.failure(IllegalArgumentException("Invalid Manager PIN"))
+        }
+        val canceled = PaymentLedgerState(ledgerStatus = "CANCELED", settled = false, hasCompletedOrAuthorizedTenders = false)
+        splitLedgerState = null
+        sessionState = sessionState.copy(status = "CANCELLED", paymentStatus = "UNPAID", paymentLedger = null)
+        return Result.success(canceled)
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1004,6 +1103,108 @@ class CashierRegisterViewModelTest {
             testDispatcher.scheduler.runCurrent()
             assertTrue(viewModel.uiState.value.isPixelConnected)
             assertEquals(SyncConnectionState.CONNECTED, viewModel.uiState.value.syncState)
+        } finally {
+            viewModel.stopPollersForTest()
+        }
+    }
+
+    @Test
+    fun testEqualSplitSharesHundredDollarsAndValidationBounds() {
+        val threeShares = SplitMathEngine.computeEqualSharesCents(10000L, 3)
+        assertEquals(listOf(3334L, 3333L, 3333L), threeShares)
+        assertEquals(10000L, threeShares.sum())
+
+        val fourShares = SplitMathEngine.computeEqualSharesCents(5000L, 4)
+        assertEquals(listOf(1250L, 1250L, 1250L, 1250L), fourShares)
+
+        assertFalse(SplitMathEngine.isValidSplitPaymentAmount(0L, 5000L))
+        assertFalse(SplitMathEngine.isValidSplitPaymentAmount(-100L, 5000L))
+        assertFalse(SplitMathEngine.isValidSplitPaymentAmount(5001L, 5000L))
+        assertTrue(SplitMathEngine.isValidSplitPaymentAmount(2000L, 5000L))
+    }
+
+    @Test
+    fun testMixedTaxableMenuAndTaxExemptCustomItemCalculationAndPinValidation() = runTest(testDispatcher) {
+        try {
+            // Add $20.00 taxable menu dish -> tax = 205c ($2.05)
+            viewModel.onProductClicked(sampleChapli)
+            assertEquals(2.05, viewModel.uiState.value.financials.salesTax, 0.001)
+
+            // Reject tax-exempt custom item when Manager PIN missing/wrong
+            var rejectedMsg: String? = null
+            viewModel.submitCustomSaleItem(
+                description = "Sealed 1L Afghan Saffron Pack",
+                unitPriceCents = 1000L,
+                quantity = 1,
+                taxClassification = TaxClassification.COLD_EXEMPT_GROCERY,
+                notes = "Sealed cold grocery item",
+                managerPin = "",
+                onValidationFailed = { rejectedMsg = it }
+            )
+            testDispatcher.scheduler.runCurrent()
+            assertNotNull(rejectedMsg)
+            assertEquals(1, viewModel.uiState.value.cartLines.size)
+
+            // Valid Manager PIN adds custom item cleanly & leaves sales tax strictly at $2.05 (not $3.08!)
+            var err2: String? = null
+            viewModel.submitCustomSaleItem(
+                description = "Sealed 1L Afghan Saffron Pack",
+                unitPriceCents = 1000L,
+                quantity = 1,
+                taxClassification = TaxClassification.COLD_EXEMPT_GROCERY,
+                notes = "Sealed cold grocery item",
+                managerPin = "1234",
+                onValidationFailed = { err2 = it }
+            )
+            testDispatcher.scheduler.runCurrent()
+            assertNull(err2)
+            assertEquals(2, viewModel.uiState.value.cartLines.size)
+            assertEquals(30.00, viewModel.uiState.value.financials.baseSubtotal, 0.001)
+            assertEquals(20.00, viewModel.uiState.value.financials.taxableSubtotal, 0.001)
+            assertEquals(10.00, viewModel.uiState.value.financials.nonTaxableSubtotal, 0.001)
+            assertEquals(2.05, viewModel.uiState.value.financials.salesTax, 0.001)
+            assertEquals(32.05, viewModel.uiState.value.financials.grandTotal, 0.001)
+        } finally {
+            viewModel.stopPollersForTest()
+        }
+    }
+
+    @Test
+    fun testPartialSplitCashLocksCartAndResetUntilFinalTenderOrVoid() = runTest(testDispatcher) {
+        try {
+            viewModel.onProductClicked(sampleChapli) // $20.00 + $2.05 tax = $22.05
+            fakeApi.sessionState = fakeApi.sessionState.copy(finalTotal = 22.05)
+
+            // 1. Collect $10.00 partial cash (from $20.00 bill -> $10.00 change due)
+            viewModel.executeSplitCashTender(amountCents = 1000L, cashReceivedCents = 2000L)
+            testDispatcher.scheduler.runCurrent()
+
+            assertFalse(viewModel.uiState.value.isPaid)
+            assertEquals(PaymentState.PARTIALLY_PAID, viewModel.uiState.value.paymentState)
+            assertEquals(1205L, viewModel.uiState.value.paymentLedger?.remainingBalanceCents)
+
+            // 2. Cart mutation and startNewTicket MUST be blocked once partial tender collected
+            val chapliLineId = viewModel.uiState.value.cartLines.first().lineId
+            viewModel.updateLineQuantity(chapliLineId, 1)
+            viewModel.clearCart()
+            viewModel.startNewTicket()
+            testDispatcher.scheduler.runCurrent()
+            assertEquals(1, viewModel.uiState.value.cartLines.size)
+            assertEquals(1, viewModel.uiState.value.cartLines.first().quantity)
+
+            // 3. Collect remaining $12.05 cash -> settles ticket into PAID with mixed tender summary & unlocks Next Customer
+            viewModel.executeSplitCashTender(amountCents = 1205L, cashReceivedCents = 1500L)
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.isPaid)
+            assertEquals(PaymentState.PAID, viewModel.uiState.value.paymentState)
+            assertEquals(2, viewModel.uiState.value.settledReceiptTenders.size)
+            assertTrue(viewModel.uiState.value.completedOrderId?.startsWith("pos_split_cash_") == true)
+
+            viewModel.startNewTicket()
+            testDispatcher.scheduler.runCurrent()
+            assertFalse(viewModel.uiState.value.isPaid)
+            assertTrue(viewModel.uiState.value.cartLines.isEmpty())
+            assertNull(viewModel.uiState.value.paymentLedger)
         } finally {
             viewModel.stopPollersForTest()
         }
