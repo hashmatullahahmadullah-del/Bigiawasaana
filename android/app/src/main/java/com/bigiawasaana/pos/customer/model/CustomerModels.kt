@@ -182,12 +182,22 @@ data class CheckoutSession(
     val appliedRewardLabel: String = "",
     val editRequested: Boolean = false,
     val paymentNonce: String = "",
+    val paymentAttemptId: String = "",
     val paymentErrorReason: String = "",
     val paymentVerificationPending: Boolean = false,
     val completedOrderId: String = "",
     val receiptChoice: ReceiptChoice = ReceiptChoice.NONE,
     val receiptContact: String = "",
     val expiresAt: Long = 0L
+)
+
+data class ReconcileSessionOutcome(
+    val status: String,
+    val unlocked: Boolean = false,
+    val completedOrderId: String = "",
+    val inFlight: Boolean = false,
+    val verified: Boolean = true,
+    val message: String = ""
 )
 
 sealed class SdkAuthResult {

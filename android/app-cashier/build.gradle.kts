@@ -11,8 +11,8 @@ android {
         applicationId = "com.bigiawasaana.pos.cashier"
         minSdk = 28
         targetSdk = 37
-        versionCode = 4
-        versionName = "2.0.0-pixel8a-cashier"
+        versionCode = 5
+        versionName = "2.1.0-pixel8a-cashier"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

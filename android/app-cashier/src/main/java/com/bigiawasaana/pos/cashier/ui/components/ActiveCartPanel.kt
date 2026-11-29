@@ -47,6 +47,7 @@ fun ActiveCartPanel(
     customerEditRequested: Boolean = false,
     paymentState: PaymentState = PaymentState.UNPAID,
     lastPaymentError: String? = null,
+    isPixelConnected: Boolean = true,
     pendingPromotion: PromotionRequest?,
     isPaid: Boolean,
     paidMethod: String?,
@@ -60,6 +61,7 @@ fun ActiveCartPanel(
     onChargeOnPixel: () -> Unit,
     onCancelPixelCheckout: () -> Unit = {},
     onReconcilePayment: () -> Unit = {},
+    onReconnectPixel: () -> Unit = {},
     onOpenCashTender: () -> Unit,
     onHoldOrder: () -> Unit,
     onClearCart: () -> Unit,
@@ -205,6 +207,37 @@ fun ActiveCartPanel(
                 }
             }
 
+            if (!isPixelConnected && !isPaid) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(BigiSurface)
+                        .border(width = 1.5.dp, color = BigiRed)
+                        .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
+                ) {
+                    Text(
+                        text = "Customer terminal offline. Reconnecting...",
+                        color = BigiRed,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = onReconnectPixel,
+                        border = BorderStroke(1.dp, BigiAccessibleOrange),
+                        shape = RoundedCornerShape(BigiSizes.RadiusSm),
+                        contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 36.dp)
+                    ) {
+                        Text("Reconnect", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = BigiAccessibleOrange, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+
             if (paymentState == PaymentState.FAILED && !lastPaymentError.isNullOrBlank()) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
@@ -231,7 +264,7 @@ fun ActiveCartPanel(
                         contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 0.dp),
                         modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                     ) {
-                        Text("Reconcile", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = BigiAccessibleOrange)
+                        Text("Check Payment", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = BigiAccessibleOrange, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -507,7 +540,7 @@ fun ActiveCartPanel(
                                     contentPadding = PaddingValues(horizontal = BigiSpacing.sm, vertical = 2.dp),
                                     modifier = Modifier.defaultMinSize(minHeight = 36.dp)
                                 ) {
-                                    Text("Reconcile", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BigiCharcoal)
+                                    Text("Check Payment", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = BigiCharcoal, maxLines = 1, softWrap = false)
                                 }
                             }
                         }

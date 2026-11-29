@@ -95,13 +95,12 @@ class MainActivity : ComponentActivity() {
         checkAndRequestPermissions()
 
         val secureStorage = SecureDeviceStorage(applicationContext)
-        val savedToken = secureStorage.getDeviceAuthToken() ?: "sec_token_pixel8a_abc123xyz789"
-        val savedDeviceId = secureStorage.getDeviceId() ?: "pixel8a_terminal_01"
+        val savedDeviceId = secureStorage.getOrCreateInstallationDeviceId()
+        val rawSavedToken = secureStorage.getDeviceAuthToken()
+        val savedToken = rawSavedToken ?: ""
         val savedRegisterId = secureStorage.getPairedRegisterId() ?: "reg_chromebook_01"
 
-        if (secureStorage.getDeviceAuthToken() != null) {
-            viewModel.setPairingStatus(true, savedRegisterId)
-        }
+        viewModel.setPairingStatus(!rawSavedToken.isNullOrBlank(), savedRegisterId)
 
         val syncEngine = PosTerminalSyncEngine(
             initialBaseUrl = "https://us-central1-bigi-awasaana-staging.cloudfunctions.net/posDeviceApi",

@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
                             unreadOrderCount = uiState.unreadOrderCount,
                             isFullscreen = isFullscreenEnabled,
                             onOpenStaffControls = { showStaffControlDialog = true },
+                            onStatusClick = { viewModel.reconnectPixelTerminal() },
                             modifier = Modifier.safeTopHorizontalCutoutPadding()
                         )
                     },
@@ -111,6 +112,8 @@ class MainActivity : ComponentActivity() {
                                         color = Color.White,
                                         fontWeight = FontWeight.SemiBold,
                                         fontSize = 13.sp,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = BigiSpacing.lg, vertical = BigiSpacing.md)
                                     )
                                 }
@@ -208,7 +211,7 @@ class MainActivity : ComponentActivity() {
                                         pixelSessionStatus = uiState.pixelSessionStatus,
                                         activeSessionId = uiState.activeSessionId,
                                         lastSyncLatencyMs = uiState.lastSyncLatencyMs,
-                                        onCheckStatus = { viewModel.checkDeviceStatus() },
+                                        onCheckStatus = { viewModel.reconnectPixelTerminal() },
                                         onReconcilePayment = { viewModel.reconcileActivePayment() },
                                         onGenerateCode = { callback -> viewModel.generatePairingCode(callback) }
                                     )
@@ -443,6 +446,7 @@ fun RegisterScreen(
                 customerEditRequested = uiState.customerEditRequested,
                 paymentState = uiState.paymentState,
                 lastPaymentError = uiState.lastPaymentError,
+                isPixelConnected = uiState.isPixelConnected,
                 pendingPromotion = uiState.pendingPromotion,
                 isPaid = uiState.isPaid,
                 paidMethod = uiState.paidMethod,
@@ -456,6 +460,7 @@ fun RegisterScreen(
                 onChargeOnPixel = { viewModel.chargeOnPixel() },
                 onCancelPixelCheckout = { viewModel.cancelPixelCheckout() },
                 onReconcilePayment = { viewModel.reconcileActivePayment() },
+                onReconnectPixel = { viewModel.reconnectPixelTerminal() },
                 onOpenCashTender = { viewModel.openCashTenderModal() },
                 onHoldOrder = { viewModel.holdOrder() },
                 onClearCart = { viewModel.clearCart() },
@@ -506,6 +511,7 @@ fun RegisterScreen(
                     customerEditRequested = uiState.customerEditRequested,
                     paymentState = uiState.paymentState,
                     lastPaymentError = uiState.lastPaymentError,
+                    isPixelConnected = uiState.isPixelConnected,
                     pendingPromotion = uiState.pendingPromotion,
                     isPaid = uiState.isPaid,
                     paidMethod = uiState.paidMethod,
@@ -519,6 +525,7 @@ fun RegisterScreen(
                     onChargeOnPixel = { viewModel.chargeOnPixel() },
                     onCancelPixelCheckout = { viewModel.cancelPixelCheckout() },
                     onReconcilePayment = { viewModel.reconcileActivePayment() },
+                    onReconnectPixel = { viewModel.reconnectPixelTerminal() },
                     onOpenCashTender = { viewModel.openCashTenderModal() },
                     onHoldOrder = {
                         viewModel.holdOrder()

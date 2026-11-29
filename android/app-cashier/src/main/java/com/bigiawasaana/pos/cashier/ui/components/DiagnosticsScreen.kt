@@ -57,7 +57,7 @@ fun DiagnosticsScreen(
                             horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            InfoMetricCard(label = "APP VERSION", value = "2.0.0-pixel8a-cashier", modifier = Modifier.weight(1f))
+                            InfoMetricCard(label = "APP VERSION", value = "2.1.0-pixel8a-cashier", modifier = Modifier.weight(1f))
                             InfoMetricCard(label = "REGISTER ID", value = registerId, modifier = Modifier.weight(1f))
                         }
                         Row(
@@ -78,7 +78,7 @@ fun DiagnosticsScreen(
                         horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        InfoMetricCard(label = "APP VERSION", value = "2.0.0-pixel8a-cashier", modifier = Modifier.weight(1f))
+                        InfoMetricCard(label = "APP VERSION", value = "2.1.0-pixel8a-cashier", modifier = Modifier.weight(1f))
                         InfoMetricCard(label = "REGISTER ID", value = registerId, modifier = Modifier.weight(1f))
                         InfoMetricCard(label = "DEVICE", value = pairedDeviceId, modifier = Modifier.weight(1f))
                         InfoMetricCard(

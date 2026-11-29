@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 import kotlin.math.roundToLong
 
 /**
@@ -73,6 +74,10 @@ class CustomerTerminalViewModel(
     private var acknowledgedTipRevision = 0
     private var dismissedCompletedSessionId: String? = null
     private var pendingVerifiedPayment: Pair<String, SquarePaymentResult.Success>? = null
+    private var recoveryJob: Job? = null
+    @Volatile
+    private var isPaymentSdkInFlight: Boolean = false
+    private var lastRecoveredProcessingKey: String? = null
     var syncEngine: com.bigiawasaana.pos.customer.sync.PosTerminalSyncEngine? = null
 
     init {
@@ -111,17 +116,23 @@ class CustomerTerminalViewModel(
      */
     fun startLiveSync(engine: com.bigiawasaana.pos.customer.sync.PosTerminalSyncEngine) {
         this.syncEngine = engine
+        _deviceId.value = engine.deviceId
         authorizeSquareSdk()
         refreshEligibleDrinks()
 
         syncJob?.cancel()
         syncJob = viewModelScope.launch {
             var consecutiveIdleCount = 0
+            var consecutivePollErrors = 0
+            var loopCount = 0
             while (true) {
+                var heartbeatThisCycle = false
                 try {
                     when (val pollResult = engine.pollSession()) {
                         is SessionPollResult.Active -> {
                             consecutiveIdleCount = 0
+                            consecutivePollErrors = 0
+                            _isOnline.value = true
                             val activeSession = pollResult.session
                             val current = _currentSession.value
                             val currentScreen = _screenState.value
@@ -131,13 +142,13 @@ class CustomerTerminalViewModel(
                                 // Stay idle until a genuinely new sessionId starts
                             } else if (activeSession.status == "CANCELLED" || activeSession.lines.isEmpty()) {
                                 if (current != null &&
-                                    currentScreen != ScreenState.PAYMENT_PROCESSING &&
+                                    !isPaymentSdkInFlight &&
                                     currentScreen != ScreenState.PAYMENT_SUCCESS
                                 ) {
                                     resetToIdle(markCompletedDismissed = false)
                                 }
                             } else if (current == null) {
-                                // Only exit IDLE once cashier sends order (WAITING_FOR_TIP / READY_FOR_PAYMENT / PROMOTION)
+                                // Only exit IDLE once cashier sends order (WAITING_FOR_TIP / READY_FOR_PAYMENT / PROMOTION) or recovering locked payment
                                 val isDraftOnly = activeSession.status == "DRAFT"
                                 val isAlreadyDone = activeSession.status == "PAYMENT_SUCCESS" || activeSession.status == "CLOSED"
                                 if (!isDraftOnly && !isAlreadyDone) {
@@ -145,45 +156,80 @@ class CustomerTerminalViewModel(
                                 }
                             } else if (current.sessionId != activeSession.sessionId) {
                                 // Brand-new customer session arrived while previous non-processing session was present
-                                val canSwitch = currentScreen != ScreenState.PAYMENT_PROCESSING &&
+                                val canSwitch = !isPaymentSdkInFlight &&
+                                    currentScreen != ScreenState.PAYMENT_PROCESSING &&
                                     activeSession.status != "DRAFT" &&
                                     activeSession.status != "PAYMENT_SUCCESS"
                                 if (canSwitch) {
                                     startSession(activeSession)
                                 }
                             } else {
-                                val promoChanged = current.promotionState != activeSession.promotionState ||
-                                    current.appliedRewardLabel != activeSession.appliedRewardLabel
-                                val contentChanged = current.quoteVersion != activeSession.quoteVersion ||
-                                    current.cartRevision != activeSession.cartRevision ||
-                                    current.lines != activeSession.lines ||
-                                    current.financials.discountedSubtotalCents != activeSession.financials.discountedSubtotalCents ||
-                                    current.financials.discountCents != activeSession.financials.discountCents ||
-                                    current.status != activeSession.status ||
-                                    promoChanged
-                                if (contentChanged) {
-                                    onSessionUpdated(activeSession)
+                                if (currentScreen == ScreenState.PAYMENT_PROCESSING && !isPaymentSdkInFlight) {
+                                    when (activeSession.status) {
+                                        "PAYMENT_SUCCESS" -> {
+                                            sessionTimerJob?.cancel()
+                                            _currentSession.update { it?.copy(completedOrderId = activeSession.completedOrderId) }
+                                            _screenState.value = ScreenState.PAYMENT_SUCCESS
+                                            startAutoReturnToIdle(activeSession.sessionId)
+                                        }
+                                        "PAYMENT_DECLINED" -> {
+                                            _currentSession.update {
+                                                it?.copy(
+                                                    paymentErrorReason = "Card payment did not complete. Try again or ask cashier.",
+                                                    paymentVerificationPending = false
+                                                )
+                                            }
+                                            _screenState.value = ScreenState.PAYMENT_FAILURE
+                                        }
+                                        "READY_FOR_PAYMENT", "WAITING_FOR_TIP" -> {
+                                            _screenState.value = ScreenState.ORDER_REVIEW
+                                        }
+                                    }
+                                } else {
+                                    val promoChanged = current.promotionState != activeSession.promotionState ||
+                                        current.appliedRewardLabel != activeSession.appliedRewardLabel
+                                    val contentChanged = current.quoteVersion != activeSession.quoteVersion ||
+                                        current.cartRevision != activeSession.cartRevision ||
+                                        current.lines != activeSession.lines ||
+                                        current.financials.discountedSubtotalCents != activeSession.financials.discountedSubtotalCents ||
+                                        current.financials.discountCents != activeSession.financials.discountCents ||
+                                        current.status != activeSession.status ||
+                                        promoChanged
+                                    if (contentChanged) {
+                                        onSessionUpdated(activeSession)
+                                    }
                                 }
                             }
+                            heartbeatThisCycle = (loopCount % 25 == 0)
                         }
                         is SessionPollResult.Idle -> {
+                            consecutivePollErrors = 0
+                            _isOnline.value = true
                             consecutiveIdleCount++
                             // Only reset after 3 consecutive explicit server Idle confirmations (~1.5s)
                             if (consecutiveIdleCount >= 3 && _currentSession.value != null &&
-                                _screenState.value != ScreenState.PAYMENT_PROCESSING &&
+                                !isPaymentSdkInFlight &&
                                 _screenState.value != ScreenState.PAYMENT_SUCCESS
                             ) {
                                 resetToIdle(markCompletedDismissed = false)
                             }
+                            heartbeatThisCycle = (loopCount % 30 == 0)
                         }
                         is SessionPollResult.Error -> {
                             consecutiveIdleCount = 0
+                            consecutivePollErrors++
+                            if (consecutivePollErrors >= 3) {
+                                _isOnline.value = false
+                            }
                         }
                     }
-                    engine.sendHeartbeat(_isOnline.value)
+                    if (heartbeatThisCycle) {
+                        engine.sendHeartbeat(true)
+                    }
                 } catch (_: Exception) {
                 }
-                delay(500)
+                loopCount++
+                delay(if (consecutivePollErrors >= 3) 1000L else 500L)
             }
         }
     }
@@ -206,8 +252,25 @@ class CustomerTerminalViewModel(
             dismissedCompletedSessionId = null
         }
 
-        // No Tip is strictly the default at session start
-        val updated = recalculateFinancials(session, TipOption.NO_TIP, "")
+        if (session.status == "PAYMENT_PROCESSING" || session.status == "PAYMENT_VERIFICATION_FAILED") {
+            _currentSession.value = session
+            _remainingSeconds.value = 480
+            _screenState.value = ScreenState.PAYMENT_PROCESSING
+            recoverProcessingSession(session)
+            startSessionTimer()
+            return
+        }
+
+        // No Tip is strictly the default at fresh session start (preserve server tip only if recovering WAITING/READY with tip)
+        val initialTipOpt = if (session.financials.tipCents > 0L && session.status == "READY_FOR_PAYMENT") {
+            TipOption.CUSTOM
+        } else {
+            TipOption.NO_TIP
+        }
+        val initialCustomInput = if (initialTipOpt == TipOption.CUSTOM) {
+            String.format(java.util.Locale.US, "%.2f", session.financials.tipCents / 100.0)
+        } else ""
+        val updated = recalculateFinancials(session, initialTipOpt, initialCustomInput)
         _currentSession.value = updated
         _remainingSeconds.value = 480
 
@@ -215,7 +278,9 @@ class CustomerTerminalViewModel(
         refreshEligibleDrinks()
 
         if (session.promotionState.approvalStatus == PromotionApprovalStatus.APPROVED ||
-            session.status == "ORDER_REVIEW"
+            session.promotionState.approvalStatus == PromotionApprovalStatus.REJECTED ||
+            session.status == "ORDER_REVIEW" ||
+            session.status == "READY_FOR_PAYMENT"
         ) {
             _screenState.value = ScreenState.ORDER_REVIEW
         } else {
@@ -223,6 +288,55 @@ class CustomerTerminalViewModel(
         }
 
         startSessionTimer()
+    }
+
+    private fun recoverProcessingSession(session: CheckoutSession) {
+        val recKey = "${session.sessionId}:${session.paymentAttemptId}"
+        if (lastRecoveredProcessingKey == recKey) return
+        lastRecoveredProcessingKey = recKey
+
+        val engine = syncEngine ?: return
+        recoveryJob?.cancel()
+        recoveryJob = viewModelScope.launch {
+            val outcome = engine.inspectAndUnlockPayment(
+                sessionId = session.sessionId,
+                paymentAttemptId = session.paymentAttemptId
+            )
+            if (isPaymentSdkInFlight || _currentSession.value?.sessionId != session.sessionId) return@launch
+
+            when {
+                outcome.status == "PAID" || outcome.status == "PAYMENT_SUCCESS" -> {
+                    sessionTimerJob?.cancel()
+                    _currentSession.update { it?.copy(completedOrderId = outcome.completedOrderId, paymentVerificationPending = false) }
+                    _screenState.value = ScreenState.PAYMENT_SUCCESS
+                    startAutoReturnToIdle(session.sessionId)
+                }
+                outcome.unlocked && outcome.status == "CANCELLED" -> {
+                    resetToIdle(markCompletedDismissed = false)
+                }
+                outcome.unlocked && outcome.status == "PAYMENT_DECLINED" -> {
+                    _currentSession.update {
+                        it?.copy(
+                            paymentErrorReason = outcome.message.ifBlank { "Previous card payment declined. Try again or ask cashier." },
+                            paymentVerificationPending = false
+                        )
+                    }
+                    _screenState.value = ScreenState.PAYMENT_FAILURE
+                }
+                outcome.unlocked && outcome.status == "READY_FOR_PAYMENT" -> {
+                    _screenState.value = ScreenState.ORDER_REVIEW
+                }
+                !outcome.verified -> {
+                    _currentSession.update {
+                        it?.copy(
+                            paymentErrorReason = outcome.message.ifBlank { "Unable to verify previous payment. Tap Verify Payment." },
+                            paymentVerificationPending = true
+                        )
+                    }
+                    _screenState.value = ScreenState.PAYMENT_FAILURE
+                }
+            }
+        }
     }
 
     fun onSessionUpdated(updatedSession: CheckoutSession) {
@@ -472,12 +586,14 @@ class CustomerTerminalViewModel(
         }
 
         _screenState.value = ScreenState.PAYMENT_PROCESSING
+        val attemptId = UUID.randomUUID().toString().replace("-", "").take(45)
+        _currentSession.update { it?.copy(paymentAttemptId = attemptId) }
 
         viewModelScope.launch {
             val engine = syncEngine
             if (engine != null) {
                 try {
-                    engine.notifyPaymentProcessing(session.sessionId)
+                    engine.notifyPaymentProcessing(session.sessionId, attemptId)
                 } catch (_: Exception) {}
 
                 try {
@@ -509,8 +625,13 @@ class CustomerTerminalViewModel(
                 }
             }
 
-            val latestSession = _currentSession.value ?: session
-            val result = paymentSdkBridge.executePayment(latestSession, true)
+            val latestSession = (_currentSession.value ?: session).copy(paymentAttemptId = attemptId)
+            val result = try {
+                isPaymentSdkInFlight = true
+                paymentSdkBridge.executePayment(latestSession, true)
+            } finally {
+                isPaymentSdkInFlight = false
+            }
             _lastPaymentResult.value = result
 
             when (result) {
@@ -530,7 +651,10 @@ class CustomerTerminalViewModel(
                         engine?.completeSquarePayment(latestSession.sessionId, latestSession.paymentNonce, result)
                     } catch (_: Exception) {}
                     _currentSession.update {
-                        it?.copy(paymentErrorReason = result.errorMessage, paymentVerificationPending = false)
+                        it?.copy(
+                            paymentErrorReason = result.errorMessage.takeIf { m -> !m.contains("{") } ?: "Card payment failed. Please retry.",
+                            paymentVerificationPending = false
+                        )
                     }
                     _screenState.value = ScreenState.PAYMENT_FAILURE
                 }
@@ -597,6 +721,8 @@ class CustomerTerminalViewModel(
     }
 
     fun requestEditOrder() {
+        val screen = _screenState.value
+        if (screen == ScreenState.PAYMENT_PROCESSING || screen == ScreenState.PAYMENT_SUCCESS) return
         val session = _currentSession.value ?: return
         _currentSession.update { it?.copy(editRequested = true) }
         viewModelScope.launch {
@@ -720,6 +846,7 @@ class CustomerTerminalViewModel(
     fun resetToIdle(markCompletedDismissed: Boolean = true) {
         sessionTimerJob?.cancel()
         autoReturnJob?.cancel()
+        recoveryJob?.cancel()
         _autoReturnSecondsLeft.value = null
         val prev = _currentSession.value
         if (markCompletedDismissed && prev != null && prev.sessionId.isNotBlank() &&
@@ -728,6 +855,7 @@ class CustomerTerminalViewModel(
             dismissedCompletedSessionId = prev.sessionId
         }
         pendingVerifiedPayment = null
+        lastRecoveredProcessingKey = null
         _customTipWarning.value = null
         _currentSession.value = null
         _lastPaymentResult.value = null
@@ -800,11 +928,16 @@ class CustomerTerminalViewModel(
         }
     }
 
-    override fun onCleared() {
-        super.onCleared()
+    internal fun stopSyncForTest() {
+        syncJob?.cancel()
         sessionTimerJob?.cancel()
         autoReturnJob?.cancel()
-        syncJob?.cancel()
         tipSyncJob?.cancel()
+        recoveryJob?.cancel()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopSyncForTest()
     }
 }

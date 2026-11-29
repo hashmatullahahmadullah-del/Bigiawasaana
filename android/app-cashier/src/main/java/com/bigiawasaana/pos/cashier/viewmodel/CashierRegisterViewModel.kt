@@ -5,6 +5,8 @@ import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bigiawasaana.pos.cashier.data.model.*
+import com.bigiawasaana.pos.cashier.data.network.PosApiErrorParser
+import com.bigiawasaana.pos.cashier.data.network.PosApiException
 import com.bigiawasaana.pos.cashier.data.network.PosCashierApiClient
 import com.bigiawasaana.pos.cashier.data.repository.PosCatalogRepository
 import com.bigiawasaana.pos.cashier.util.PosOrderNotificationHelper
@@ -87,9 +89,20 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     private var localCartRevision: Long = 0L
     private var pendingCashIdempotencyKey: String? = null
     private var cashTenderInFlight: Boolean = false
+    private var lastBoundAtMs: Long = 0L
+    private var consecutivePollFailures: Int = 0
+    private var lastAutoReconcileKey: String? = null
+    private var lastOfflineSyncAutoReconcileAtMs: Long = 0L
 
     private val notifiedOrderIds = linkedSetOf<String>()
     private var hasCompletedInitialOrderLoad: Boolean = false
+    private val cashierPrefs by lazy {
+        try {
+            application.getSharedPreferences("bigi_cashier_prefs", Context.MODE_PRIVATE)
+        } catch (_: Throwable) {
+            null
+        }
+    }
     private val notificationPrefs by lazy {
         try {
             application.getSharedPreferences("bigi_cashier_notifications", Context.MODE_PRIVATE)
@@ -99,9 +112,10 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     }
 
     init {
+        loadSavedPairingDevice()
         loadNotifiedOrderCache()
         notificationHelper.ensureChannel()
-        logDiagnostic("CashierRegisterViewModel initialized. Register ID: ${apiClient.registerId}")
+        logDiagnostic("CashierRegisterViewModel initialized. Register ID: ${apiClient.registerId}, Device: ${_uiState.value.pairedDeviceId}")
 
         viewModelScope.launch {
             repository.initialize()
@@ -156,7 +170,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 logDiagnostic("Menu refreshed in ${elapsed}ms (${repository.items.value.size} items)")
                 showToast("Menu refreshed (${elapsed}ms)")
             } else {
-                showToast("Refresh failed: ${res.exceptionOrNull()?.message}")
+                val err = res.exceptionOrNull()
+                logDiagnostic("Menu refresh failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to refresh menu. Check internet connection."))
             }
         }
     }
@@ -544,6 +560,11 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     }
 
     fun clearCart() {
+        val current = _uiState.value
+        if (current.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            showToast("Check previous card payment before clearing cart.")
+            return
+        }
         pendingCashIdempotencyKey = null
         _uiState.update {
             it.copy(
@@ -616,15 +637,21 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             val resolvedSessionId = if (syncRes.isSuccess) {
                 syncRes.getOrThrow().sessionId.ifBlank { current.activeSessionId }
             } else {
-                val errMsg = syncRes.exceptionOrNull()?.message ?: "Sync failed"
+                val err = syncRes.exceptionOrNull()
+                val cleanErr = sanitizeUserError(err, "Unable to push order to Customer Pixel.")
+                logDiagnostic("Charge pre-sync failed: ${toDiagnosticError(err)}")
                 _uiState.update {
                     it.copy(
                         isChargingOnPixel = false,
                         paymentState = PaymentState.FAILED,
-                        lastSyncError = errMsg
+                        lastPaymentError = cleanErr,
+                        lastSyncError = cleanErr
                     )
                 }
-                showToast("Could not push cart to Pixel 8a: $errMsg")
+                showToast(cleanErr)
+                if (err is PosApiException && err.httpCode == 409) {
+                    refreshAndRecoverActiveSession()
+                }
                 return@launch
             }
 
@@ -646,51 +673,84 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 showToast("Order pushed to Pixel 8a. Waiting for customer tip & tap.")
                 logDiagnostic("Pushed checkout to Pixel 8a in ${latency}ms (session=$resolvedSessionId)")
             } else {
-                val err = res.exceptionOrNull()?.message ?: "Failed to push to Pixel"
+                val err = res.exceptionOrNull()
+                val cleanErr = sanitizeUserError(err, "Unable to reach Customer Pixel.")
+                logDiagnostic("Charge on Pixel failed: ${toDiagnosticError(err)}")
                 _uiState.update {
                     it.copy(
                         isChargingOnPixel = false,
                         paymentState = PaymentState.FAILED,
-                        lastPaymentError = err
+                        lastPaymentError = cleanErr,
+                        lastSyncError = cleanErr
                     )
                 }
-                showToast("Failed to push to Pixel: $err")
+                showToast(cleanErr)
+                if (err is PosApiException && err.httpCode == 409) {
+                    refreshAndRecoverActiveSession()
+                }
             }
         }
     }
 
     fun cancelPixelCheckout() {
         val state = _uiState.value
+        if (state.paymentState == PaymentState.PAYMENT_PROCESSING) {
+            showToast("Checking previous card payment before canceling...")
+            reconcileActivePayment(autoTriggered = false)
+            return
+        }
         viewModelScope.launch {
             val res = apiClient.cancelCheckout(state.pairedDeviceId, state.activeSessionId)
-            _uiState.update { current ->
-                val recalc = calculateFinancials(current.cartLines, current.discountPercent, current.discountAmount, 0.0)
-                current.copy(
-                    isChargingOnPixel = false,
-                    paymentState = PaymentState.CANCELED,
-                    pixelSessionStatus = "CANCELLED",
-                    customerTipAmount = 0.0,
-                    customerTipPercent = "",
-                    financials = recalc,
-                    lastPaymentError = null
-                )
-            }
             if (res.isSuccess) {
+                _uiState.update { current ->
+                    val recalc = calculateFinancials(current.cartLines, current.discountPercent, current.discountAmount, 0.0)
+                    current.copy(
+                        isChargingOnPixel = false,
+                        paymentState = PaymentState.CANCELED,
+                        pixelSessionStatus = "CANCELLED",
+                        customerTipAmount = 0.0,
+                        customerTipPercent = "",
+                        financials = recalc,
+                        lastPaymentError = null
+                    )
+                }
                 showToast("Pixel checkout canceled. Edit order or charge again.")
                 logDiagnostic("Cashier canceled checkout on Pixel 8a")
             } else {
-                showToast("Cancel request sent locally (remote notice: ${res.exceptionOrNull()?.message})")
+                val err = res.exceptionOrNull()
+                val cleanErr = sanitizeUserError(err, "Unable to cancel terminal checkout.")
+                logDiagnostic("Cancel checkout error: ${toDiagnosticError(err)}")
+                if (err is PosApiException && err.httpCode == 409) {
+                    showToast(cleanErr)
+                    refreshAndRecoverActiveSession()
+                } else {
+                    _uiState.update { current ->
+                        val recalc = calculateFinancials(current.cartLines, current.discountPercent, current.discountAmount, 0.0)
+                        current.copy(
+                            isChargingOnPixel = false,
+                            paymentState = PaymentState.CANCELED,
+                            pixelSessionStatus = "CANCELLED",
+                            customerTipAmount = 0.0,
+                            customerTipPercent = "",
+                            financials = recalc,
+                            lastSyncError = cleanErr
+                        )
+                    }
+                    showToast(cleanErr)
+                }
             }
         }
     }
 
-    fun reconcileActivePayment() {
+    @JvmOverloads
+    fun reconcileActivePayment(autoTriggered: Boolean = false) {
         val state = _uiState.value
+        val wasLockedOrCharging = state.isChargingOnPixel || state.paymentState == PaymentState.PAYMENT_PROCESSING
         _uiState.update {
             it.copy(
                 paymentState = PaymentState.RECONCILING,
                 syncState = SyncConnectionState.RECONCILING,
-                isNetworkLoading = true
+                isNetworkLoading = !autoTriggered
             )
         }
         viewModelScope.launch {
@@ -699,6 +759,11 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             if (res.isSuccess) {
                 val json = res.getOrThrow()
                 val recStatus = json.optString("status", "")
+                val unlocked = json.optBoolean("unlocked", false)
+                val cleanMsg = json.optString("message", "").trim()
+                    .takeIf { it.isNotBlank() && !it.contains("{") && !it.contains("}") }
+                logDiagnostic("Reconcile result: status=$recStatus unlocked=$unlocked auto=$autoTriggered")
+
                 if (recStatus == "PAID" || recStatus == "PAYMENT_SUCCESS") {
                     val ordId = json.optString("completedOrderId", "")
                     val pollNow = apiClient.pollCustomerSession(state.pairedDeviceId)
@@ -711,22 +776,102 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                                 paymentState = PaymentState.PAID,
                                 paidMethod = "Square Card",
                                 completedOrderId = ordId.ifBlank { it.completedOrderId },
-                                isChargingOnPixel = false
+                                isChargingOnPixel = false,
+                                lastPaymentError = null
                             )
                         }
                     }
                     loadOrders()
-                    showToast("Payment reconciled and verified: #$ordId")
+                    showToast(if (ordId.isNotBlank()) "Payment verified: Order #$ordId" else "Payment verified.")
                     return@launch
                 }
+
+                if (unlocked || recStatus == "CANCELLED" || recStatus == "PAYMENT_DECLINED" || recStatus == "READY_FOR_PAYMENT") {
+                    val resolvedState = when (recStatus) {
+                        "PAYMENT_DECLINED" -> PaymentState.FAILED
+                        "READY_FOR_PAYMENT" -> PaymentState.WAITING_FOR_CUSTOMER
+                        else -> PaymentState.CANCELED
+                    }
+                    _uiState.update { current ->
+                        val recalc = calculateFinancials(
+                            lines = current.cartLines,
+                            discountPercent = current.discountPercent,
+                            discountAmount = current.discountAmount,
+                            tipAmount = 0.0
+                        )
+                        current.copy(
+                            isChargingOnPixel = resolvedState == PaymentState.WAITING_FOR_CUSTOMER,
+                            paymentState = resolvedState,
+                            pixelSessionStatus = recStatus.ifBlank { "CANCELLED" },
+                            syncState = if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
+                            customerTipAmount = 0.0,
+                            customerTipPercent = "",
+                            customerEditRequested = false,
+                            financials = recalc,
+                            lastPaymentError = if (resolvedState == PaymentState.FAILED) {
+                                cleanMsg ?: "Previous card payment declined ($0 charged). You may retry or accept Cash."
+                            } else null,
+                            lastSyncError = null
+                        )
+                    }
+                    showToast(cleanMsg ?: "Previous unpaid payment cleared. Ready to continue.")
+                    return@launch
+                }
+
+                if (recStatus == "PAYMENT_PROCESSING") {
+                    val retryAfterMs = json.optLong("retryAfterMs", 0L)
+                    _uiState.update { current ->
+                        current.copy(
+                            isChargingOnPixel = true,
+                            paymentState = PaymentState.PAYMENT_PROCESSING,
+                            syncState = SyncConnectionState.PAYMENT_PROCESSING,
+                            lastPaymentError = cleanMsg
+                        )
+                    }
+                    if (!autoTriggered) {
+                        showToast(cleanMsg ?: "Card payment is still finalizing on Square. Check again shortly.")
+                    } else if (retryAfterMs > 0L) {
+                        val expectedSessionId = state.activeSessionId
+                        viewModelScope.launch {
+                            delay(retryAfterMs.coerceIn(2500L, 16000L))
+                            val nowState = _uiState.value
+                            if (nowState.paymentState == PaymentState.PAYMENT_PROCESSING &&
+                                nowState.activeSessionId == expectedSessionId &&
+                                !nowState.isPaid
+                            ) {
+                                reconcileActivePayment(autoTriggered = true)
+                            }
+                        }
+                    }
+                    return@launch
+                }
+
+                _uiState.update { current ->
+                    current.copy(
+                        paymentState = if (current.isChargingOnPixel) PaymentState.WAITING_FOR_CUSTOMER else PaymentState.UNPAID,
+                        syncState = if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED
+                    )
+                }
+                if (!autoTriggered) {
+                    showToast("No completed Square transaction found yet. Customer can retry or pay Cash.")
+                }
+            } else {
+                val err = res.exceptionOrNull()
+                val cleanErr = sanitizeUserError(err, "Unable to verify previous payment. Tap Check Payment to retry.")
+                logDiagnostic("Payment reconcile failed: ${toDiagnosticError(err)}")
+                _uiState.update { current ->
+                    current.copy(
+                        paymentState = if (wasLockedOrCharging) PaymentState.PAYMENT_PROCESSING else PaymentState.FAILED,
+                        isChargingOnPixel = wasLockedOrCharging,
+                        syncState = if (wasLockedOrCharging) SyncConnectionState.PAYMENT_PROCESSING else if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
+                        lastPaymentError = cleanErr,
+                        lastSyncError = cleanErr
+                    )
+                }
+                if (!autoTriggered) {
+                    showToast(cleanErr)
+                }
             }
-            _uiState.update {
-                it.copy(
-                    paymentState = if (it.isChargingOnPixel) PaymentState.WAITING_FOR_CUSTOMER else PaymentState.UNPAID,
-                    syncState = if (it.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED
-                )
-            }
-            showToast("No completed Square transaction found yet. Customer can retry or pay Cash.")
         }
     }
 
@@ -775,7 +920,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 logDiagnostic("Approved promotion ${promo.type} for session $sessionId")
                 apiClient.pollCustomerSession(state.pairedDeviceId).getOrNull()?.let { handlePolledSession(it) }
             } else {
-                showToast("Approval failed: ${res.exceptionOrNull()?.message}")
+                val err = res.exceptionOrNull()
+                logDiagnostic("Promo approval failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to approve promotion."))
             }
         }
     }
@@ -792,7 +939,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 _uiState.update { it.copy(pendingPromotion = null) }
                 logDiagnostic("Rejected promotion for session $sessionId: $reason")
             } else {
-                showToast("Rejection failed: ${res.exceptionOrNull()?.message}")
+                val err = res.exceptionOrNull()
+                logDiagnostic("Promo rejection failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to reject promotion."))
             }
         }
     }
@@ -887,7 +1036,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 logDiagnostic("Completed CASH order #${tender.orderId} ($${tender.grandTotal})")
                 loadOrders()
             } else {
-                showToast("Cash tender failed: ${res.exceptionOrNull()?.message}")
+                val err = res.exceptionOrNull()
+                logDiagnostic("Cash tender failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Cash payment could not be recorded."))
             }
         }
     }
@@ -917,7 +1068,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 clearCart()
                 loadHeldOrders()
             } else {
-                showToast("Failed to hold order: ${res.exceptionOrNull()?.message}")
+                val err = res.exceptionOrNull()
+                logDiagnostic("Hold order failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to hold order right now."))
             }
         }
     }
@@ -962,6 +1115,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         val current = _uiState.value
         lastClosedSessionId = current.activeSessionId
         lastClosedOrderId = current.completedOrderId
+        lastAutoReconcileKey = null
         localCartRevision = 0L
         pendingCashIdempotencyKey = null
         cartSyncJob?.cancel()
@@ -1038,7 +1192,9 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                     current.copy(selectedOrderDetails = updatedSelected)
                 }
             } else {
-                showToast("Failed to update status: ${res.exceptionOrNull()?.message}")
+                val err = res.exceptionOrNull()
+                logDiagnostic("Order status update failed ($orderId): ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to update order status."))
             }
         }
     }
@@ -1152,17 +1308,56 @@ class CashierRegisterViewModel @JvmOverloads constructor(
     fun checkDeviceStatus() {
         viewModelScope.launch {
             val start = System.currentTimeMillis()
-            val res = apiClient.fetchDeviceStatus(_uiState.value.pairedDeviceId)
+            val res = apiClient.pollCustomerSession(_uiState.value.pairedDeviceId)
             val latency = System.currentTimeMillis() - start
             if (res.isSuccess) {
-                val connected = res.getOrThrow()
+                consecutivePollFailures = 0
+                handlePolledSession(res.getOrThrow(), latency)
+            } else {
+                val err = res.exceptionOrNull()
+                logDiagnostic("Device status check failed: ${toDiagnosticError(err)}")
+            }
+        }
+    }
+
+    fun reconnectPixelTerminal() {
+        apiClient.preferBoundDiscoveryNext = true
+        consecutivePollFailures = 0
+        lastAutoReconcileKey = null
+        _uiState.update {
+            it.copy(
+                syncState = SyncConnectionState.CONNECTING,
+                isNetworkLoading = true,
+                lastSyncError = null
+            )
+        }
+        viewModelScope.launch {
+            val start = System.currentTimeMillis()
+            val res = apiClient.pollCustomerSession(_uiState.value.pairedDeviceId)
+            val latency = System.currentTimeMillis() - start
+            _uiState.update { it.copy(isNetworkLoading = false) }
+            if (res.isSuccess) {
+                val live = res.getOrThrow()
+                handlePolledSession(live, latency)
+                val msg = if (live.isDeviceConnected) {
+                    "Customer Pixel connected (${latency}ms)."
+                } else {
+                    "Server synced, waiting for Customer Pixel app to come online."
+                }
+                showToast(msg)
+                logDiagnostic("Manual reconnect result: connected=${live.isDeviceConnected}, device=${live.deviceId}, status=${live.status}, rtt=${latency}ms")
+            } else {
+                val err = res.exceptionOrNull()
+                val cleanErr = sanitizeUserError(err, "Unable to reach checkout server. Check Wi-Fi and try again.")
+                logDiagnostic("Manual reconnect failed: ${toDiagnosticError(err)}")
                 _uiState.update {
                     it.copy(
-                        isPixelConnected = connected,
-                        syncState = if (connected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
-                        lastSyncLatencyMs = latency
+                        isPixelConnected = false,
+                        syncState = SyncConnectionState.DISCONNECTED,
+                        lastSyncError = cleanErr
                     )
                 }
+                showToast(cleanErr)
             }
         }
     }
@@ -1171,11 +1366,37 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         viewModelScope.launch {
             val res = apiClient.generatePairingCode()
             if (res.isSuccess) {
+                apiClient.preferBoundDiscoveryNext = true
                 onCodeGenerated(res.getOrThrow())
+                logDiagnostic("Generated 6-digit pairing code for register ${apiClient.registerId}")
             } else {
-                showToast("Failed to generate code: ${res.exceptionOrNull()?.message}")
+                val err = res.exceptionOrNull()
+                logDiagnostic("Generate pairing code failed: ${toDiagnosticError(err)}")
+                showToast(sanitizeUserError(err, "Unable to generate pairing code right now."))
             }
         }
+    }
+
+    private fun refreshAndRecoverActiveSession() {
+        viewModelScope.launch {
+            val start = System.currentTimeMillis()
+            val pollRes = apiClient.pollCustomerSession(_uiState.value.pairedDeviceId)
+            val latency = System.currentTimeMillis() - start
+            if (pollRes.isSuccess) {
+                handlePolledSession(pollRes.getOrThrow(), latency)
+            } else {
+                val err = pollRes.exceptionOrNull()
+                logDiagnostic("Recovery poll failed: ${toDiagnosticError(err)}")
+            }
+        }
+    }
+
+    private fun maybeAutoReconcile(live: CustomerDisplayState, reason: String) {
+        val attemptKey = "${live.sessionId}:${live.paymentAttemptId ?: ""}:$reason"
+        if (lastAutoReconcileKey == attemptKey) return
+        lastAutoReconcileKey = attemptKey
+        logDiagnostic("Auto-reconciling locked session ${live.sessionId} (reason=$reason)")
+        reconcileActivePayment(autoTriggered = true)
     }
 
     private fun syncCartToBackend() {
@@ -1209,21 +1430,48 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 _uiState.update { current ->
                     current.copy(
                         activeSessionId = syncedSession.sessionId.ifBlank { current.activeSessionId },
-                        syncState = if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.CONNECTING,
+                        syncState = if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
                         lastSyncLatencyMs = latency,
                         lastSyncError = null
                     )
                 }
             } else {
-                val err = res.exceptionOrNull()?.message ?: "Sync failed"
-                _uiState.update {
-                    it.copy(
-                        syncState = SyncConnectionState.DISCONNECTED,
-                        lastSyncError = err
+                val err = res.exceptionOrNull()
+                val cleanErr = sanitizeUserError(err, "Unable to synchronize cart.")
+                logDiagnostic("Cart sync error: ${toDiagnosticError(err)}")
+
+                val apiErr = err as? PosApiException
+                val isPaymentLock = apiErr != null && (
+                    apiErr.httpCode == 409 ||
+                        apiErr.errorCode in listOf(
+                            "CANNOT_MODIFY_CART_DURING_PAYMENT",
+                            "PAYMENT_IN_FLIGHT",
+                            "CANNOT_MODIFY_PAID_SESSION",
+                            "SESSION_ALREADY_PAID"
+                        )
                     )
-                }
-                if (err.contains("409")) {
-                    showToast("Sync notice: $err")
+
+                if (isPaymentLock) {
+                    _uiState.update { current ->
+                        current.copy(
+                            syncState = if (apiErr?.errorCode == "CANNOT_MODIFY_PAID_SESSION" || apiErr?.errorCode == "SESSION_ALREADY_PAID") {
+                                if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED
+                            } else {
+                                SyncConnectionState.PAYMENT_PROCESSING
+                            },
+                            lastSyncError = cleanErr
+                        )
+                    }
+                    showToast(cleanErr)
+                    refreshAndRecoverActiveSession()
+                } else {
+                    // Do NOT falsely mark Customer Pixel offline on transient cart POST errors; heartbeat drives connectivity.
+                    _uiState.update { current ->
+                        current.copy(
+                            syncState = if (current.isPixelConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
+                            lastSyncError = cleanErr
+                        )
+                    }
                 }
             }
         }
@@ -1238,15 +1486,22 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 val pollResult = apiClient.pollCustomerSession(state.pairedDeviceId)
                 val pollLatency = System.currentTimeMillis() - t0
                 if (pollResult.isSuccess) {
+                    consecutivePollFailures = 0
                     val live = pollResult.getOrThrow()
                     handlePolledSession(live, pollLatency)
                 } else {
-                    _uiState.update {
-                        it.copy(
-                            isPixelConnected = false,
-                            syncState = SyncConnectionState.DISCONNECTED,
-                            lastSyncError = pollResult.exceptionOrNull()?.message
-                        )
+                    consecutivePollFailures += 1
+                    val err = pollResult.exceptionOrNull()
+                    logDiagnostic("Poll failure #$consecutivePollFailures: ${toDiagnosticError(err)}")
+                    if (consecutivePollFailures >= 2) {
+                        val cleanErr = sanitizeUserError(err, "Customer server unreachable. Tap Reconnect.")
+                        _uiState.update {
+                            it.copy(
+                                isPixelConnected = false,
+                                syncState = SyncConnectionState.DISCONNECTED,
+                                lastSyncError = cleanErr
+                            )
+                        }
                     }
                 }
 
@@ -1254,13 +1509,101 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 val fastPoll = updated.isChargingOnPixel ||
                     updated.cartLines.isNotEmpty() ||
                     updated.pendingPromotion != null ||
-                    updated.pixelSessionStatus in listOf("WAITING_FOR_TIP", "READY_FOR_PAYMENT", "PAYMENT_PROCESSING", "PROMOTION")
+                    updated.pixelSessionStatus in listOf("WAITING_FOR_TIP", "READY_FOR_PAYMENT", "PAYMENT_PROCESSING", "PAYMENT_VERIFICATION_FAILED", "PROMOTION")
                 delay(if (fastPoll) 500L else 1500L)
             }
         }
     }
 
+    private fun adoptDiscoveredDeviceIfNeeded(live: CustomerDisplayState) {
+        val current = _uiState.value
+        val candidateId = when {
+            live.boundDeviceId.isNotBlank() &&
+                live.boundDeviceId != current.pairedDeviceId &&
+                (live.boundAtMs > lastBoundAtMs || current.pairedDeviceId == "pixel8a_terminal_01") -> live.boundDeviceId
+            live.deviceId.isNotBlank() &&
+                live.deviceId != current.pairedDeviceId &&
+                current.pairedDeviceId == "pixel8a_terminal_01" -> live.deviceId
+            else -> null
+        }
+        if (candidateId != null) {
+            lastBoundAtMs = maxOf(lastBoundAtMs, live.boundAtMs)
+            savePairingDevice(candidateId, lastBoundAtMs)
+            _uiState.update { it.copy(pairedDeviceId = candidateId) }
+            logDiagnostic("Adopted paired Customer Pixel deviceId=$candidateId (boundAt=$lastBoundAtMs)")
+        } else if (live.boundAtMs > lastBoundAtMs && live.boundDeviceId == current.pairedDeviceId) {
+            lastBoundAtMs = live.boundAtMs
+            savePairingDevice(current.pairedDeviceId, lastBoundAtMs)
+        }
+    }
+
+    private fun recoverServerSessionIntoCashier(live: CustomerDisplayState, latencyMs: Long) {
+        val enrichedLines = live.lines.map { l ->
+            if (l.img.isNotBlank()) l else l.copy(img = repository.findImgForItem(l.itemId, l.name))
+        }
+        localCartRevision = maxOf(localCartRevision, live.cartRevision)
+        val recalculated = calculateFinancials(
+            lines = enrichedLines,
+            discountPercent = 0.0,
+            discountAmount = live.discountTotal,
+            tipAmount = live.tipAmount
+        )
+        val isSuccess = live.status == "PAYMENT_SUCCESS" || live.paymentStatus == "PAID"
+        val isProcessing = live.status == "PAYMENT_PROCESSING" || live.status == "PAYMENT_VERIFICATION_FAILED"
+        val isDeclined = live.status == "PAYMENT_DECLINED" || live.status == "FAILED"
+        val isWaiting = live.status == "WAITING_FOR_TIP" || live.status == "READY_FOR_PAYMENT"
+
+        val recoveredPayState = when {
+            isSuccess -> PaymentState.PAID
+            isProcessing -> PaymentState.PAYMENT_PROCESSING
+            isDeclined -> PaymentState.FAILED
+            isWaiting -> PaymentState.WAITING_FOR_CUSTOMER
+            else -> PaymentState.UNPAID
+        }
+        val recoveredSyncState = when {
+            isProcessing -> SyncConnectionState.PAYMENT_PROCESSING
+            live.isDeviceConnected -> SyncConnectionState.CONNECTED
+            else -> SyncConnectionState.DISCONNECTED
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                cartLines = enrichedLines,
+                discountPercent = 0.0,
+                discountAmount = live.discountTotal,
+                financials = recalculated,
+                activeSessionId = live.sessionId.ifBlank { state.activeSessionId },
+                isPixelConnected = live.isDeviceConnected,
+                syncState = recoveredSyncState,
+                paymentState = recoveredPayState,
+                pixelSessionStatus = live.status,
+                lastSyncLatencyMs = latencyMs,
+                lastSyncError = null,
+                isPaid = isSuccess,
+                paidMethod = if (isSuccess) (live.paymentDetails?.method ?: "Square Card") else null,
+                completedOrderId = if (isSuccess) live.completedOrderId else null,
+                isChargingOnPixel = isProcessing || isWaiting,
+                customerTipAmount = live.tipAmount,
+                customerTipPercent = live.tipPercent,
+                customerTipRevision = live.tipRevision,
+                customerEditRequested = live.editRequested && !isProcessing && !isSuccess,
+                appliedRewardLabel = live.appliedRewardLabel,
+                lastPaymentError = if (isDeclined) "Previous card payment declined ($0 charged). Edit or retry." else null,
+                pendingPromotion = live.promotionRequest?.takeIf { it.status == "PENDING_APPROVAL" }
+            )
+        }
+        logDiagnostic("Recovered active server session ${live.sessionId} (status=${live.status}, lines=${enrichedLines.size})")
+
+        if (isProcessing) {
+            maybeAutoReconcile(live, reason = "recovered_locked_session")
+        } else if (isSuccess) {
+            loadOrders()
+            showToast("Recovered paid ticket #${live.completedOrderId ?: ""}")
+        }
+    }
+
     private fun handlePolledSession(live: CustomerDisplayState, latencyMs: Long = 0L) {
+        adoptDiscoveredDeviceIfNeeded(live)
         val current = _uiState.value
 
         // Drop stale closed session/order payloads when ready for next customer
@@ -1272,20 +1615,36 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                     it.copy(
                         isPixelConnected = live.isDeviceConnected,
                         syncState = if (live.isDeviceConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
-                        lastSyncLatencyMs = latencyMs
+                        lastSyncLatencyMs = latencyMs,
+                        lastSyncError = null
                     )
                 }
                 return
             }
         }
 
-        // Never adopt stale server tips or amounts onto an idle empty local cart
+        // Startup / empty-cart recovery: recover any locked, active, or unclosed paid session instead of ignoring it
         if (current.cartLines.isEmpty() && !current.isPaid && !current.isChargingOnPixel) {
+            val shouldRecover = live.lines.isNotEmpty() && (
+                live.status in listOf(
+                    "PAYMENT_PROCESSING",
+                    "PAYMENT_VERIFICATION_FAILED",
+                    "PAYMENT_SUCCESS",
+                    "WAITING_FOR_TIP",
+                    "READY_FOR_PAYMENT",
+                    "PAYMENT_DECLINED"
+                ) || (live.status == "PROMOTION" && !live.isExpired)
+            )
+            if (shouldRecover) {
+                recoverServerSessionIntoCashier(live, latencyMs)
+                return
+            }
+
             _uiState.update {
                 it.copy(
                     isPixelConnected = live.isDeviceConnected,
                     syncState = if (live.isDeviceConnected) SyncConnectionState.CONNECTED else SyncConnectionState.DISCONNECTED,
-                    pixelSessionStatus = "WELCOME_IDLE",
+                    pixelSessionStatus = live.status,
                     customerTipAmount = 0.0,
                     customerTipPercent = "",
                     financials = FinancialSnapshot(),
@@ -1296,14 +1655,25 @@ class CashierRegisterViewModel @JvmOverloads constructor(
             return
         }
 
+        // If local cart collided with a DIFFERENT payment-locked server session, recover the locked session cleanly
+        if (!current.isPaid &&
+            !current.isChargingOnPixel &&
+            live.lines.isNotEmpty() &&
+            live.status in listOf("PAYMENT_PROCESSING", "PAYMENT_VERIFICATION_FAILED") &&
+            live.sessionId != current.activeSessionId
+        ) {
+            recoverServerSessionIntoCashier(live, latencyMs)
+            return
+        }
+
         // Reject stale session downgrade after verified PAID ticket
         if (current.isPaid && live.paymentStatus != "PAID" && live.status != "PAYMENT_SUCCESS") {
             return
         }
 
         val isPaymentSuccess = (live.status == "PAYMENT_SUCCESS" || live.paymentStatus == "PAID")
-        val isProcessing = (live.status == "PAYMENT_PROCESSING")
-        val isDeclined = (live.status == "PAYMENT_DECLINED" || live.status == "PAYMENT_VERIFICATION_FAILED" || live.status == "FAILED")
+        val isProcessing = (live.status == "PAYMENT_PROCESSING" || live.status == "PAYMENT_VERIFICATION_FAILED")
+        val isDeclined = (live.status == "PAYMENT_DECLINED" || live.status == "FAILED")
         val isCanceled = (live.status == "CANCELLED")
         val sameOrNewerTip = (live.tipRevision >= current.customerTipRevision) || (live.sessionId != current.activeSessionId)
         val tipChanged = sameOrNewerTip &&
@@ -1345,10 +1715,14 @@ class CashierRegisterViewModel @JvmOverloads constructor(
         } else if (tipChanged && (current.cartLines.isNotEmpty() || current.isChargingOnPixel)) {
             logDiagnostic("Synchronized tip from Pixel 8a: $${"%.2f".format(live.tipAmount)} (${live.tipPercent}, rev=${live.tipRevision})")
         } else if (isDeclined && current.paymentState != PaymentState.FAILED) {
-            val errMsg = live.lastError ?: "Card declined or canceled on terminal."
-            showToast(errMsg)
-            logDiagnostic("Payment failed/declined on Pixel 8a: $errMsg")
-        } else if (live.editRequested && !current.customerEditRequested) {
+            val safeReason = live.lastError?.takeIf { it.isNotBlank() && !it.contains("{") }
+                ?: "Card payment did not complete. Edit order or retry."
+            showToast(safeReason)
+            logDiagnostic("Payment failed/declined on Pixel 8a: ${live.lastError ?: "none"}")
+        } else if (isCanceled && (current.paymentState == PaymentState.PAYMENT_PROCESSING || current.isChargingOnPixel)) {
+            showToast("Customer checkout canceled. Edit order or charge again.")
+            logDiagnostic("Session transitioned to CANCELLED while waiting/processing (session=${live.sessionId})")
+        } else if (live.editRequested && !current.customerEditRequested && !isProcessing && !isPaymentSuccess) {
             showToast("Customer requested an order edit on Pixel 8a.")
             logDiagnostic("Customer requested edit on Pixel 8a (session=${live.sessionId})")
         }
@@ -1376,6 +1750,7 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 financials = if (tipChanged || isPaymentSuccess || effectiveLines !== state.cartLines || effectiveDiscountAmount != state.discountAmount) {
                     recalculatedFinancials
                 } else state.financials,
+                activeSessionId = live.sessionId.ifBlank { state.activeSessionId },
                 isPixelConnected = live.isDeviceConnected,
                 syncState = resolvedSyncState,
                 paymentState = resolvedPayState,
@@ -1393,15 +1768,65 @@ class CashierRegisterViewModel @JvmOverloads constructor(
                 customerTipAmount = if (tipChanged || isPaymentSuccess) live.tipAmount else state.customerTipAmount,
                 customerTipPercent = if (tipChanged || isPaymentSuccess) live.tipPercent else state.customerTipPercent,
                 customerTipRevision = maxOf(state.customerTipRevision, live.tipRevision),
-                customerEditRequested = live.editRequested,
+                customerEditRequested = live.editRequested && !isProcessing && !isPaymentSuccess,
                 appliedRewardLabel = live.appliedRewardLabel.ifBlank { state.appliedRewardLabel },
-                lastPaymentError = if (isDeclined) (live.lastError ?: "Card declined.") else null,
+                lastPaymentError = when {
+                    isDeclined -> live.lastError?.takeIf { it.isNotBlank() && !it.contains("{") } ?: "Card payment declined ($0 charged). Edit or retry."
+                    isPaymentSuccess || isCanceled -> null
+                    else -> state.lastPaymentError
+                },
                 pendingPromotion = when {
                     promoReq?.status == "PENDING_APPROVAL" -> promoReq
                     promoReq?.status in listOf("APPROVED", "REJECTED", "IDLE") -> null
                     else -> state.pendingPromotion
                 }
             )
+        }
+
+        // If payment is stuck processing after TTL expiry or prolonged customer terminal disconnect, verify with Square automatically
+        if (isProcessing && (live.isExpired || (!live.isDeviceConnected && System.currentTimeMillis() - lastOfflineSyncAutoReconcileAtMs > 20000L))) {
+            if (!live.isDeviceConnected) lastOfflineSyncAutoReconcileAtMs = System.currentTimeMillis()
+            maybeAutoReconcile(
+                live = live,
+                reason = if (live.isExpired) "expired_during_payment" else "offline_during_payment"
+            )
+        }
+    }
+
+    private fun loadSavedPairingDevice() {
+        try {
+            val savedId = cashierPrefs?.getString("paired_device_id", null)?.trim()?.ifBlank { null }
+            lastBoundAtMs = cashierPrefs?.getLong("last_bound_at_ms", 0L) ?: 0L
+            if (savedId != null) {
+                _uiState.update { it.copy(pairedDeviceId = savedId) }
+            } else {
+                apiClient.preferBoundDiscoveryNext = true
+            }
+        } catch (_: Throwable) {
+            apiClient.preferBoundDiscoveryNext = true
+        }
+    }
+
+    private fun savePairingDevice(deviceId: String, boundAtMs: Long) {
+        try {
+            cashierPrefs?.edit()
+                ?.putString("paired_device_id", deviceId)
+                ?.putLong("last_bound_at_ms", boundAtMs)
+                ?.apply()
+        } catch (_: Throwable) {}
+    }
+
+    private fun sanitizeUserError(t: Throwable?, fallback: String): String {
+        if (t is PosApiException) return t.userMessage
+        if (t != null) return PosApiErrorParser.fromThrowable(t, "client").userMessage.ifBlank { fallback }
+        return fallback
+    }
+
+    private fun toDiagnosticError(t: Throwable?): String {
+        return when (t) {
+            is PosApiException -> t.technicalDetail
+            null -> "Unknown error"
+            else -> "${t::class.java.simpleName}: ${t.message}"
         }
     }
 

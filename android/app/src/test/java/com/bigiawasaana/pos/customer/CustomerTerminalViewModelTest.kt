@@ -357,4 +357,70 @@ class CustomerTerminalViewModelTest {
         assertEquals(ScreenState.WELCOME_IDLE, vm.screenState.value)
         assertEquals(0, resetServerCalls)
     }
+
+    @Test
+    fun testOfflineDetectionRequiresThreeConsecutivePollErrorsAndRecoversProcessingSession() = runTest(testDispatcher) {
+        var pollCount = 0
+        var returnError = true
+        var unlockCalled = false
+
+        val fakeSync = object : com.bigiawasaana.pos.customer.sync.PosTerminalSyncEngine(
+            initialBaseUrl = "https://localhost.test",
+            deviceId = "pixel8a_unique_123",
+            deviceAuthToken = "tok_unique"
+        ) {
+            override suspend fun requestSdkAuthorization(): com.bigiawasaana.pos.customer.sync.SdkAuthResult =
+                com.bigiawasaana.pos.customer.sync.SdkAuthResult.Failure("unit test")
+            override suspend fun fetchEligibleDrinks(): List<EligibleDrink> = emptyList()
+            override suspend fun sendHeartbeat(isOnline: Boolean): Boolean = true
+            override suspend fun notifyEditOrder(sessionId: String): Boolean = true
+            override suspend fun pollSession(): SessionPollResult {
+                pollCount++
+                return if (returnError) {
+                    SessionPollResult.Error("timeout")
+                } else {
+                    SessionPollResult.Idle
+                }
+            }
+            override suspend fun inspectAndUnlockPayment(
+                sessionId: String,
+                paymentId: String,
+                paymentAttemptId: String
+            ): ReconcileSessionOutcome {
+                unlockCalled = true
+                return ReconcileSessionOutcome(status = "PAID", unlocked = false, completedOrderId = "pos_recovered_88")
+            }
+        }
+
+        val vm = CustomerTerminalViewModel()
+        vm.startLiveSync(fakeSync)
+
+        // 1. After 1-2 poll failures stays online; after 3 consecutive errors flips isOnline = false
+        testDispatcher.scheduler.advanceTimeBy(600)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(vm.isOnline.value)
+
+        testDispatcher.scheduler.advanceTimeBy(1600)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(false, vm.isOnline.value)
+
+        // 2. Network returns -> isOnline becomes true cleanly
+        returnError = false
+        testDispatcher.scheduler.advanceTimeBy(1200)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(vm.isOnline.value)
+
+        // 3. Starting recovered PAYMENT_PROCESSING session verifies with Square/backend & transitions to PAID
+        vm.startSession(sampleSession.copy(status = "PAYMENT_PROCESSING", paymentAttemptId = "att_123"))
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(unlockCalled)
+        assertEquals(ScreenState.PAYMENT_SUCCESS, vm.screenState.value)
+        assertEquals("pos_recovered_88", vm.currentSession.value?.completedOrderId)
+
+        // 4. Edit requests must remain blocked during PAYMENT_SUCCESS/PAYMENT_PROCESSING
+        vm.requestEditOrder()
+        assertEquals(false, vm.currentSession.value?.editRequested)
+
+        vm.stopSyncForTest()
+    }
 }

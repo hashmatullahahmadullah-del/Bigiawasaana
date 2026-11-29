@@ -193,7 +193,9 @@ class SquareSandboxPaymentsBridge(
 
         // Fresh client-generated unique ID for this specific payment attempt.
         // Square IdempotencyKeyStorage rejects any reused paymentAttemptId with mpsdk_payment_attempt_id_reused.
-        val paymentAttemptId = UUID.randomUUID().toString().replace("-", "").take(45)
+        val paymentAttemptId = session.paymentAttemptId.ifBlank {
+            UUID.randomUUID().toString().replace("-", "").take(45)
+        }
 
         // Check if running in a JVM unit test environment without real Android Looper / Native SDK
         val isUnitTestEnv = try {

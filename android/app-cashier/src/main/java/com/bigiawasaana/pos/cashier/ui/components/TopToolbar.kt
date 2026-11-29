@@ -36,6 +36,7 @@ fun TopToolbar(
     unreadOrderCount: Int = 0,
     isFullscreen: Boolean = true,
     onOpenStaffControls: () -> Unit = {},
+    onStatusClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val configuration = LocalConfiguration.current
@@ -95,7 +96,7 @@ fun TopToolbar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs)
                     ) {
-                        SolidStatusPill(label = syncState.label, background = statusBg)
+                        SolidStatusPill(label = syncState.label, background = statusBg, onClick = onStatusClick)
 
                         IconButton(
                             onClick = onOpenStaffControls,
@@ -205,7 +206,7 @@ fun TopToolbar(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(BigiSpacing.xs)
                 ) {
-                    SolidStatusPill(label = syncState.label, background = statusBg)
+                    SolidStatusPill(label = syncState.label, background = statusBg, onClick = onStatusClick)
 
                     Box(
                         modifier = Modifier
@@ -242,11 +243,12 @@ fun TopToolbar(
 }
 
 @Composable
-private fun SolidStatusPill(label: String, background: Color) {
+private fun SolidStatusPill(label: String, background: Color, onClick: () -> Unit = {}) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(BigiSizes.RadiusSm))
             .background(background)
+            .clickable(onClick = onClick)
             .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

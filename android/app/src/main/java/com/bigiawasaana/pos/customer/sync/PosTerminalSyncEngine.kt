@@ -10,6 +10,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /**
  * BIGI AWASAANA CUSTOMER TERMINAL — REAL-TIME SYNCHRONIZATION ENGINE
@@ -104,12 +105,14 @@ open class PosTerminalSyncEngine(
      */
     open suspend fun pollSession(): SessionPollResult = withContext(Dispatchers.IO) {
         try {
-            val urlString = "$baseUrl/session?deviceId=$deviceId&token=$activeDeviceAuthToken"
+            val encDev = URLEncoder.encode(deviceId, "UTF-8")
+            val encTok = URLEncoder.encode(activeDeviceAuthToken, "UTF-8")
+            val urlString = "$baseUrl/session?deviceId=$encDev&token=$encTok"
             val url = URL(urlString)
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
+            conn.connectTimeout = 4000
+            conn.readTimeout = 5000
 
             if (conn.responseCode == 200) {
                 val reader = BufferedReader(InputStreamReader(conn.inputStream))
@@ -202,18 +205,23 @@ open class PosTerminalSyncEngine(
         TipConfirmResult.Failure("Unknown tip confirmation failure")
     }
 
+    @Volatile
+    private var nextPaymentAttemptId: String? = null
+
     /**
      * Notifies POS backend of checkout session status change (e.g. PAYMENT_PROCESSING, READY_FOR_PAYMENT).
      */
     open suspend fun notifySessionStatus(sessionId: String, status: String, lastError: String? = null): Boolean = withContext(Dispatchers.IO) {
+        val attemptId = if (status == "PAYMENT_PROCESSING") nextPaymentAttemptId else null
+        if (status == "PAYMENT_PROCESSING") nextPaymentAttemptId = null
         try {
             val url = URL("$baseUrl/session/status")
             val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.setRequestProperty("Content-Type", "application/json")
             conn.doOutput = true
-            conn.connectTimeout = 3000
-            conn.readTimeout = 3000
+            conn.connectTimeout = 4000
+            conn.readTimeout = 5000
 
             val body = JSONObject().apply {
                 put("sessionId", sessionId)
@@ -221,6 +229,12 @@ open class PosTerminalSyncEngine(
                 put("token", activeDeviceAuthToken)
                 put("status", status)
                 if (!lastError.isNullOrBlank()) put("lastError", lastError)
+                if (!attemptId.isNullOrBlank()) {
+                    put("paymentAttemptId", attemptId)
+                    put("sdkState", "PAYMENT_ACTIVITY_LAUNCHED")
+                } else if (status == "READY_FOR_PAYMENT") {
+                    put("sdkState", "CANCELED_BY_USER")
+                }
             }
 
             val writer = OutputStreamWriter(conn.outputStream)
@@ -234,11 +248,74 @@ open class PosTerminalSyncEngine(
         }
     }
 
-    open suspend fun notifyPaymentProcessing(sessionId: String): Boolean =
-        notifySessionStatus(sessionId, "PAYMENT_PROCESSING")
+    open suspend fun notifyPaymentProcessing(sessionId: String, paymentAttemptId: String? = null): Boolean {
+        nextPaymentAttemptId = paymentAttemptId
+        return notifySessionStatus(sessionId, "PAYMENT_PROCESSING")
+    }
 
     open suspend fun notifyPaymentCanceled(sessionId: String): Boolean =
         notifySessionStatus(sessionId, "READY_FOR_PAYMENT")
+
+    /**
+     * Verifies and resolves an interrupted/stuck payment session directly with Square/backend.
+     */
+    open suspend fun inspectAndUnlockPayment(
+        sessionId: String,
+        paymentId: String = "",
+        paymentAttemptId: String = ""
+    ): ReconcileSessionOutcome = withContext(Dispatchers.IO) {
+        try {
+            val url = URL("$baseUrl/payments/reconcile")
+            val conn = url.openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.doOutput = true
+            conn.connectTimeout = 5000
+            conn.readTimeout = 7000
+
+            val body = JSONObject().apply {
+                put("sessionId", sessionId)
+                put("deviceId", deviceId)
+                put("unlockIfUnpaid", true)
+                if (paymentId.isNotBlank()) put("paymentId", paymentId)
+                if (paymentAttemptId.isNotBlank()) put("paymentAttemptId", paymentAttemptId)
+            }
+            OutputStreamWriter(conn.outputStream).use {
+                it.write(body.toString())
+                it.flush()
+            }
+
+            val code = conn.responseCode
+            val stream = if (code == 200) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+            val txt = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: "{}"
+            val json = try { JSONObject(txt) } catch (_: Exception) { JSONObject() }
+            if (code == 200) {
+                val st = json.optString("status", "")
+                val state = json.optString("reconciliationState", "")
+                return@withContext ReconcileSessionOutcome(
+                    status = st,
+                    unlocked = json.optBoolean("unlocked", false),
+                    completedOrderId = json.optString("completedOrderId", ""),
+                    inFlight = st == "PAYMENT_PROCESSING" && state == "IN_FLIGHT_ON_SQUARE",
+                    verified = json.optBoolean("verified", true),
+                    message = json.optString("message", "").takeIf { !it.contains("{") } ?: ""
+                )
+            }
+            ReconcileSessionOutcome(
+                status = "PAYMENT_PROCESSING",
+                unlocked = false,
+                verified = false,
+                message = "Unable to verify payment right now."
+            )
+        } catch (_: Exception) {
+            ReconcileSessionOutcome(
+                status = "PAYMENT_PROCESSING",
+                unlocked = false,
+                verified = false,
+                message = "Network error verifying payment."
+            )
+        }
+    }
 
     /**
      * Reconciles a potentially unacknowledged Square payment directly against backend/Square.
@@ -481,11 +558,13 @@ open class PosTerminalSyncEngine(
                     isSimulation = false
                 )
             } else {
-                val reason = json?.optString("message") ?: json?.optString("error") ?: "Payment declined"
-                return@withContext PaymentTapResult.Declined(reason)
+                val rawReason = json?.optString("message")?.takeIf { it.isNotBlank() && !it.contains("{") }
+                    ?: json?.optString("error")?.substringAfter(":")?.trim()?.takeIf { it.isNotBlank() && !it.contains("{") }
+                    ?: "Payment could not be completed. Please try again."
+                return@withContext PaymentTapResult.Declined(rawReason)
             }
         } catch (e: Exception) {
-            return@withContext PaymentTapResult.Declined(e.message ?: "Network error completing payment")
+            return@withContext PaymentTapResult.Declined("Connection interrupted while confirming payment. Tap Verify Payment.")
         }
     }
 
@@ -745,6 +824,7 @@ open class PosTerminalSyncEngine(
             appliedRewardLabel = obj.optString("appliedRewardLabel", ""),
             editRequested = obj.optBoolean("editRequested", false),
             paymentNonce = obj.optString("paymentNonce", ""),
+            paymentAttemptId = obj.optString("paymentAttemptId", ""),
             completedOrderId = obj.optString("completedOrderId", ""),
             expiresAt = obj.optLong("expiresAt", 0L)
         )

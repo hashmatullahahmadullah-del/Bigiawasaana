@@ -2,6 +2,7 @@ package com.bigiawasaana.pos.cashier
 
 import android.app.Application
 import com.bigiawasaana.pos.cashier.data.model.*
+import com.bigiawasaana.pos.cashier.data.network.PosApiErrorParser
 import com.bigiawasaana.pos.cashier.data.network.PosCashierApiClient
 import com.bigiawasaana.pos.cashier.data.repository.PosCatalogRepository
 import com.bigiawasaana.pos.cashier.util.PosOrderNotificationHelper
@@ -46,16 +47,23 @@ private class FakePosCashierApiClient : PosCashierApiClient(initialBaseUrl = "ht
     var updateCartCallCount = 0
     var resetSessionCallCount = 0
     var cashTenderCallCount = 0
+    var reconcileCallCount = 0
     var reconcileResultStatus = "PAID"
+    var reconcileUnlocked = false
+    var reconcileMessage = ""
     var reconcileOrderId = "pos_reconciled_99"
+    var nextPollError: Throwable? = null
+    var nextUpdateCartError: Throwable? = null
     var statusUpdateCalls = mutableListOf<Triple<String, String, String>>()
     var lastCartUpdateLines: List<CartLineItem> = emptyList()
 
     override suspend fun fetchMenu(): Result<Pair<List<String>, List<CatalogItem>>> =
         Result.failure(Exception("Offline test mode"))
 
-    override suspend fun pollCustomerSession(deviceId: String, registerId: String): Result<CustomerDisplayState> =
-        Result.success(sessionState)
+    override suspend fun pollCustomerSession(deviceId: String, registerId: String): Result<CustomerDisplayState> {
+        nextPollError?.let { return Result.failure(it) }
+        return Result.success(sessionState)
+    }
 
     override suspend fun updateCart(
         deviceId: String,
@@ -68,6 +76,7 @@ private class FakePosCashierApiClient : PosCashierApiClient(initialBaseUrl = "ht
         cartRevision: Long,
         isDraft: Boolean
     ): Result<CustomerDisplayState> {
+        nextUpdateCartError?.let { return Result.failure(it) }
         updateCartCallCount++
         lastCartUpdateLines = lines
         val fin = PosPricingEngine.calculateFinancials(lines, discountPercent, discountAmount, 0.0)
@@ -97,17 +106,26 @@ private class FakePosCashierApiClient : PosCashierApiClient(initialBaseUrl = "ht
     }
 
     override suspend fun reconcilePayment(deviceId: String, sessionId: String?, paymentId: String?): Result<org.json.JSONObject> {
+        reconcileCallCount++
         if (reconcileResultStatus == "PAID") {
             sessionState = sessionState.copy(
                 status = "PAYMENT_SUCCESS",
                 paymentStatus = "PAID",
                 completedOrderId = reconcileOrderId
             )
+        } else if (reconcileUnlocked) {
+            sessionState = sessionState.copy(
+                status = reconcileResultStatus,
+                paymentStatus = "UNPAID",
+                completedOrderId = null
+            )
         }
         return Result.success(
             org.json.JSONObject().apply {
                 put("status", reconcileResultStatus)
                 put("completedOrderId", reconcileOrderId)
+                put("unlocked", reconcileUnlocked)
+                if (reconcileMessage.isNotBlank()) put("message", reconcileMessage)
             }
         )
     }
@@ -852,6 +870,140 @@ class CashierRegisterViewModelTest {
             assertEquals(2, fakeNotifications.alertedOrderIds.size)
             assertEquals("CWB-2026-01", fakeNotifications.alertedOrderIds.last())
             assertEquals(true, fakeNotifications.suppressedSoundFlags.last())
+        } finally {
+            viewModel.stopPollersForTest()
+        }
+    }
+
+    @Test
+    fun test409ConflictNeverShowsPixelOfflineOrRawJsonAndRecoversLockedSession() = runTest(testDispatcher) {
+        try {
+            val rawConflictJson = """{"error":"CANNOT_MODIFY_CART_DURING_PAYMENT: Payment is actively processing.","status":"PAYMENT_PROCESSING","paymentStatus":"UNPAID","completedOrderId":null,"sessionId":"sess_stuck_99"}"""
+            fakeApi.nextUpdateCartError = PosApiErrorParser.fromHttpResponse(409, rawConflictJson, "/cart/update")
+            fakeApi.sessionState = CustomerDisplayState(
+                deviceId = "pixel8a_terminal_01",
+                isDeviceConnected = true,
+                sessionId = "sess_stuck_99",
+                status = "PAYMENT_PROCESSING",
+                paymentStatus = "UNPAID",
+                lines = listOf(
+                    CartLineItem(
+                        lineId = "l_rec_1",
+                        itemId = sampleChapli.id,
+                        name = sampleChapli.name,
+                        basePrice = 20.00,
+                        unitPrice = 20.00,
+                        quantity = 1,
+                        lineTotal = 20.00
+                    )
+                ),
+                finalTotal = 22.05
+            )
+            fakeApi.reconcileResultStatus = "CANCELLED"
+            fakeApi.reconcileUnlocked = true
+            fakeApi.reconcileMessage = "Verified with Square: no payment was completed. Checkout unlocked."
+
+            viewModel.onProductClicked(sampleChapli)
+            testDispatcher.scheduler.advanceTimeBy(400)
+            testDispatcher.scheduler.runCurrent()
+
+            val state = viewModel.uiState.value
+            // Must stay online (device heartbeat IS connected) and NEVER dump raw JSON
+            assertTrue("Online device must not flip to offline on 409 conflict", state.isPixelConnected)
+            assertNotEquals(SyncConnectionState.DISCONNECTED, state.syncState)
+            val toast = state.toastMessage.orEmpty()
+            assertFalse("Toast must not contain raw JSON braces: $toast", toast.contains("{") || toast.contains("}"))
+            assertFalse("Toast must not contain raw constant name: $toast", toast.contains("CANNOT_MODIFY_CART"))
+            // Recovery should have pulled the server line and unlocked it via reconcile
+            assertEquals("sess_stuck_99", state.activeSessionId)
+            assertTrue(fakeApi.reconcileCallCount >= 1)
+            assertEquals(PaymentState.CANCELED, state.paymentState)
+            assertTrue("Diagnostic log must capture technical detail", state.diagnosticLogs.any { it.contains("CANNOT_MODIFY_CART_DURING_PAYMENT") })
+        } finally {
+            viewModel.stopPollersForTest()
+        }
+    }
+
+    @Test
+    fun testStartupRecoversPaymentProcessingSessionAndAutoReconciles() = runTest(testDispatcher) {
+        viewModel.stopPollersForTest()
+        val stuckApi = FakePosCashierApiClient().apply {
+            sessionState = CustomerDisplayState(
+                deviceId = "pixel8a_bound_77",
+                boundDeviceId = "pixel8a_bound_77",
+                boundAtMs = 999999L,
+                isDeviceConnected = false,
+                sessionId = "sess_stuck_startup",
+                status = "PAYMENT_PROCESSING",
+                paymentStatus = "UNPAID",
+                lines = listOf(
+                    CartLineItem(
+                        lineId = "l_kobideh",
+                        itemId = "kobideh_1",
+                        name = "Bigi's Kobideh Kabob Skewer",
+                        basePrice = 19.99,
+                        unitPrice = 22.98,
+                        quantity = 1,
+                        lineTotal = 22.98
+                    )
+                ),
+                finalTotal = 25.34
+            )
+            reconcileResultStatus = "CANCELLED"
+            reconcileUnlocked = true
+            reconcileMessage = "Verified with Square: no payment was completed ($0 charged)."
+        }
+        val freshVm = CashierRegisterViewModel(
+            application = testApp,
+            repository = PosCatalogRepository(testApp, stuckApi),
+            apiClient = stuckApi,
+            notificationHelper = fakeNotifications
+        )
+        try {
+            testDispatcher.scheduler.advanceTimeBy(400)
+            testDispatcher.scheduler.runCurrent()
+
+            val recovered = freshVm.uiState.value
+            assertEquals("pixel8a_bound_77", recovered.pairedDeviceId)
+            assertEquals(1, recovered.cartLines.size)
+            assertEquals("Bigi's Kobideh Kabob Skewer", recovered.cartLines.first().name)
+            assertEquals("sess_stuck_startup", recovered.activeSessionId)
+            assertTrue(stuckApi.reconcileCallCount >= 1)
+            assertEquals(PaymentState.CANCELED, recovered.paymentState)
+        } finally {
+            freshVm.stopPollersForTest()
+            viewModel.stopPollersForTest()
+        }
+    }
+
+    @Test
+    fun testTransientSinglePollFailureKeepsConnectedWhileReconnectRestoresSession() = runTest(testDispatcher) {
+        try {
+            fakeApi.sessionState = fakeApi.sessionState.copy(isDeviceConnected = true)
+            testDispatcher.scheduler.advanceTimeBy(100)
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.isPixelConnected)
+
+            // Single transient poll failure does NOT flip Pixel Offline
+            fakeApi.nextPollError = PosApiErrorParser.fromThrowable(java.net.SocketTimeoutException("timeout"), "/status")
+            testDispatcher.scheduler.advanceTimeBy(1600)
+            testDispatcher.scheduler.runCurrent()
+            assertTrue("Single transient timeout should not immediately show Pixel Offline", viewModel.uiState.value.isPixelConnected)
+
+            // Second consecutive failure flips to offline honestly with friendly message
+            testDispatcher.scheduler.advanceTimeBy(1600)
+            testDispatcher.scheduler.runCurrent()
+            assertFalse(viewModel.uiState.value.isPixelConnected)
+            assertEquals(SyncConnectionState.DISCONNECTED, viewModel.uiState.value.syncState)
+            assertFalse(viewModel.uiState.value.lastSyncError.orEmpty().contains("SocketTimeoutException"))
+
+            // Manual reconnect restores connection cleanly
+            fakeApi.nextPollError = null
+            fakeApi.sessionState = fakeApi.sessionState.copy(isDeviceConnected = true)
+            viewModel.reconnectPixelTerminal()
+            testDispatcher.scheduler.runCurrent()
+            assertTrue(viewModel.uiState.value.isPixelConnected)
+            assertEquals(SyncConnectionState.CONNECTED, viewModel.uiState.value.syncState)
         } finally {
             viewModel.stopPollersForTest()
         }

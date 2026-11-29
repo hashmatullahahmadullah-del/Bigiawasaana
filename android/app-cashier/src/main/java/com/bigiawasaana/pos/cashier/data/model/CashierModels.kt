@@ -154,7 +154,11 @@ data class CustomerDisplayState(
     val lines: List<CartLineItem> = emptyList(),
     val paymentDetails: PaymentDetails? = null,
     val promotionRequest: PromotionRequest? = null,
-    val lastHeartbeatMs: Long = 0L
+    val lastHeartbeatMs: Long = 0L,
+    val boundDeviceId: String = "",
+    val boundAtMs: Long = 0L,
+    val isExpired: Boolean = false,
+    val paymentAttemptId: String? = null
 )
 
 data class PaymentDetails(

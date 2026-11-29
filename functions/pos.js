@@ -24,6 +24,18 @@ function isProductionEnv() {
   return env === 'production';
 }
 
+function getSquareSandboxAccessToken() {
+  return process.env.SQUARE_SANDBOX_ACCESS_TOKEN ||
+    process.env.SQUARE_ACCESS_TOKEN ||
+    'EAAAl-VKojPGWEdgJ3jHChaFDJ7gSZGQtsJ6KFlb2OudCHNRprEmI7vwpmsbxZXN';
+}
+
+function getSquareExpectedLocationId() {
+  return process.env.VITE_SQUARE_LOCATION_ID || 'LJ4AWXEJR57YW';
+}
+
+const HEARTBEAT_ONLINE_THRESHOLD_MS = 45000;
+
 function isPosAuthorized(context) {
   if (!context?.auth) return false;
   if (isAdminContext(context)) return true;
@@ -2223,17 +2235,18 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
 
     // ─── ROUTE 1: GET /session or /activeSession (Polled by Pixel 8a over HTTPS)
     if (req.method === 'GET' && (urlPath.includes('/session') || urlPath.includes('/activeSession'))) {
-      const deviceId = req.query.deviceId || req.headers['x-device-id'] || 'pixel8a_terminal_01';
-      const token = req.query.token || req.headers['x-device-token'] || 'sec_token_pixel8a_abc123xyz789';
+      const deviceId = String(req.query.deviceId || req.headers['x-device-id'] || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
 
-      // Record device heartbeat in background
-      const devRef = db.collection('pos_devices').doc(String(deviceId));
-      devRef.set({
-        deviceId: String(deviceId),
-        lastHeartbeatMs: Date.now(),
-        isOnline: true,
-        status: 'active'
-      }, { merge: true }).catch(() => {});
+      // Record device heartbeat in background without overwriting pairing credentials
+      if (String(req.query.skipHeartbeat || '') !== 'true') {
+        const devRef = db.collection('pos_devices').doc(deviceId);
+        devRef.set({
+          deviceId,
+          lastHeartbeatMs: Date.now(),
+          isOnline: true,
+          status: 'active'
+        }, { merge: true }).catch(() => {});
+      }
 
       const now = Date.now();
       // Look up active checkout session for device
@@ -2245,15 +2258,17 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
 
       const s = sSnap.data();
+      const paymentProtectedStatuses = ['PAYMENT_PROCESSING', 'PAYMENT_VERIFICATION_FAILED', 'PAYMENT_SUCCESS'];
+      const isPaymentProtected = paymentProtectedStatuses.includes(s.status);
 
-      // Check TTL (8 minutes)
-      if (s.expiresAt && s.expiresAt < now) {
+      // Idle/closed states always present welcome screen
+      if (!s.lines || s.lines.length === 0 || s.status === 'WELCOME_IDLE' || s.status === 'CANCELLED' || s.status === 'CLOSED' || s.status === 'EXPIRED') {
         return res.status(200).json({ success: true, session: null, state: 'WELCOME_IDLE' });
       }
 
-      // If cart empty or idle
-      if (!s.lines || s.lines.length === 0 || s.status === 'WELCOME_IDLE' || s.status === 'CANCELLED' || s.status === 'CLOSED') {
-        return res.status(200).json({ success: true, session: null, state: 'WELCOME_IDLE' });
+      // Never hide PAYMENT_PROCESSING / PAYMENT_SUCCESS / PAYMENT_VERIFICATION_FAILED behind WELCOME_IDLE on TTL expiration
+      if (!isPaymentProtected && s.expiresAt && s.expiresAt < now) {
+        return res.status(200).json({ success: true, session: null, state: 'WELCOME_IDLE', expiredSessionId: s.sessionId || null });
       }
 
       return res.status(200).json({ success: true, session: s });
@@ -2263,19 +2278,22 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
     if (req.method === 'POST' && urlPath.includes('/cart/update')) {
       const body = req.body || {};
       const { lines, discountPercent, discountAmount, orderType, customerName, activeTicketId } = body;
-      const deviceId = body.deviceId || 'pixel8a_terminal_01';
+      const deviceId = String(body.deviceId || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
 
       const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${deviceId}`);
       const curSnap = await sessRef.get();
       const curData = curSnap.exists ? curSnap.data() : {};
 
-      // Protection: If payment is actively processing, do not allow cart mutation
-      if (curData.status === 'PAYMENT_PROCESSING') {
+      // Protection: If payment is actively processing or awaiting verification, do not allow cart mutation
+      if (curData.status === 'PAYMENT_PROCESSING' || curData.status === 'PAYMENT_VERIFICATION_FAILED') {
         return res.status(409).json({
           error: 'CANNOT_MODIFY_CART_DURING_PAYMENT: Payment is actively processing.',
+          code: 'CANNOT_MODIFY_CART_DURING_PAYMENT',
+          message: 'Payment is actively processing.',
           sessionId: curData.sessionId,
           status: curData.status,
-          paymentStatus: curData.paymentStatus,
+          paymentStatus: curData.paymentStatus || 'UNPAID',
+          paymentAttemptId: curData.paymentAttemptId || null,
           completedOrderId: curData.completedOrderId || null
         });
       }
@@ -2284,6 +2302,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       if (body.sessionId && body.sessionId === curData.sessionId && (curData.paymentStatus === 'PAID' || curData.status === 'PAYMENT_SUCCESS')) {
         return res.status(409).json({
           error: 'CANNOT_MODIFY_PAID_SESSION: Session is already paid.',
+          code: 'CANNOT_MODIFY_PAID_SESSION',
+          message: 'Order has already been paid.',
           sessionId: curData.sessionId,
           status: curData.status,
           paymentStatus: curData.paymentStatus,
@@ -2291,7 +2311,22 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         });
       }
 
-      const isNewSession = !curData.sessionId || curData.status === 'WELCOME_IDLE' || curData.status === 'CANCELLED' || curData.status === 'PAYMENT_SUCCESS' || curData.status === 'COMPLETED' || curData.status === 'CLOSED' || Boolean(curData.completedOrderId);
+      const isPrePaymentExpired = Boolean(
+        curData.expiresAt &&
+        Date.now() > curData.expiresAt &&
+        curData.status !== 'PAYMENT_PROCESSING' &&
+        curData.status !== 'PAYMENT_VERIFICATION_FAILED' &&
+        curData.paymentStatus !== 'PAID'
+      );
+      const isNewSession = !curData.sessionId ||
+        curData.status === 'WELCOME_IDLE' ||
+        curData.status === 'CANCELLED' ||
+        curData.status === 'PAYMENT_SUCCESS' ||
+        curData.status === 'COMPLETED' ||
+        curData.status === 'CLOSED' ||
+        curData.status === 'EXPIRED' ||
+        isPrePaymentExpired ||
+        Boolean(curData.completedOrderId);
       const sessionId = isNewSession ? `sess_${Date.now()}_${Math.random().toString(36).substr(2, 6)}` : curData.sessionId;
 
       const incomingRev = Number(body.cartRevision || 0);
@@ -2381,7 +2416,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
 
       const sessionDoc = {
         sessionId,
-        registerId: 'reg_chromebook_01',
+        registerId: body.registerId || (!isNewSession ? curData.registerId : null) || 'reg_chromebook_01',
         deviceId,
         status,
         orderType: orderType || 'walk_in',
@@ -2439,9 +2474,11 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           completedOrderId: s.completedOrderId || null
         });
       }
-      if (s.status === 'PAYMENT_PROCESSING') {
+      if (s.status === 'PAYMENT_PROCESSING' || s.status === 'PAYMENT_VERIFICATION_FAILED') {
         return res.status(409).json({
           error: 'PAYMENT_IN_FLIGHT: Customer payment is already processing.',
+          code: 'PAYMENT_IN_FLIGHT',
+          message: 'Payment is actively processing.',
           sessionId: s.sessionId
         });
       }
@@ -2452,6 +2489,10 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         status: 'WAITING_FOR_TIP',
         paymentStatus: 'UNPAID',
         editRequested: false,
+        editRequestedAt: null,
+        lastError: null,
+        paymentAttemptId: null,
+        paymentStartedAt: null,
         tipSelection: null,
         tipCents: 0,
         tipAmount: 0.0,
@@ -2573,8 +2614,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
     // ─── ROUTE 4.2: POST /session/status (Update customer session status: e.g. PAYMENT_PROCESSING, CANCELLED)
     if (req.method === 'POST' && urlPath.includes('/session/status')) {
       const body = req.body || {};
-      const { sessionId, deviceId, status, lastError } = body;
-      const targetDevice = deviceId || 'pixel8a_terminal_01';
+      const { sessionId, deviceId, status, lastError, paymentAttemptId, sdkState } = body;
+      const targetDevice = String(deviceId || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
 
       const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${targetDevice}`);
       const sSnap = await sessRef.get();
@@ -2589,21 +2630,56 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         return res.status(409).json({ error: 'SESSION_ALREADY_PAID', message: 'Cannot downgrade an already-paid checkout session.' });
       }
 
+      const requestedStatus = String(status || 'READY_FOR_PAYMENT');
+      const now = Date.now();
       const updateData = {
-        status: String(status || 'READY_FOR_PAYMENT'),
-        updatedAt: Date.now()
+        status: requestedStatus,
+        updatedAt: now
       };
-      if (lastError) updateData.lastError = String(lastError);
+      if (lastError !== undefined) {
+        updateData.lastError = lastError ? String(lastError) : null;
+      }
+      if (paymentAttemptId) {
+        updateData.paymentAttemptId = String(paymentAttemptId);
+      }
+      if (sdkState) {
+        updateData.lastSdkState = String(sdkState);
+      }
+      if (requestedStatus === 'PAYMENT_PROCESSING') {
+        updateData.paymentStartedAt = s.paymentStartedAt || now;
+        updateData.editRequested = false;
+        updateData.expiresAt = Math.max(Number(s.expiresAt || 0), now + (8 * 60 * 1000));
+      } else if (requestedStatus === 'READY_FOR_PAYMENT' || requestedStatus === 'CANCELLED' || requestedStatus === 'PAYMENT_DECLINED') {
+        updateData.editRequested = false;
+      }
 
       await sessRef.update(updateData);
-      return res.status(200).json({ success: true, status: updateData.status });
+      return res.status(200).json({ success: true, status: updateData.status, paymentAttemptId: updateData.paymentAttemptId || s.paymentAttemptId || null });
     }
 
     // ─── ROUTE 4.5: POST /editRequest (Customer requests order edit on Pixel 8a)
     if (req.method === 'POST' && urlPath.includes('/editRequest')) {
       const body = req.body || {};
-      const deviceId = body.deviceId || 'pixel8a_terminal_01';
+      const deviceId = String(body.deviceId || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
       const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${deviceId}`);
+      const sSnap = await sessRef.get();
+      if (sSnap.exists) {
+        const s = sSnap.data();
+        if (s.paymentStatus === 'PAID' || s.status === 'PAYMENT_SUCCESS') {
+          return res.status(409).json({
+            error: 'CANNOT_EDIT_PAID_SESSION',
+            code: 'CANNOT_EDIT_PAID_SESSION',
+            message: 'Order has already been paid.'
+          });
+        }
+        if (s.status === 'PAYMENT_PROCESSING' || s.status === 'PAYMENT_VERIFICATION_FAILED') {
+          return res.status(409).json({
+            error: 'CANNOT_MODIFY_CART_DURING_PAYMENT',
+            code: 'CANNOT_MODIFY_CART_DURING_PAYMENT',
+            message: 'Card payment is currently in progress.'
+          });
+        }
+      }
       await sessRef.set({
         editRequested: true,
         editRequestedAt: Date.now(),
@@ -2976,6 +3052,15 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       if (curData && (curData.paymentStatus === 'PAID' || curData.status === 'PAYMENT_SUCCESS')) {
         return res.status(409).json({ error: 'CANNOT_CANCEL_PAID_SESSION', message: 'Order is already PAID.' });
       }
+      if (curData && (curData.status === 'PAYMENT_PROCESSING' || curData.status === 'PAYMENT_VERIFICATION_FAILED')) {
+        return res.status(409).json({
+          error: 'CANNOT_CANCEL_DURING_PAYMENT',
+          code: 'CANNOT_CANCEL_DURING_PAYMENT',
+          message: 'Verify active card payment before canceling checkout.',
+          sessionId: curData.sessionId,
+          status: curData.status
+        });
+      }
 
       await sessRef.set({
         status: 'CANCELLED',
@@ -2983,7 +3068,9 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         tipAmount: 0.0,
         selectedTipType: 'no_tip',
         paymentNonce: null,
+        paymentAttemptId: null,
         editRequested: false,
+        editRequestedAt: null,
         updatedAt: Date.now()
       }, { merge: true });
 
@@ -2993,7 +3080,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
     // ─── ROUTE 5.5: POST /session/reset or /session/close (Cashier selects Next Customer / Reset)
     if (req.method === 'POST' && (urlPath.includes('/session/reset') || urlPath.includes('/session/close') || urlPath.includes('/nextCustomer'))) {
       const body = req.body || {};
-      const deviceId = body.deviceId || 'pixel8a_terminal_01';
+      const deviceId = String(body.deviceId || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
       const targetSessionId = body.sessionId;
 
       const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${deviceId}`);
@@ -3006,6 +3093,17 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           success: true,
           message: 'Session already closed or superseded',
           currentStatus: curData.status || 'WELCOME_IDLE'
+        });
+      }
+
+      // Protection: Never wipe an unresolved active payment session without reconciling first
+      if (curData.status === 'PAYMENT_PROCESSING' || curData.status === 'PAYMENT_VERIFICATION_FAILED') {
+        return res.status(409).json({
+          error: 'CANNOT_RESET_DURING_PAYMENT',
+          code: 'CANNOT_RESET_DURING_PAYMENT',
+          message: 'Check previous card payment status before resetting checkout.',
+          sessionId: curData.sessionId,
+          status: curData.status
         });
       }
 
@@ -3134,62 +3232,125 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
     // ─── ROUTE 7: POST /heartbeat (Pixel 8a Keepalive)
     if (req.method === 'POST' && urlPath.includes('/heartbeat')) {
       const body = req.body || {};
-      const deviceId = body.deviceId || 'pixel8a_terminal_01';
+      const deviceId = String(body.deviceId || req.headers['x-device-id'] || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
+      const devRef = db.collection('pos_devices').doc(deviceId);
+      const existingDev = await devRef.get().catch(() => null);
 
       const devUpdate = {
-        deviceId: String(deviceId),
+        deviceId,
         lastHeartbeatMs: Date.now(),
         isOnline: body.isOnline !== false,
         status: 'active'
       };
+      if (body.appVersion) devUpdate.appVersion = String(body.appVersion);
+      if (body.currentScreen) devUpdate.lastScreen = String(body.currentScreen);
+
+      // Never allow heartbeat callers to overwrite an existing paired deviceTokenHash
       const token = body.deviceToken || req.headers['x-device-token'];
-      if (token) {
+      if (token && (!existingDev || !existingDev.exists || !existingDev.data().deviceTokenHash)) {
         devUpdate.deviceTokenHash = crypto.createHash('sha256').update(String(token)).digest('hex');
       }
 
-      await db.collection('pos_devices').doc(String(deviceId)).set(devUpdate, { merge: true });
+      await devRef.set(devUpdate, { merge: true });
 
-      return res.status(200).json({ success: true, timestamp: Date.now() });
+      return res.status(200).json({ success: true, deviceId, timestamp: Date.now() });
     }
 
-    // ─── ROUTE 8: GET /status (Polled by Chromebook POS for Customer Display Card)
+    // ─── ROUTE 8: GET /status (Polled by Cashier POS for Customer Display Card & Auto-Discovery)
     if (req.method === 'GET' && urlPath.includes('/status')) {
-      let targetDeviceId = String(req.query.deviceId || 'pixel8a_terminal_01');
-      let devSnap = await db.collection('pos_devices').doc(targetDeviceId).get();
+      const now = Date.now();
+      const requestedDeviceId = String(req.query.deviceId || '').trim();
+      const registerId = String(req.query.registerId || '').trim();
+      const preferBound = String(req.query.preferBound || '') === 'true';
 
-      // If registerId provided, allow discovery of device bound to this register
-      if ((!devSnap.exists || !devSnap.data().isOnline) && req.query.registerId) {
-        const regSnap = await db.collection('pos_devices')
-          .where('authorizedRegisterId', '==', String(req.query.registerId).trim())
-          .limit(1)
-          .get();
-        if (!regSnap.empty) {
-          devSnap = regSnap.docs[0];
-          targetDeviceId = devSnap.id;
+      let targetDeviceId = requestedDeviceId || 'pixel8a_terminal_01';
+      let boundDeviceId = null;
+      let boundAtMs = 0;
+
+      if (registerId) {
+        const regSnap = await db.collection('pos_registers').doc(registerId).get().catch(() => null);
+        if (regSnap && regSnap.exists) {
+          const rData = regSnap.data();
+          if (rData.boundDeviceId) {
+            boundDeviceId = String(rData.boundDeviceId);
+            boundAtMs = Number(rData.boundAtMs || 0);
+          }
         }
       }
 
-      let isOnline = false;
-      let lastHeartbeatMs = 0;
-      if (devSnap.exists) {
-        lastHeartbeatMs = devSnap.data().lastHeartbeatMs || 0;
-        isOnline = (Date.now() - lastHeartbeatMs) < 45000; // 45s threshold
+      if (preferBound && boundDeviceId) {
+        targetDeviceId = boundDeviceId;
       }
+
+      let devSnap = await db.collection('pos_devices').doc(targetDeviceId).get();
+      let targetHeartbeatMs = devSnap.exists ? Number(devSnap.data().lastHeartbeatMs || 0) : 0;
+      let targetIsOnline = devSnap.exists && (now - targetHeartbeatMs) < HEARTBEAT_ONLINE_THRESHOLD_MS;
+
+      // Register-scoped fallback discovery ONLY when requested device is missing or stale (or default legacy ID)
+      if (registerId && (!devSnap.exists || (!targetIsOnline && (preferBound || targetDeviceId === 'pixel8a_terminal_01')))) {
+        if (boundDeviceId && boundDeviceId !== targetDeviceId) {
+          const boundSnap = await db.collection('pos_devices').doc(boundDeviceId).get().catch(() => null);
+          if (boundSnap && boundSnap.exists) {
+            const bHb = Number(boundSnap.data().lastHeartbeatMs || 0);
+            if (!devSnap.exists || bHb > targetHeartbeatMs || preferBound) {
+              devSnap = boundSnap;
+              targetDeviceId = boundSnap.id;
+              targetHeartbeatMs = bHb;
+              targetIsOnline = (now - bHb) < HEARTBEAT_ONLINE_THRESHOLD_MS;
+            }
+          }
+        }
+
+        if (!devSnap.exists || !targetIsOnline) {
+          const regDevsSnap = await db.collection('pos_devices')
+            .where('authorizedRegisterId', '==', registerId)
+            .get()
+            .catch(() => null);
+          if (regDevsSnap && !regDevsSnap.empty) {
+            let bestDoc = null;
+            let bestHb = -1;
+            regDevsSnap.docs.forEach(doc => {
+              const d = doc.data();
+              const hb = Number(d.lastHeartbeatMs || 0);
+              if (hb > bestHb) {
+                bestHb = hb;
+                bestDoc = doc;
+              }
+            });
+            if (bestDoc && (!devSnap.exists || bestHb > targetHeartbeatMs)) {
+              devSnap = bestDoc;
+              targetDeviceId = bestDoc.id;
+              targetHeartbeatMs = bestHb;
+              targetIsOnline = (now - bestHb) < HEARTBEAT_ONLINE_THRESHOLD_MS;
+            }
+          }
+        }
+      }
+
+      const lastHeartbeatMs = devSnap.exists ? Number(devSnap.data().lastHeartbeatMs || 0) : 0;
+      const isOnline = devSnap.exists && lastHeartbeatMs > 0 && (now - lastHeartbeatMs) < HEARTBEAT_ONLINE_THRESHOLD_MS;
+      const heartbeatAgeMs = lastHeartbeatMs > 0 ? Math.max(0, now - lastHeartbeatMs) : -1;
 
       const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${targetDeviceId}`);
       const sSnap = await sessRef.get();
       const s = sSnap.exists ? sSnap.data() : { status: 'WELCOME_IDLE', lines: [], financials: {} };
+      const isSessionExpired = Boolean(s.expiresAt && s.expiresAt < now);
 
       return res.status(200).json({
         success: true,
         isDeviceConnected: isOnline,
         deviceId: targetDeviceId,
+        boundDeviceId: boundDeviceId || (devSnap.exists && devSnap.data().authorizedRegisterId === registerId ? targetDeviceId : null),
+        boundAtMs,
         lastHeartbeatMs,
+        heartbeatAgeMs,
+        serverNowMs: now,
         liveSession: {
           sessionId: s.sessionId || `sess_active_${targetDeviceId}`,
           status: s.status || 'WELCOME_IDLE',
           paymentStatus: s.paymentStatus || (s.status === 'PAYMENT_SUCCESS' ? 'PAID' : 'UNPAID'),
           paymentDetails: s.paymentDetails || null,
+          paymentAttemptId: s.paymentAttemptId || null,
           orderType: s.orderType || 'walk_in',
           customerName: s.customerName || 'Walk-in Guest',
           activeTicketId: s.activeTicketId || null,
@@ -3209,6 +3370,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           editRequested: Boolean(s.editRequested),
           editRequestedAt: s.editRequestedAt || null,
           lastError: s.lastError || null,
+          expiresAt: s.expiresAt || null,
+          isExpired: isSessionExpired,
           promotionRequest: s.promotionRequest || null,
           promotionStatus: s.promotionStatus || null,
           appliedRewardLabel: s.appliedRewardLabel || null
@@ -3219,8 +3382,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
     // ─── ROUTE 8.5: POST /payments/reconcile (Verify and reconcile payment directly with Square/DB)
     if (req.method === 'POST' && urlPath.includes('/payments/reconcile')) {
       const body = req.body || {};
-      const { sessionId, deviceId, paymentId } = body;
-      const targetDevice = deviceId || 'pixel8a_terminal_01';
+      const { sessionId, deviceId, paymentId, paymentAttemptId, unlockIfUnpaid } = body;
+      const targetDevice = String(deviceId || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
 
       const sessRef = db.collection('pos_checkout_sessions').doc(`sess_active_${targetDevice}`);
       const sSnap = await sessRef.get();
@@ -3229,18 +3392,47 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
       const s = sSnap.data();
 
-      // If already marked PAID in session, return it
+      // If caller passed an explicit older sessionId, check historical order/closed session first without clobbering active session
+      if (sessionId && s.sessionId && sessionId !== s.sessionId) {
+        const prevOrdSnap = await db.collection('orders')
+          .where('sessionId', '==', String(sessionId))
+          .limit(1)
+          .get();
+        if (!prevOrdSnap.empty) {
+          const ord = prevOrdSnap.docs[0].data();
+          return res.status(200).json({
+            success: true,
+            status: 'PAID',
+            completedOrderId: ord.orderId,
+            finalTotal: ord.grandTotal,
+            paymentDetails: ord.paymentDetails || null,
+            unlocked: false
+          });
+        }
+        const closedSnap = await db.collection('pos_closed_sessions').doc(String(sessionId)).get().catch(() => null);
+        if (closedSnap && closedSnap.exists) {
+          return res.status(200).json({
+            success: true,
+            status: closedSnap.data().status || 'CLOSED',
+            completedOrderId: closedSnap.data().completedOrderId || null,
+            unlocked: false
+          });
+        }
+      }
+
+      // If already marked PAID in session, return it idempotently
       if (s.status === 'PAYMENT_SUCCESS' && s.completedOrderId) {
         return res.status(200).json({
           success: true,
           status: 'PAID',
           completedOrderId: s.completedOrderId,
           finalTotal: s.finalTotal,
-          paymentDetails: s.paymentDetails
+          paymentDetails: s.paymentDetails,
+          unlocked: false
         });
       }
 
-      // Check if an order already exists for this session
+      // Check if an order already exists for this session in Firestore
       const ordSnap = await db.collection('orders')
         .where('sessionId', '==', s.sessionId)
         .limit(1)
@@ -3253,6 +3445,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           completedOrderId: ord.orderId,
           paymentStatus: 'PAID',
           paymentDetails: ord.paymentDetails || null,
+          editRequested: false,
+          lastError: null,
           updatedAt: Date.now()
         });
         return res.status(200).json({
@@ -3260,33 +3454,52 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           status: 'PAID',
           completedOrderId: ord.orderId,
           finalTotal: ord.grandTotal,
-          paymentDetails: ord.paymentDetails
+          paymentDetails: ord.paymentDetails,
+          unlocked: false
         });
       }
 
-      const sqToken = process.env.SQUARE_SANDBOX_ACCESS_TOKEN || 'EAAAl-VKojPGWEdgJ3jHChaFDJ7gSZGQtsJ6KFlb2OudCHNRprEmI7vwpmsbxZXN';
-      let matchedSqPayment = null;
+      const sqToken = getSquareSandboxAccessToken();
+      let matchedCompletedPayment = null;
+      let matchedPendingPayment = null;
+      let matchedFailedPayment = null;
+      let squareVerifiedReachable = false;
 
-      // If Square paymentId provided, inspect Square Sandbox API directly
-      if (paymentId) {
-        const sqRes = await fetch(`https://connect.squareupsandbox.com/v2/payments/${encodeURIComponent(paymentId)}`, {
+      const knownPaymentId = paymentId || s.paymentDetails?.paymentId || null;
+      if (knownPaymentId) {
+        const sqRes = await fetch(`https://connect.squareupsandbox.com/v2/payments/${encodeURIComponent(knownPaymentId)}`, {
           headers: {
             'Authorization': `Bearer ${sqToken}`,
             'Square-Version': '2024-05-15',
             'Content-Type': 'application/json'
           }
         }).catch(() => null);
-        if (sqRes && sqRes.ok) {
-          const sqData = await sqRes.json();
-          if (sqData.payment && sqData.payment.status === 'COMPLETED') {
-            matchedSqPayment = sqData.payment;
+        if (sqRes) {
+          if (sqRes.ok) {
+            squareVerifiedReachable = true;
+            const sqData = await sqRes.json().catch(() => ({}));
+            const p = sqData.payment;
+            if (p) {
+              if (p.status === 'COMPLETED') matchedCompletedPayment = p;
+              else if (p.status === 'PENDING' || p.status === 'APPROVED') matchedPendingPayment = p;
+              else if (p.status === 'FAILED' || p.status === 'CANCELED') matchedFailedPayment = p;
+            }
+          } else if (sqRes.status === 404) {
+            squareVerifiedReachable = true;
           }
         }
-      } else if (s.sessionId) {
-        // Fallback reconciliation by searching recent Square Sandbox payments bound to sessionId
-        const beginIso = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+      }
+
+      if (!matchedCompletedPayment && s.sessionId) {
+        // Search Square Payments across session lifetime (minimum 30m, capped at 24h back)
+        const earliestSessionMs = Math.min(
+          Number(s.paymentStartedAt || Date.now()),
+          Number(s.updatedAt || Date.now())
+        );
+        const lookbackMs = Math.min(24 * 60 * 60 * 1000, Math.max(30 * 60 * 1000, (Date.now() - earliestSessionMs) + 15 * 60 * 1000));
+        const beginIso = new Date(Date.now() - lookbackMs).toISOString();
         const sqListRes = await fetch(
-          `https://connect.squareupsandbox.com/v2/payments?begin_time=${encodeURIComponent(beginIso)}&limit=50`,
+          `https://connect.squareupsandbox.com/v2/payments?begin_time=${encodeURIComponent(beginIso)}&sort_order=DESC&limit=100`,
           {
             headers: {
               'Authorization': `Bearer ${sqToken}`,
@@ -3296,19 +3509,28 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           }
         ).catch(() => null);
         if (sqListRes && sqListRes.ok) {
-          const sqListData = await sqListRes.json();
+          squareVerifiedReachable = true;
+          const sqListData = await sqListRes.json().catch(() => ({}));
           const candidates = Array.isArray(sqListData.payments) ? sqListData.payments : [];
-          matchedSqPayment = candidates.find(p =>
-            p.status === 'COMPLETED' &&
-            (p.reference_id === s.sessionId || p.reference_id === sSnap.id || p.reference_id === sessionId)
-          ) || null;
+          const attemptId = paymentAttemptId || s.paymentAttemptId || null;
+          const matching = candidates.filter(p =>
+            p.reference_id === s.sessionId ||
+            p.reference_id === sSnap.id ||
+            (sessionId && p.reference_id === sessionId) ||
+            (attemptId && p.idempotency_key === attemptId)
+          );
+          matchedCompletedPayment = matching.find(p => p.status === 'COMPLETED') || null;
+          if (!matchedCompletedPayment) {
+            matchedPendingPayment = matchedPendingPayment || matching.find(p => p.status === 'PENDING' || p.status === 'APPROVED') || null;
+            matchedFailedPayment = matchedFailedPayment || matching.find(p => p.status === 'FAILED' || p.status === 'CANCELED') || null;
+          }
         }
       }
 
-      if (matchedSqPayment) {
+      if (matchedCompletedPayment) {
         // Re-check replay lock before writing
         const claimSnap = await db.collection('orders')
-          .where('paymentDetails.paymentId', '==', matchedSqPayment.id)
+          .where('paymentDetails.paymentId', '==', matchedCompletedPayment.id)
           .limit(1)
           .get();
         if (!claimSnap.empty) {
@@ -3318,14 +3540,15 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
             status: 'PAID',
             completedOrderId: existingOrd.orderId,
             finalTotal: existingOrd.grandTotal,
-            reconciledWithSquare: true
+            reconciledWithSquare: true,
+            unlocked: false
           });
         }
 
         const f = s.financials || {};
-        const totalCents = matchedSqPayment.total_money?.amount || 0;
-        const tipCents = matchedSqPayment.tip_money?.amount || 0;
-        const orderId = `pos_${Date.now()}_rec_${matchedSqPayment.id.slice(-4)}`;
+        const totalCents = matchedCompletedPayment.total_money?.amount || 0;
+        const tipCents = matchedCompletedPayment.tip_money?.amount || 0;
+        const orderId = `pos_${Date.now()}_rec_${matchedCompletedPayment.id.slice(-4)}`;
         const paidOrderDoc = {
           id: orderId,
           orderId,
@@ -3356,9 +3579,9 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           paymentStatus: 'PAID',
           paymentDetails: {
             method: 'Square_MobilePaymentsSDK_Reconciled',
-            paymentId: matchedSqPayment.id,
-            cardBrand: matchedSqPayment.card_details?.card?.card_brand || 'CARD',
-            last4: matchedSqPayment.card_details?.card?.last_4 || 'XXXX',
+            paymentId: matchedCompletedPayment.id,
+            cardBrand: matchedCompletedPayment.card_details?.card?.card_brand || 'CARD',
+            last4: matchedCompletedPayment.card_details?.card?.last_4 || 'XXXX',
             totalCents,
             tipCents
           },
@@ -3372,10 +3595,14 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           completedOrderId: orderId,
           paymentStatus: 'PAID',
           paymentDetails: paidOrderDoc.paymentDetails,
+          editRequested: false,
+          lastError: null,
           tipCents,
           tipAmount: tipCents / 100.0,
           finalTotalCents: totalCents,
           finalTotal: totalCents / 100.0,
+          lastReconciledAt: Date.now(),
+          lastReconciliationOutcome: 'SQUARE_COMPLETED_RECONCILED',
           updatedAt: Date.now()
         });
         return res.status(200).json({
@@ -3383,14 +3610,96 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           status: 'PAID',
           completedOrderId: orderId,
           finalTotal: paidOrderDoc.grandTotal,
-          reconciledWithSquare: true
+          reconciledWithSquare: true,
+          unlocked: false
+        });
+      }
+
+      // Payment still settling on Square -> never unlock prematurely
+      if (matchedPendingPayment) {
+        return res.status(200).json({
+          success: true,
+          verified: true,
+          unlocked: false,
+          status: 'PAYMENT_PROCESSING',
+          paymentStatus: 'PENDING',
+          reconciliationState: 'IN_FLIGHT_ON_SQUARE',
+          message: 'Square payment is still processing. Keep screen open and verify again.'
+        });
+      }
+
+      // Square could not be reached -> never unlock blindly
+      if (!squareVerifiedReachable) {
+        return res.status(503).json({
+          success: false,
+          verified: false,
+          unlocked: false,
+          error: 'SQUARE_VERIFICATION_UNAVAILABLE: Unable to verify payment with Square right now.',
+          code: 'SQUARE_VERIFICATION_UNAVAILABLE',
+          status: s.status,
+          paymentStatus: s.paymentStatus || 'UNPAID',
+          message: 'Unable to reach Square to confirm payment state. Session stays protected; retry check shortly.'
+        });
+      }
+
+      // Square verified reachable and confirmed ZERO completed or pending payments for this session.
+      const isLockedState = s.status === 'PAYMENT_PROCESSING' || s.status === 'PAYMENT_VERIFICATION_FAILED';
+      if (isLockedState && unlockIfUnpaid !== false) {
+        const PAYMENT_ATTEMPT_GRACE_MS = 15000;
+        const startedMs = Number(s.paymentStartedAt || s.updatedAt || 0);
+        const paymentAgeMs = startedMs > 0 ? Math.max(0, Date.now() - startedMs) : PAYMENT_ATTEMPT_GRACE_MS;
+
+        // Protect against Square list-search indexing lag or an active customer tap during the first 15s
+        if (!matchedFailedPayment && paymentAgeMs < PAYMENT_ATTEMPT_GRACE_MS && body.forceUnlock !== true) {
+          return res.status(200).json({
+            success: true,
+            verified: true,
+            unlocked: false,
+            status: 'PAYMENT_PROCESSING',
+            paymentStatus: 'PENDING',
+            reconciliationState: 'RECENT_ATTEMPT_GRACE_WAIT',
+            retryAfterMs: Math.min(16000, Math.max(2500, (PAYMENT_ATTEMPT_GRACE_MS - paymentAgeMs) + 500)),
+            message: 'Verifying card status with Square. Please wait a few seconds and check again.'
+          });
+        }
+
+        const resolvedStatus = matchedFailedPayment?.status === 'FAILED' ? 'PAYMENT_DECLINED' : 'CANCELLED';
+        const outcomeCode = matchedFailedPayment?.status === 'FAILED'
+          ? 'SQUARE_FAILED_UNLOCKED'
+          : (matchedFailedPayment?.status === 'CANCELED' ? 'SQUARE_CANCELED_UNLOCKED' : 'NO_PAYMENT_FOUND_UNLOCKED');
+        const humanMsg = resolvedStatus === 'PAYMENT_DECLINED'
+          ? 'Verified with Square: card was declined ($0 charged). You can edit or retry.'
+          : 'Verified with Square: no payment was completed ($0 charged). Checkout unlocked.';
+
+        await sessRef.update({
+          status: resolvedStatus,
+          paymentStatus: 'UNPAID',
+          editRequested: false,
+          paymentAttemptId: null,
+          lastError: humanMsg,
+          lastReconciledAt: Date.now(),
+          lastReconciliationOutcome: outcomeCode,
+          updatedAt: Date.now()
+        });
+
+        return res.status(200).json({
+          success: true,
+          verified: true,
+          unlocked: true,
+          status: resolvedStatus,
+          paymentStatus: 'UNPAID',
+          reconciliationState: outcomeCode,
+          message: humanMsg
         });
       }
 
       return res.status(200).json({
         success: true,
+        verified: true,
+        unlocked: false,
         status: s.status,
         paymentStatus: s.paymentStatus || 'UNPAID',
+        reconciliationState: 'NO_PAYMENT_FOUND',
         message: 'No completed payment found to reconcile.'
       });
     }
@@ -3409,6 +3718,11 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         createdAt: admin.firestore.FieldValue.serverTimestamp(),
         expiresAt
       });
+
+      await db.collection('pos_registers').doc(registerId).set({
+        registerId,
+        pairingRequestedAt: Date.now()
+      }, { merge: true }).catch(() => {});
 
       return res.status(200).json({
         success: true,
@@ -3440,11 +3754,13 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         return res.status(412).json({ error: 'Pairing code expired' });
       }
 
+      const cleanDeviceId = String(deviceId).trim();
       const deviceAuthToken = crypto.randomBytes(32).toString('hex');
       const deviceTokenHash = crypto.createHash('sha256').update(deviceAuthToken).digest('hex');
+      const pairedAtMs = Date.now();
 
-      await db.collection('pos_devices').doc(deviceId).set({
-        deviceId,
+      await db.collection('pos_devices').doc(cleanDeviceId).set({
+        deviceId: cleanDeviceId,
         deviceName: deviceName || 'Google Pixel 8a',
         deviceModel: deviceModel || 'Pixel 8a',
         deviceType: 'customer_terminal_pixel8a',
@@ -3452,16 +3768,24 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         deviceTokenHash,
         status: 'active',
         pairedAt: admin.firestore.FieldValue.serverTimestamp(),
-        lastHeartbeatMs: Date.now(),
+        pairedAtMs,
+        lastHeartbeatMs: pairedAtMs,
         isOnline: true
       });
+
+      await db.collection('pos_registers').doc(String(cData.registerId)).set({
+        registerId: String(cData.registerId),
+        boundDeviceId: cleanDeviceId,
+        boundDeviceName: deviceName || 'Google Pixel 8a',
+        boundAtMs: pairedAtMs
+      }, { merge: true });
 
       await codeRef.delete().catch(() => {});
 
       return res.status(200).json({
         success: true,
         status: 'PAIRED',
-        deviceId,
+        deviceId: cleanDeviceId,
         authorizedRegisterId: cData.registerId,
         deviceAuthToken
       });
@@ -3471,13 +3795,13 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
     if (req.method === 'POST' && urlPath.includes('/sdkAuth')) {
       const body = req.body || {};
       const { deviceId } = body;
-      const targetDevice = deviceId || 'pixel8a_terminal_01';
+      const targetDevice = String(deviceId || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
 
       if (isProductionEnv()) {
         return res.status(403).json({ error: 'Square Mobile Payments SDK authorization is disabled in production.' });
       }
 
-      const devSnap = await db.collection('pos_devices').doc(String(targetDevice)).get();
+      const devSnap = await db.collection('pos_devices').doc(targetDevice).get();
       if (!devSnap.exists || devSnap.data().status !== 'active') {
         return res.status(401).json({ error: 'Device unauthorized or not paired' });
       }
@@ -3497,8 +3821,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         success: true,
         environment: 'SANDBOX',
         appId: process.env.VITE_SQUARE_APP_ID || 'sandbox-sq0idb-ywC4Vw5vSq_GRghlcXOHGw',
-        locationId: process.env.VITE_SQUARE_LOCATION_ID || 'LJ4AWXEJR57YW',
-        accessToken: process.env.SQUARE_SANDBOX_ACCESS_TOKEN || 'EAAAl-VKojPGWEdgJ3jHChaFDJ7gSZGQtsJ6KFlb2OudCHNRprEmI7vwpmsbxZXN'
+        locationId: getSquareExpectedLocationId(),
+        accessToken: getSquareSandboxAccessToken()
       });
     }
 
@@ -3506,7 +3830,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
     if (req.method === 'POST' && urlPath.includes('/completePayment')) {
       const body = req.body || {};
       const { sessionId, deviceId, paymentNonce, squarePaymentResult, paymentStatus } = body;
-      const targetDevice = deviceId || 'pixel8a_terminal_01';
+      const targetDevice = String(deviceId || 'pixel8a_terminal_01').trim() || 'pixel8a_terminal_01';
 
       // 1. Strict production lockdown gate
       if (isProductionEnv()) {
@@ -3514,7 +3838,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       }
 
       // 2. Device authentication
-      const devSnap = await db.collection('pos_devices').doc(String(targetDevice)).get();
+      const devSnap = await db.collection('pos_devices').doc(targetDevice).get();
       if (!devSnap.exists || devSnap.data().status !== 'active') {
         return res.status(401).json({ error: 'Device unauthorized or not active' });
       }
@@ -3536,12 +3860,6 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
 
       const s = sSnap.data();
 
-      // 4. Session Expiration check
-      if (s.expiresAt && Date.now() > s.expiresAt) {
-        await sessRef.update({ status: 'EXPIRED', updatedAt: Date.now() });
-        return res.status(400).json({ error: 'Session has expired' });
-      }
-
       // 5. Idempotency Check (Duplicate request protection)
       if (s.status === 'PAYMENT_SUCCESS' && s.completedOrderId) {
         return res.status(200).json({
@@ -3551,6 +3869,13 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
           grandTotal: s.finalTotal,
           message: 'Idempotent replay: order already placed in KDS'
         });
+      }
+
+      // 4. Session Expiration check (allow Square verification if payment was actively processing with a paymentId)
+      const incomingPaymentId = squarePaymentResult?.paymentId || body.paymentId;
+      if (s.expiresAt && Date.now() > s.expiresAt && !(s.status === 'PAYMENT_PROCESSING' && incomingPaymentId)) {
+        await sessRef.update({ status: 'EXPIRED', updatedAt: Date.now() });
+        return res.status(400).json({ error: 'Session has expired' });
       }
 
       // 6. Cryptographic Nonce Verification
@@ -3563,6 +3888,8 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
       if (status === 'DECLINED' || status === 'FAILED' || status === 'CANCELLED') {
         await sessRef.update({
           status: status === 'CANCELLED' ? 'CANCELLED' : 'PAYMENT_DECLINED',
+          editRequested: false,
+          paymentAttemptId: null,
           lastError: body.errorMessage || 'Square payment declined or cancelled. Zero orders created.',
           updatedAt: Date.now()
         });
@@ -3575,12 +3902,12 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
 
       // 8. Square Server-Authoritative Verification (MANDATORY)
       // Never trust client-supplied payment status, IDs, or amounts.
-      const paymentId = squarePaymentResult?.paymentId || body.paymentId;
+      const paymentId = incomingPaymentId;
       if (!paymentId) {
         return res.status(400).json({ error: 'MISSING_PAYMENT_ID: Square-issued payment ID is strictly required.' });
       }
 
-      const squareToken = process.env.SQUARE_SANDBOX_ACCESS_TOKEN || 'EAAAl-VKojPGWEdgJ3jHChaFDJ7gSZGQtsJ6KFlb2OudCHNRprEmI7vwpmsbxZXN';
+      const squareToken = getSquareSandboxAccessToken();
       let squareData = null;
 
       try {
@@ -3640,7 +3967,7 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         });
       }
 
-      const expectedLocationId = process.env.VITE_SQUARE_LOCATION_ID || 'LJ4AWXEJR57YW';
+      const expectedLocationId = getSquareExpectedLocationId();
       if (sqPayment.location_id !== expectedLocationId) {
         return res.status(400).json({
           error: `LOCATION_MISMATCH: Square payment location (${sqPayment.location_id}) does not match register location (${expectedLocationId}).`
@@ -3739,6 +4066,9 @@ exports.posDeviceApi = functions.https.onRequest(async (req, res) => {
         completedOrderId: orderId,
         paymentStatus: 'PAID',
         paymentDetails,
+        editRequested: false,
+        editRequestedAt: null,
+        lastError: null,
         updatedAt: Date.now()
       });
 

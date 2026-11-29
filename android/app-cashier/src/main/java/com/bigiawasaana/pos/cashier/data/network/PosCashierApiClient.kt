@@ -6,10 +6,120 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.URLEncoder
+import java.net.UnknownHostException
+
+/**
+ * Structured API error separating clean UI messaging from technical diagnostic logs.
+ */
+class PosApiException(
+    val httpCode: Int,
+    val errorCode: String,
+    val userMessage: String,
+    val technicalDetail: String,
+    val sessionStatus: String? = null,
+    val sessionId: String? = null
+) : Exception(userMessage)
+
+object PosApiErrorParser {
+    fun fromHttpResponse(httpCode: Int, rawBody: String, endpoint: String): PosApiException {
+        val trimmed = rawBody.trim()
+        val json = try {
+            if (trimmed.startsWith("{")) JSONObject(trimmed) else null
+        } catch (_: Throwable) {
+            null
+        }
+        val rawError = json?.optString("error", "")?.trim().orEmpty()
+        val explicitCode = json?.optString("code", "")?.trim().orEmpty()
+        val sessionStatus = json?.optString("status", "")?.trim()?.ifBlank { null }
+        val sessionId = json?.optString("sessionId", "")?.trim()?.ifBlank { null }
+        val jsonMsg = json?.optString("message", "")?.trim().orEmpty()
+
+        val errorCode = when {
+            explicitCode.isNotBlank() -> explicitCode
+            rawError.contains("CANNOT_MODIFY_CART_DURING_PAYMENT", ignoreCase = true) -> "CANNOT_MODIFY_CART_DURING_PAYMENT"
+            rawError.contains("PAYMENT_IN_FLIGHT", ignoreCase = true) -> "PAYMENT_IN_FLIGHT"
+            rawError.contains("CANNOT_MODIFY_PAID_SESSION", ignoreCase = true) -> "CANNOT_MODIFY_PAID_SESSION"
+            rawError.contains("CANNOT_CANCEL_DURING_PAYMENT", ignoreCase = true) -> "CANNOT_CANCEL_DURING_PAYMENT"
+            rawError.contains("CANNOT_RESET_DURING_PAYMENT", ignoreCase = true) -> "CANNOT_RESET_DURING_PAYMENT"
+            rawError.contains("CANNOT_CANCEL_PAID_SESSION", ignoreCase = true) -> "CANNOT_CANCEL_PAID_SESSION"
+            rawError.contains("STALE_CART_REVISION", ignoreCase = true) -> "STALE_CART_REVISION"
+            rawError.contains("SQUARE_VERIFICATION_UNAVAILABLE", ignoreCase = true) -> "SQUARE_VERIFICATION_UNAVAILABLE"
+            rawError.contains(":") -> rawError.substringBefore(":").trim().uppercase()
+            rawError.isNotBlank() -> rawError.uppercase().take(48)
+            else -> "HTTP_$httpCode"
+        }
+
+        val cleanMsg = when (errorCode) {
+            "CANNOT_MODIFY_CART_DURING_PAYMENT", "PAYMENT_IN_FLIGHT" ->
+                "Card payment is in progress on Customer Pixel. Wait or tap Check Payment."
+            "CANNOT_MODIFY_PAID_SESSION", "SESSION_ALREADY_PAID", "CANNOT_CANCEL_PAID_SESSION" ->
+                "This order is already paid. Tap Next Customer to begin a new ticket."
+            "CANNOT_CANCEL_DURING_PAYMENT", "CANNOT_RESET_DURING_PAYMENT" ->
+                "Check previous card payment before canceling or resetting."
+            "SQUARE_VERIFICATION_UNAVAILABLE" ->
+                "Unable to verify payment right now. Check Wi-Fi and tap Check Payment."
+            "STALE_CART_REVISION" ->
+                "Cart synced with newer terminal update. Please retry."
+            else -> when {
+                httpCode == 401 || httpCode == 403 ->
+                    "Customer terminal needs pairing. Open the Pixel 8a tab to pair."
+                httpCode == 404 ->
+                    "No active checkout session found on terminal."
+                httpCode == 409 ->
+                    "Checkout state changed on terminal. Syncing latest status."
+                httpCode >= 500 ->
+                    "Checkout server temporarily unavailable. Tap Reconnect or retry."
+                jsonMsg.isNotBlank() && !jsonMsg.contains("{") && !jsonMsg.contains("}") && !jsonMsg.contains("Exception") ->
+                    jsonMsg
+                rawError.contains("sold out", ignoreCase = true) ->
+                    rawError.substringAfter(":").trim().ifBlank { "Selected item is currently sold out." }
+                else ->
+                    "Unable to sync with checkout server. Tap Reconnect or retry."
+            }
+        }
+
+        val techDetail = "[$endpoint] HTTP $httpCode code=$errorCode session=${sessionId ?: "-"} raw=${trimmed.take(280)}"
+        return PosApiException(
+            httpCode = httpCode,
+            errorCode = errorCode,
+            userMessage = cleanMsg,
+            technicalDetail = techDetail,
+            sessionStatus = sessionStatus,
+            sessionId = sessionId
+        )
+    }
+
+    fun fromThrowable(t: Throwable, endpoint: String): PosApiException {
+        if (t is PosApiException) return t
+        val code = when (t) {
+            is SocketTimeoutException -> "TIMEOUT"
+            is UnknownHostException -> "NO_DNS"
+            is ConnectException -> "CONNECT_FAILED"
+            is IOException -> "NETWORK_IO"
+            else -> "CLIENT_ERROR"
+        }
+        val userMsg = when (t) {
+            is SocketTimeoutException -> "Connection timed out. Checking customer terminal..."
+            is UnknownHostException, is ConnectException -> "Customer server unreachable. Check Wi-Fi and tap Reconnect."
+            is IOException -> "Network interruption detected. Reconnecting..."
+            else -> "Unable to complete action. Check Diagnostics for details."
+        }
+        return PosApiException(
+            httpCode = -1,
+            errorCode = code,
+            userMessage = userMsg,
+            technicalDetail = "[$endpoint] ${t::class.java.simpleName}: ${t.message}"
+        )
+    }
+}
 
 /**
  * BIGI AWASAANA NATIVE CHROMEOS CASHIER POS — API CLIENT
@@ -22,11 +132,19 @@ open class PosCashierApiClient(
 
     private var activeBaseUrl: String = initialBaseUrl.trimEnd('/')
 
+    @Volatile
+    var preferBoundDiscoveryNext: Boolean = false
+
     val baseUrl: String
         get() = activeBaseUrl
 
     fun setBaseUrl(url: String) {
         activeBaseUrl = url.trimEnd('/')
+    }
+
+    private fun readHttpResponseBody(conn: HttpURLConnection, isError: Boolean): String {
+        val stream = if (isError) (conn.errorStream ?: conn.inputStream) else conn.inputStream
+        return stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: ""
     }
 
     /**
@@ -37,15 +155,12 @@ open class PosCashierApiClient(
             val url = URL("$baseUrl/menu")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 4000
-                readTimeout = 6000
+                connectTimeout = 5000
+                readTimeout = 7000
             }
 
             if (conn.responseCode == 200) {
-                val reader = BufferedReader(InputStreamReader(conn.inputStream))
-                val jsonStr = reader.readText()
-                reader.close()
-
+                val jsonStr = readHttpResponseBody(conn, isError = false)
                 val root = JSONObject(jsonStr)
                 val categoriesArray = root.optJSONArray("categories") ?: JSONArray()
                 val categories = mutableListOf<String>()
@@ -62,40 +177,51 @@ open class PosCashierApiClient(
 
                 Result.success(Pair(categories, items))
             } else {
-                Result.failure(Exception("Failed to fetch menu: HTTP ${conn.responseCode}"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/menu"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/menu"))
         }
     }
 
-    /**
-     * Polls the active session state of the customer terminal (Pixel 8a).
-     */
     /**
      * Polls real Customer Pixel connectivity (/status) + active session state without faking heartbeats.
      */
     open suspend fun pollCustomerSession(
         deviceId: String,
-        registerId: String = "reg_chromebook_01"
+        registerId: String = this.registerId
     ): Result<CustomerDisplayState> = withContext(Dispatchers.IO) {
         try {
-            val url = URL("$baseUrl/status?deviceId=$deviceId&registerId=$registerId")
+            val preferBound = preferBoundDiscoveryNext
+            preferBoundDiscoveryNext = false
+            val preferQuery = if (preferBound) "&preferBound=true" else ""
+            val encDev = URLEncoder.encode(deviceId, "UTF-8")
+            val encReg = URLEncoder.encode(registerId, "UTF-8")
+            val url = URL("$baseUrl/status?deviceId=$encDev&registerId=$encReg$preferQuery")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 2500
-                readTimeout = 2500
+                connectTimeout = 4000
+                readTimeout = 5000
             }
 
             if (conn.responseCode == 200) {
-                val jsonStr = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val jsonStr = readHttpResponseBody(conn, isError = false)
                 val root = JSONObject(jsonStr)
                 val isConnected = root.optBoolean("isDeviceConnected", false)
                 val lastHb = root.optLong("lastHeartbeatMs", 0L)
                 val resolvedDeviceId = root.optString("deviceId", deviceId).ifBlank { deviceId }
+                val boundDeviceId = root.optString("boundDeviceId", "")
+                val boundAtMs = root.optLong("boundAtMs", 0L)
                 val s = root.optJSONObject("liveSession")
                 if (s != null) {
-                    val state = parseCustomerDisplayState(resolvedDeviceId, s, isConnected, lastHb)
+                    val state = parseCustomerDisplayState(
+                        deviceId = resolvedDeviceId,
+                        s = s,
+                        isConnected = isConnected,
+                        lastHeartbeat = lastHb,
+                        boundDeviceId = boundDeviceId,
+                        boundAtMs = boundAtMs
+                    )
                     Result.success(state)
                 } else {
                     Result.success(
@@ -103,15 +229,17 @@ open class PosCashierApiClient(
                             deviceId = resolvedDeviceId,
                             isDeviceConnected = isConnected,
                             status = "WELCOME_IDLE",
-                            lastHeartbeatMs = lastHb
+                            lastHeartbeatMs = lastHb,
+                            boundDeviceId = boundDeviceId,
+                            boundAtMs = boundAtMs
                         )
                     )
                 }
             } else {
-                Result.failure(Exception("Status poll failed: HTTP ${conn.responseCode}"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/status"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/status"))
         }
     }
 
@@ -135,12 +263,13 @@ open class PosCashierApiClient(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 doOutput = true
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 4000
+                readTimeout = 5000
             }
 
             val body = JSONObject().apply {
                 put("deviceId", deviceId)
+                put("registerId", registerId)
                 if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
                 if (cartRevision > 0L) put("cartRevision", cartRevision)
                 put("isDraft", isDraft)
@@ -157,7 +286,7 @@ open class PosCashierApiClient(
             }
 
             if (conn.responseCode == 200) {
-                val jsonStr = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val jsonStr = readHttpResponseBody(conn, isError = false)
                 val json = JSONObject(jsonStr)
                 val sessionObj = json.optJSONObject("session")
                 if (sessionObj != null) {
@@ -165,17 +294,11 @@ open class PosCashierApiClient(
                 } else {
                     Result.success(CustomerDisplayState(deviceId = deviceId, status = "WELCOME_IDLE"))
                 }
-            } else if (conn.responseCode == 409) {
-                val stream = conn.errorStream ?: conn.inputStream
-                val errText = BufferedReader(InputStreamReader(stream)).use { it.readText() }
-                Result.failure(Exception("409 Conflict: $errText"))
             } else {
-                val stream = conn.errorStream ?: conn.inputStream
-                val errText = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: ""
-                Result.failure(Exception("Cart update failed (HTTP ${conn.responseCode}): $errText"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/cart/update"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/cart/update"))
         }
     }
 
@@ -189,8 +312,8 @@ open class PosCashierApiClient(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 doOutput = true
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 4000
+                readTimeout = 5000
             }
             OutputStreamWriter(conn.outputStream).use {
                 it.write(JSONObject().apply {
@@ -199,9 +322,13 @@ open class PosCashierApiClient(
                 }.toString())
                 it.flush()
             }
-            Result.success(conn.responseCode == 200)
+            if (conn.responseCode == 200) {
+                Result.success(true)
+            } else {
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/checkout/cancel"))
+            }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/checkout/cancel"))
         }
     }
 
@@ -219,28 +346,27 @@ open class PosCashierApiClient(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 doOutput = true
-                connectTimeout = 4000
-                readTimeout = 5000
+                connectTimeout = 5000
+                readTimeout = 7000
             }
             val body = JSONObject().apply {
                 put("deviceId", deviceId)
                 if (!sessionId.isNullOrBlank()) put("sessionId", sessionId)
                 if (!paymentId.isNullOrBlank()) put("paymentId", paymentId)
+                put("unlockIfUnpaid", true)
             }
             OutputStreamWriter(conn.outputStream).use {
                 it.write(body.toString())
                 it.flush()
             }
             if (conn.responseCode == 200) {
-                val txt = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val txt = readHttpResponseBody(conn, isError = false)
                 Result.success(JSONObject(txt))
             } else {
-                val stream = conn.errorStream ?: conn.inputStream
-                val err = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: ""
-                Result.failure(Exception("Reconcile HTTP ${conn.responseCode}: $err"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/payments/reconcile"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/payments/reconcile"))
         }
     }
 
@@ -258,8 +384,8 @@ open class PosCashierApiClient(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 doOutput = true
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 4000
+                readTimeout = 5000
             }
 
             val body = JSONObject().apply {
@@ -273,9 +399,13 @@ open class PosCashierApiClient(
                 it.flush()
             }
 
-            Result.success(conn.responseCode == 200)
+            if (conn.responseCode == 200) {
+                Result.success(true)
+            } else {
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/session/reset"))
+            }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/session/reset"))
         }
     }
 
@@ -289,8 +419,8 @@ open class PosCashierApiClient(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 doOutput = true
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 4000
+                readTimeout = 5000
             }
 
             val body = JSONObject().apply {
@@ -306,12 +436,10 @@ open class PosCashierApiClient(
             if (conn.responseCode == 200) {
                 Result.success(true)
             } else {
-                val stream = conn.errorStream ?: conn.inputStream
-                val err = BufferedReader(InputStreamReader(stream)).use { it.readText() }
-                Result.failure(Exception("Charge failed: $err"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/checkout/charge"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/checkout/charge"))
         }
     }
 
@@ -359,7 +487,7 @@ open class PosCashierApiClient(
             }
 
             if (conn.responseCode == 200) {
-                val jsonStr = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val jsonStr = readHttpResponseBody(conn, isError = false)
                 val json = JSONObject(jsonStr)
                 Result.success(
                     CashTenderResult(
@@ -372,12 +500,10 @@ open class PosCashierApiClient(
                     )
                 )
             } else {
-                val stream = conn.errorStream ?: conn.inputStream
-                val err = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: ""
-                Result.failure(Exception("Cash tender failed: $err"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/cart/tenderCash"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/cart/tenderCash"))
         }
     }
 
@@ -391,8 +517,8 @@ open class PosCashierApiClient(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 doOutput = true
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 4000
+                readTimeout = 5000
             }
 
             val body = JSONObject().apply {
@@ -409,10 +535,10 @@ open class PosCashierApiClient(
             if (conn.responseCode == 200) {
                 Result.success(true)
             } else {
-                Result.failure(Exception("Promotion approval failed: HTTP ${conn.responseCode}"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/promotion/approve"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/promotion/approve"))
         }
     }
 
@@ -426,8 +552,8 @@ open class PosCashierApiClient(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 doOutput = true
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 4000
+                readTimeout = 5000
             }
 
             val body = JSONObject().apply {
@@ -444,10 +570,10 @@ open class PosCashierApiClient(
             if (conn.responseCode == 200) {
                 Result.success(true)
             } else {
-                Result.failure(Exception("Promotion rejection failed: HTTP ${conn.responseCode}"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/promotion/reject"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/promotion/reject"))
         }
     }
 
@@ -547,12 +673,10 @@ open class PosCashierApiClient(
             if (conn.responseCode == 200) {
                 Result.success(true)
             } else {
-                val stream = conn.errorStream ?: conn.inputStream
-                val err = stream?.let { BufferedReader(InputStreamReader(it)).use { r -> r.readText() } } ?: ""
-                Result.failure(Exception("Order status update failed (HTTP ${conn.responseCode}): $err"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/orders/status"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/orders/status"))
         }
     }
 
@@ -682,15 +806,17 @@ open class PosCashierApiClient(
      */
     open suspend fun fetchDeviceStatus(deviceId: String): Result<Boolean> = withContext(Dispatchers.IO) {
         try {
-            val url = URL("$baseUrl/status?deviceId=$deviceId&registerId=$registerId")
+            val encDev = URLEncoder.encode(deviceId, "UTF-8")
+            val encReg = URLEncoder.encode(registerId, "UTF-8")
+            val url = URL("$baseUrl/status?deviceId=$encDev&registerId=$encReg")
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
-                connectTimeout = 2500
-                readTimeout = 2500
+                connectTimeout = 4000
+                readTimeout = 5000
             }
 
             if (conn.responseCode == 200) {
-                val jsonStr = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val jsonStr = readHttpResponseBody(conn, isError = false)
                 val json = JSONObject(jsonStr)
                 val connected = json.optBoolean("isDeviceConnected", json.optBoolean("isOnline", false))
                 Result.success(connected)
@@ -698,7 +824,7 @@ open class PosCashierApiClient(
                 Result.success(false)
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/status"))
         }
     }
 
@@ -712,8 +838,8 @@ open class PosCashierApiClient(
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json")
                 doOutput = true
-                connectTimeout = 3000
-                readTimeout = 3000
+                connectTimeout = 4000
+                readTimeout = 5000
             }
 
             val body = JSONObject().apply {
@@ -726,14 +852,14 @@ open class PosCashierApiClient(
             }
 
             if (conn.responseCode == 200) {
-                val jsonStr = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+                val jsonStr = readHttpResponseBody(conn, isError = false)
                 val json = JSONObject(jsonStr)
                 Result.success(json.optString("code"))
             } else {
-                Result.failure(Exception("Failed to generate code: HTTP ${conn.responseCode}"))
+                Result.failure(PosApiErrorParser.fromHttpResponse(conn.responseCode, readHttpResponseBody(conn, true), "/pair/code"))
             }
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(PosApiErrorParser.fromThrowable(e, "/pair/code"))
         }
     }
 
@@ -923,7 +1049,9 @@ open class PosCashierApiClient(
         deviceId: String,
         s: JSONObject,
         isConnected: Boolean = true,
-        lastHeartbeat: Long = 0L
+        lastHeartbeat: Long = 0L,
+        boundDeviceId: String = "",
+        boundAtMs: Long = 0L
     ): CustomerDisplayState {
         val fObj = s.optJSONObject("financials")
         val pReq = s.optJSONObject("promotionRequest")
@@ -971,7 +1099,11 @@ open class PosCashierApiClient(
             lines = parseCartLines(s.optJSONArray("lines")),
             paymentDetails = payment,
             promotionRequest = promo,
-            lastHeartbeatMs = if (lastHeartbeat > 0L) lastHeartbeat else s.optLong("updatedAt", System.currentTimeMillis())
+            lastHeartbeatMs = if (lastHeartbeat > 0L) lastHeartbeat else s.optLong("updatedAt", System.currentTimeMillis()),
+            boundDeviceId = boundDeviceId,
+            boundAtMs = boundAtMs,
+            isExpired = s.optBoolean("isExpired", false),
+            paymentAttemptId = if (s.has("paymentAttemptId") && !s.isNull("paymentAttemptId")) s.optString("paymentAttemptId") else null
         )
     }
 }
