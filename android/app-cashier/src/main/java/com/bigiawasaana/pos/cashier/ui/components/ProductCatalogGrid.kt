@@ -95,7 +95,7 @@ fun ProductGridCard(
         shape = RoundedCornerShape(BigiSizes.RadiusMd),
         modifier = modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 180.dp)
+            .defaultMinSize(minHeight = 200.dp)
             .border(
                 width = 1.dp,
                 color = BigiBorder,
@@ -108,8 +108,8 @@ fun ProductGridCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(98.dp)
-                    .background(BigiLightGray)
+                    .height(110.dp)
+                    .background(Color.White)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -118,7 +118,7 @@ fun ProductGridCard(
                     Icon(
                         imageVector = Icons.Default.Fastfood,
                         contentDescription = null,
-                        tint = BigiTextSecondary,
+                        tint = BigiTextSecondary.copy(alpha = 0.4f),
                         modifier = Modifier.size(28.dp)
                     )
                 }
@@ -170,7 +170,7 @@ fun ProductGridCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 82.dp)
+                    .defaultMinSize(minHeight = 90.dp)
                     .padding(BigiSpacing.sm),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
@@ -178,10 +178,10 @@ fun ProductGridCard(
                     text = item.name,
                     color = if (isSoldOut) BigiTextSecondary else BigiTextPrimary,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    lineHeight = 18.sp
+                    lineHeight = 20.sp
                 )
 
                 Spacer(modifier = Modifier.height(BigiSpacing.sm))
@@ -195,7 +195,7 @@ fun ProductGridCard(
                         text = "$${"%.2f".format(item.price)}",
                         color = if (isSoldOut) BigiTextSecondary else BigiAccessibleOrange,
                         fontWeight = FontWeight.Black,
-                        fontSize = 15.5.sp,
+                        fontSize = 17.sp,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -210,13 +210,13 @@ fun ProductGridCard(
                                     color = BigiAccessibleOrange,
                                     shape = RoundedCornerShape(BigiSizes.RadiusSm)
                                 )
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
                         ) {
                             Text(
                                 text = "+ ADD",
                                 color = BigiAccessibleOrange,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 12.sp,
+                                fontSize = 13.sp,
                                 maxLines = 1,
                                 softWrap = false
                             )

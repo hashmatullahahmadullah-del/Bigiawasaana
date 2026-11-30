@@ -79,7 +79,7 @@ fun ActiveCartPanel(
     var orderTypeExpanded by remember { mutableStateOf(false) }
     val hasPartialTenders = paymentLedger?.hasCompletedOrAuthorizedTenders == true
     val lockEdits = isPaid || paymentState == PaymentState.PAYMENT_PROCESSING || hasPartialTenders
-    val isCompactHeight = LocalConfiguration.current.screenHeightDp < 520
+    val isCompactHeight = LocalConfiguration.current.screenHeightDp < 420
     val totalItems = cartLines.sumOf { it.quantity }
 
     Surface(
@@ -480,13 +480,13 @@ fun ActiveCartPanel(
                             Text(
                                 text = if (isPaid) "TOTAL PAID" else "TOTAL",
                                 fontWeight = FontWeight.Black,
-                                fontSize = 15.sp,
+                                fontSize = 16.sp,
                                 color = BigiTextPrimary
                             )
                             Text(
                                 text = "$${"%.2f".format(financials.grandTotal)}",
                                 fontWeight = FontWeight.Black,
-                                fontSize = 22.sp,
+                                fontSize = 26.sp,
                                 color = if (isPaid) BigiGreen else BigiAccessibleOrange,
                                 maxLines = 1,
                                 softWrap = false
@@ -640,19 +640,19 @@ fun ActiveCartPanel(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .weight(1.35f)
-                                .height(BigiSizes.SecondaryButtonHeight)
+                                .height(56.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Default.Smartphone,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = if (isChargingOnPixel && cartLines.isNotEmpty()) "Waiting..." else "Charge Pixel",
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 13.sp,
+                                    fontSize = 14.sp,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -683,19 +683,19 @@ fun ActiveCartPanel(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .weight(1.0f)
-                                .height(BigiSizes.SecondaryButtonHeight)
+                                .height(56.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
                                     imageVector = Icons.Default.Payments,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = "Cash",
                                     fontWeight = FontWeight.Black,
-                                    fontSize = 13.sp,
+                                    fontSize = 14.sp,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -721,7 +721,7 @@ fun ActiveCartPanel(
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .weight(0.95f)
-                                .height(BigiSizes.SecondaryButtonHeight)
+                                .height(56.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1016,7 +1016,7 @@ private fun FinancialRow(
     ) {
         Text(
             text = label,
-            fontSize = 12.5.sp,
+            fontSize = 13.5.sp,
             color = textColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1024,7 +1024,7 @@ private fun FinancialRow(
         )
         Text(
             text = if (amount < 0) "-$${"%.2f".format(-amount)}" else "$${"%.2f".format(amount)}",
-            fontSize = 12.5.sp,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold,
             color = textColor,
             maxLines = 1,

@@ -287,7 +287,7 @@
 }
 
 .pos-cat-pill {
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 12px;
   display: inline-flex;
   align-items: center;
@@ -348,9 +348,9 @@
   cursor: pointer;
   user-select: none;
   transition: border-color 0.15s ease;
-  height: 160px !important;
-  min-height: 160px !important;
-  max-height: 160px !important;
+  height: 180px !important;
+  min-height: 180px !important;
+  max-height: 180px !important;
   width: 100% !important;
   box-sizing: border-box !important;
 }
@@ -373,10 +373,10 @@
 .pos-card-media {
   position: relative !important;
   width: 100% !important;
-  height: 90px !important;
-  min-height: 90px !important;
-  max-height: 90px !important;
-  background: #F3F4F6;
+  height: 110px !important;
+  min-height: 110px !important;
+  max-height: 110px !important;
+  background: #FFFFFF;
   overflow: hidden !important;
   border-bottom: 1px solid #E5E7EB;
   flex-shrink: 0 !important;
@@ -427,10 +427,10 @@
 }
 
 .pos-card-title {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 700;
   color: #111827 !important;
-  line-height: 1.25;
+  line-height: 1.3;
   margin: 0;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -452,17 +452,17 @@
 }
 
 .pos-card-price {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 800;
   color: #F97316;
 }
 
 .pos-card-add-btn {
-  font-size: 11px;
-  font-weight: 700;
-  padding: 2px 6px;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 10px;
   background: #FFF7ED;
-  border: 1px solid #FFEDD5;
+  border: 1.5px solid #FFEDD5;
   border-radius: 3px;
   color: #C2410C;
 }
@@ -704,8 +704,8 @@
 }
 
 .pos-step-btn {
-  width: 32px;
-  height: 32px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -791,7 +791,7 @@
 }
 
 .pos-tip-btn {
-  min-height: 38px;
+  min-height: 44px;
   padding: 2px 2px;
   background: #F3F4F6;
   border: 1px solid #E5E7EB;
@@ -857,14 +857,14 @@
 .pos-tender-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  margin-top: 4px;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 .pos-btn-tender {
   grid-column: span 2;
-  min-height: 44px;
-  font-size: 14px;
+  min-height: 52px;
+  font-size: 15px;
   font-weight: 800;
   background: #F97316;
   border-color: #F97316;
@@ -962,7 +962,7 @@
 }
 
 .pos-mod-option-btn {
-  min-height: 42px;
+  min-height: 44px;
   padding: 6px 10px;
   background: #F9FAFB;
   border: 1px solid #E5E7EB;
@@ -1261,22 +1261,10 @@ body.pos-register-mode .pos-grid-container {
 
 body.pos-register-mode .pos-product-grid {
   display: grid !important;
-  grid-template-columns: repeat(4, 1fr) !important;
-  gap: 8px !important;
+  grid-template-columns: repeat(2, 1fr) !important;
+  gap: 10px !important;
   width: 100% !important;
   box-sizing: border-box !important;
-}
-
-@media (max-width: 900px) {
-  body.pos-register-mode .pos-product-grid {
-    grid-template-columns: repeat(3, 1fr) !important;
-  }
-}
-
-@media (max-width: 650px) {
-  body.pos-register-mode .pos-product-grid {
-    grid-template-columns: repeat(2, 1fr) !important;
-  }
 }
 
 body.pos-register-mode .pos-cart-panel {
@@ -1528,4 +1516,23 @@ body.pos-register-mode .pos-cart-summary {
 .pos-status-badge.delivery { background: #FEF3C7; color: #92400E; border: 1px solid #FDE68A; }
 .pos-status-badge.catering { background: #F5F3FF; color: #6D28D9; border: 1px solid #DDD6FE; }
 .pos-status-badge.sched { background: #F5F3FF; color: #7C3AED; border: 1px solid #DDD6FE; }
+
+/* ─── Low-Spec Hardware Mode (Dell Chromebook 11 Celeron N3060) ────────── */
+.pos-low-spec *,
+#pos-view.pos-low-spec * {
+  animation: none !important;
+  transition: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  text-shadow: none !important;
+}
+
+.pos-low-spec .pos-product-card {
+  border-width: 1px !important;
+  contain: content !important;
+}
+
+.pos-low-spec .pos-card-img {
+  image-rendering: auto !important;
+}
 

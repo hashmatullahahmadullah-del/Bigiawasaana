@@ -44,8 +44,8 @@ object BigiSpacing {
 
 object BigiSizes {
     val TouchTargetMin = 48.dp
-    val ActionButtonHeight = 52.dp
-    val SecondaryButtonHeight = 48.dp
+    val ActionButtonHeight = 56.dp
+    val SecondaryButtonHeight = 56.dp
     val RadiusSm = 4.dp
     val RadiusMd = 8.dp
     val BorderThin = 1.dp
