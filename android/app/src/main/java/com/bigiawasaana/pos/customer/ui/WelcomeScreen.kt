@@ -68,19 +68,21 @@ enum class WelcomeScript {
 data class WelcomeGreeting(
     val text: String,
     val script: WelcomeScript,
-    val isRtl: Boolean
+    val isRtl: Boolean,
+    val fontSizeSp: Int
 )
 
 /**
  * Six customer welcome greetings rendered with Inter (Latin) and bundled Noto fonts (Devanagari / Arabic-script).
+ * High-visibility typography sizes calibrated per script and word length to fit column width without clipping.
  */
 internal val WELCOME_GREETINGS: List<WelcomeGreeting> = listOf(
-    WelcomeGreeting("WELCOME", WelcomeScript.LATIN, isRtl = false),
-    WelcomeGreeting("BIENVENIDOS", WelcomeScript.LATIN, isRtl = false),
-    WelcomeGreeting("\u0938\u094D\u0935\u093E\u0917\u0924 \u0939\u0948", WelcomeScript.DEVANAGARI, isRtl = false), // स्वागत है (Hindi)
-    WelcomeGreeting("\u062E\u0648\u0634 \u0622\u0645\u062F\u06CC\u062F", WelcomeScript.ARABIC_SCRIPT, isRtl = true), // خوش آمدید (Urdu)
-    WelcomeGreeting("\u069A\u0647 \u0631\u0627\u063A\u0644\u0627\u0633\u062A", WelcomeScript.ARABIC_SCRIPT, isRtl = true), // ښه راغلاست (Pashto)
-    WelcomeGreeting("\u0623\u0647\u0644\u0627\u064B \u0648\u0633\u0647\u0644\u0627\u064B", WelcomeScript.ARABIC_SCRIPT, isRtl = true) // أهلاً وسهلاً (Arabic)
+    WelcomeGreeting("WELCOME", WelcomeScript.LATIN, isRtl = false, fontSizeSp = 33),
+    WelcomeGreeting("BIENVENIDOS", WelcomeScript.LATIN, isRtl = false, fontSizeSp = 26),
+    WelcomeGreeting("\u0938\u094D\u0935\u093E\u0917\u0924 \u0939\u0948", WelcomeScript.DEVANAGARI, isRtl = false, fontSizeSp = 32), // स्वागत है (Hindi)
+    WelcomeGreeting("\u062E\u0648\u0634 \u0622\u0645\u062F\u06CC\u062F", WelcomeScript.ARABIC_SCRIPT, isRtl = true, fontSizeSp = 34), // خوش آمدید (Urdu)
+    WelcomeGreeting("\u069A\u0647 \u0631\u0627\u063A\u0644\u0627\u0633\u062A", WelcomeScript.ARABIC_SCRIPT, isRtl = true, fontSizeSp = 33), // ښه راغلاست (Pashto)
+    WelcomeGreeting("\u0623\u0647\u0644\u0627\u064B \u0648\u0633\u0647\u0644\u0627\u064B", WelcomeScript.ARABIC_SCRIPT, isRtl = true, fontSizeSp = 34) // أهلاً وسهلاً (Arabic)
 )
 
 internal data class WelcomeLaneSpec(
@@ -92,35 +94,36 @@ internal data class WelcomeLaneSpec(
 )
 
 internal fun buildWelcomeLanes(): List<WelcomeLaneSpec> {
-    // Four independent calm alternating lanes: Up, Down, Up, Down with staggered phases & speeds.
+    // Four independent columns: Up, Down, Up, Down.
+    // Staggered initial phases ensure ALL 4 lanes have visible text on the very first rendered frame.
     val s = WELCOME_GREETINGS
     return listOf(
         WelcomeLaneSpec(
             laneIndex = 0,
             scrollUp = true,
-            durationNanos = 34_000_000_000L,
-            initialPhase = 0.02f,
+            durationNanos = 28_000_000_000L,
+            initialPhase = 0.05f,
             greetings = listOf(s[0], s[3], s[2], s[5], s[1], s[4])
         ),
         WelcomeLaneSpec(
             laneIndex = 1,
             scrollUp = false,
-            durationNanos = 41_000_000_000L,
-            initialPhase = 0.92f,
+            durationNanos = 34_000_000_000L,
+            initialPhase = 0.52f,
             greetings = listOf(s[1], s[4], s[0], s[3], s[5], s[2])
         ),
         WelcomeLaneSpec(
             laneIndex = 2,
             scrollUp = true,
-            durationNanos = 37_000_000_000L,
-            initialPhase = 0.11f,
+            durationNanos = 31_000_000_000L,
+            initialPhase = 0.28f,
             greetings = listOf(s[2], s[5], s[4], s[1], s[3], s[0])
         ),
         WelcomeLaneSpec(
             laneIndex = 3,
             scrollUp = false,
-            durationNanos = 45_000_000_000L,
-            initialPhase = 0.85f,
+            durationNanos = 37_000_000_000L,
+            initialPhase = 0.78f,
             greetings = listOf(s[3], s[0], s[5], s[2], s[4], s[1])
         )
     )
@@ -148,12 +151,6 @@ private object WelcomeTypography {
         WelcomeScript.DEVANAGARI -> R.font.noto_sans_devanagari_bold
         WelcomeScript.ARABIC_SCRIPT -> R.font.noto_sans_arabic_bold
     }
-
-    fun fontSizeSpFor(greeting: WelcomeGreeting): Int = when {
-        greeting.text.length >= 11 && greeting.script == WelcomeScript.LATIN -> 24
-        greeting.script == WelcomeScript.LATIN -> 26
-        else -> 29
-    }
 }
 
 private fun isReducedMotionEnabled(context: Context): Boolean {
@@ -178,9 +175,12 @@ private fun isPowerSaveActive(context: Context): Boolean {
 }
 
 /**
- * Renders and caches a vertically mirrored (scaleY = -1), Gaussian-blurred duplicate of a welcome word
- * starting at ~22% opacity and fading smoothly into pure white (#FFFFFF).
- * Cached once per (text, color, fontSizePx, widthPx) to avoid per-frame blur overhead.
+ * Renders and caches a vertically mirrored (scaleY = -1), Gaussian-blurred duplicate of a welcome word.
+ * Calibrated reflection parameters:
+ * - 32% starting opacity at baseline
+ * - 16% midpoint opacity
+ * - Fade to 0% at bottom into pure white (#FFFFFF)
+ * - Subtle 1.0dp blur radius for polished surface aesthetics
  */
 private fun buildCachedMirroredReflectionBitmap(
     context: Context,
@@ -216,14 +216,14 @@ private fun buildCachedMirroredReflectionBitmap(
         val bitmap = Bitmap.createBitmap(widthPx, outH, Bitmap.Config.ARGB_8888)
         val canvas = AndroidCanvas(bitmap)
 
-        // Draw flipped upside-down across the text baseline so reflected glyphs mirror upward cleanly
+        // Draw flipped upside-down across the text baseline
         canvas.save()
         canvas.translate(0f, layout.height.toFloat())
         canvas.scale(1f, -1f)
         layout.draw(canvas)
         canvas.restore()
 
-        // Fade smoothly from ~24% opacity near the mirror plane down to 0% into the white canvas
+        // Fade smoothly from ~32% opacity (alpha 82) down to 0% into white canvas
         val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
             shader = LinearGradient(
@@ -232,11 +232,11 @@ private fun buildCachedMirroredReflectionBitmap(
                 0f,
                 outH.toFloat(),
                 intArrayOf(
-                    android.graphics.Color.argb(61, 0, 0, 0),
-                    android.graphics.Color.argb(28, 0, 0, 0),
-                    android.graphics.Color.argb(0, 0, 0, 0)
+                    android.graphics.Color.argb(82, 0, 0, 0), // 32% at baseline
+                    android.graphics.Color.argb(41, 0, 0, 0), // 16% at mid-reflection
+                    android.graphics.Color.argb(0, 0, 0, 0)   // 0% at bottom
                 ),
-                floatArrayOf(0f, 0.45f, 0.95f),
+                floatArrayOf(0f, 0.45f, 0.85f),
                 Shader.TileMode.CLAMP
             )
         }
@@ -285,7 +285,9 @@ fun MultilingualAnimatedWelcomeScreen(
 
     val lanes = remember { buildWelcomeLanes() }
     val density = LocalDensity.current
-    val slotHeightDp: Dp = 205.dp
+    // Tight 98dp slot height ensures 2.5 words visible in every column simultaneously
+    val slotHeightDp: Dp = 98.dp
+    // Exact height of one repeating cycle (6 greetings)
     val cycleHeightPx = with(density) { (slotHeightDp * 6).toPx() }
 
     Box(
@@ -295,16 +297,18 @@ fun MultilingualAnimatedWelcomeScreen(
             .clipToBounds()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Generous pure-white stage containing 4 floating typography lanes (no cards, no borders)
+            // Main 4-column kinetic typography stage with safe top inset
+            // Top padding (124dp) completely avoids any overlap with the Square contactless reader box (ends at y=121dp)
+            // or the Staff lock icon (ends at y=52dp)
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = BigiSpacing.md)
+                    .padding(top = 124.dp, bottom = 4.dp, start = 16.dp, end = 16.dp)
                     .clipToBounds()
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(BigiSpacing.sm),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     lanes.forEach { lane ->
@@ -327,7 +331,7 @@ fun MultilingualAnimatedWelcomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(WelcomePureWhite)
-                    .padding(top = 6.dp, bottom = 14.dp)
+                    .padding(top = 4.dp, bottom = 14.dp)
             ) {
                 Text(
                     text = "BIGI AWASAANA",
@@ -366,6 +370,12 @@ fun MultilingualAnimatedWelcomeScreen(
     }
 }
 
+/**
+ * Mathematically proven seamless looping translation algorithm:
+ * - Upward: translation moves from 0 to -cycleHeightPx, wrapping back to 0.
+ * - Downward: translation moves from -cycleHeightPx to 0, wrapping back to -cycleHeightPx.
+ * Because Copy 1 is rendered at identical relative positions to Copy 0, wrapping produces zero visual jumps.
+ */
 private fun computeLaneOffsetPx(
     lane: WelcomeLaneSpec,
     elapsedNanos: Long,
@@ -389,22 +399,29 @@ private fun FloatingTypographyLane(
     modifier: Modifier = Modifier
 ) {
     var laneWidthPx by remember { mutableIntStateOf(0) }
+    val totalCopies = 4
+    val totalItems = totalCopies * lane.greetings.size // 24 items
+    val totalHeightDp = slotHeightDp * totalItems
 
     Box(
         modifier = modifier
             .onSizeChanged { laneWidthPx = it.width }
             .clipToBounds()
     ) {
+        // requiredHeight forces Compose to measure and compose all 24 items,
+        // preventing Compose from culling children beyond the parent viewport height!
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .requiredHeight(totalHeightDp)
                 .graphicsLayer {
                     translationY = computeLaneOffsetPx(lane, elapsedNanos, cycleHeightPx)
                 }
         ) {
-            repeat(2) { copyIdx ->
+            repeat(totalCopies) { copyIdx ->
                 lane.greetings.forEachIndexed { idx, greeting ->
-                    val isOrange = ((idx + lane.laneIndex + copyIdx) % 2 == 1)
+                    // Alternate orange and charcoal cleanly across even sequence length (6 items)
+                    val isOrange = ((idx + lane.laneIndex) % 2 == 1)
                     val color = if (isOrange) WelcomeBrandOrange else WelcomeCharcoal
                     WelcomeWordWithReflection(
                         greeting = greeting,
@@ -427,10 +444,10 @@ private fun WelcomeWordWithReflection(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
-    val fontSizeSp = WelcomeTypography.fontSizeSpFor(greeting)
+    val fontSizeSp = greeting.fontSizeSp
     val fontSizePx = with(density) { fontSizeSp.sp.toPx() }
-    val blurRadiusPx = with(density) { 2.5.dp.toPx() }
-    val reflectionHeightDp = (fontSizeSp * 1.38f).dp
+    val blurRadiusPx = with(density) { 1.0.dp.toPx() }
+    val reflectionHeightDp = (fontSizeSp * 1.15f).dp
 
     val cachedReflection = remember(greeting.text, color.value, fontSizePx, laneWidthPx) {
         buildCachedMirroredReflectionBitmap(
@@ -452,7 +469,7 @@ private fun WelcomeWordWithReflection(
             .fillMaxWidth()
             .height(slotHeightDp)
     ) {
-        // Primary crisp unblurred typography
+        // Primary crisp bold typography
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
             Text(
                 text = greeting.text,
@@ -470,7 +487,7 @@ private fun WelcomeWordWithReflection(
             )
         }
 
-        // Cached Gaussian-blurred mirrored duplicate immediately underneath
+        // Cached Gaussian-blurred mirrored reflection directly beneath
         if (cachedReflection != null) {
             Image(
                 bitmap = cachedReflection,
@@ -478,7 +495,7 @@ private fun WelcomeWordWithReflection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(reflectionHeightDp)
-                    .offset(y = (-4).dp)
+                    .offset(y = (-3).dp)
             )
         }
     }

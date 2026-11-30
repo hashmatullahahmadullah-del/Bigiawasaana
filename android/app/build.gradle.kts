@@ -11,8 +11,8 @@ android {
         applicationId = "com.bigiawasaana.pos.customer"
         minSdk = 28
         targetSdk = 37
-        versionCode = 16
-        versionName = "2.3.0-staging"
+        versionCode = 18
+        versionName = "2.3.2-staging"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
