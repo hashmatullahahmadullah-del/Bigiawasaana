@@ -123,17 +123,16 @@ fun ProductGridCard(
                     )
                 }
 
-                if (item.img.isNotBlank()) {
-                    AsyncImage(
-                        model = ImageRequest.Builder(context)
-                            .data(item.img)
-                            .crossfade(false)
-                            .build(),
-                        contentDescription = item.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                val imageUri = com.bigiawasaana.pos.cashier.util.LocalMenuImageResolver.resolve(item.img, item.name)
+                AsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(imageUri)
+                        .crossfade(false)
+                        .build(),
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
 
                 if (isSoldOut) {
                     Box(
@@ -179,10 +178,10 @@ fun ProductGridCard(
                     text = item.name,
                     color = if (isSoldOut) BigiTextSecondary else BigiTextPrimary,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    lineHeight = 17.sp
+                    lineHeight = 18.sp
                 )
 
                 Spacer(modifier = Modifier.height(BigiSpacing.sm))
@@ -196,7 +195,7 @@ fun ProductGridCard(
                         text = "$${"%.2f".format(item.price)}",
                         color = if (isSoldOut) BigiTextSecondary else BigiAccessibleOrange,
                         fontWeight = FontWeight.Black,
-                        fontSize = 14.sp,
+                        fontSize = 15.5.sp,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -211,13 +210,13 @@ fun ProductGridCard(
                                     color = BigiAccessibleOrange,
                                     shape = RoundedCornerShape(BigiSizes.RadiusSm)
                                 )
-                                .padding(horizontal = BigiSpacing.sm, vertical = BigiSpacing.xs)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "+ ADD",
                                 color = BigiAccessibleOrange,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 softWrap = false
                             )

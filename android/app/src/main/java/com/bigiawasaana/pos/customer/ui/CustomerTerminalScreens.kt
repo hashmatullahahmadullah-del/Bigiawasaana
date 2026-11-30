@@ -113,16 +113,10 @@ fun CustomerTerminalRoot(
     onRetryPayment: () -> Unit = {},
     onResetToIdle: () -> Unit = {}
 ) {
-    val isDarkWelcome = isOnline && (
-        screenState == ScreenState.WELCOME_IDLE ||
-            screenState == ScreenState.WAITING_FOR_CASHIER ||
-            screenState == ScreenState.SESSION_EXPIRED ||
-            (screenState != ScreenState.PAIRING_CODE_ENTRY && session == null)
-        )
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDarkWelcome) Color(0xFF0B0B0D) else ColorWhite)
+            .background(ColorWhite)
             .safeCutoutPadding()
     ) {
         when {
